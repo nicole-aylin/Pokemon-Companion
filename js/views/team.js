@@ -312,7 +312,7 @@ export function mount(root, ctx, param) {
       const max = C.pokemonMaxHealth(p), hp = p.health ?? max, ei = C.expInfo(p);
       return `<li class="card pk-row"><button class="open-pk row-btn" data-id="${esc(p.id)}">
         <span class="name">${esc(p.nickname || p.species || 'Unnamed')}${p.nickname && p.species ? ` <span class="muted small">${esc(p.species)}</span>` : ''}${p.shiny ? ' ✦' : ''}</span>
-        <span class="small">${(p.types || []).map(ty => `<span class="badge type">${esc(ty)}</span>`).join(' ')} Rank ${+p.rank || 1} · ${esc(D.sizeDetails(p, R.dex.get(p.species)).category)}${p.size && p.size !== 'Average' ? ` (${esc(p.size)})` : ''}${ei.canRankUp ? ' <span class="badge safe">Can Rank up</span>' : ''}${D.evolutionStatus(p, R.dex.get(p.species)).ready.length ? ' <span class="badge safe">Can evolve</span>' : ''}${p.movesPending ? ' <span class="badge warn">New moves</span>' : ''}</span>
+        <span class="small">${(p.types || []).map(ty => `<span class="badge type">${esc(ty)}</span>`).join(' ')} Rank ${+p.rank || 1} · ${esc(D.sizeDetails(p, R.dex.get(p.species)).category)}${p.size && p.size !== 'Average' ? ` (${esc(p.size)})` : ''}${ei.canRankUp ? ' <span class="badge safe">Can Rank up</span>' : ''}${D.evolutionStatus(p, R.dex.get(p.species)).ready.length ? ' <span class="badge safe">Can evolve</span>' : ''}${p.movesPending ? ' <span class="badge warn">New moves</span>' : ''}${p.readyOn && p.readyOn > camp.today() ? ` <span class="badge warn" title="Newly hatched (Rules/04)">Can battle from ${esc(D.shortDate(p.readyOn))}</span>` : ''}</span>
         <span class="row small">${healthBar(hp, max)} ${hp}/${max}${hp <= 0 ? ' <span class="badge unsafe">Fainted</span>' : ''} ${(p.status || []).map(s => `<span class="badge status">${esc(s)}</span>`).join(' ')}</span>
       </button></li>`;
     };
@@ -321,7 +321,17 @@ export function mount(root, ctx, param) {
       <p class="muted small">Training Limit ${C.trainingLimit(t.level)}: each Pokemon over it in one battle gives your Pokemon a cumulative Disadvantage.</p></section>
       <ul class="plain">${team.map(row).join('') || '<li class="card muted">No Pokemon on the team.</li>'}</ul>
       <section class="card"><h2>Box <span class="badge">${box.length}</span></h2>${box.length ? '' : '<p class="muted small">Pokemon in storage show here.</p>'}</section>
-      <ul class="plain">${box.map(row).join('')}</ul>`;
+      <ul class="plain">${box.map(row).join('')}</ul>
+      ${eggsCard(t)}`;
+  }
+
+  /** The trainer's Eggs (feature 32): they're tracked on the sheet until they hatch. */
+  function eggsCard(t) {
+    const eggs = camp.all('eggs').filter(e => e.trainerId === t.id && e.status === 'egg').sort((a, b) => (a.hatchOn || '9').localeCompare(b.hatchOn || '9'));
+    const when = e => !e.species ? 'species not known yet' : !e.hatchOn ? 'no hatch date' : e.hatchOn <= camp.today() ? '<span class="badge safe">Ready to hatch</span>' : `hatches ${esc(D.shortDate(e.hatchOn))}`;
+    return `<section class="card"><header class="row wrap"><h2>Eggs <span class="badge">${eggs.length}</span></h2><span class="spacer"></span>
+      <a href="#breeding/${esc(t.id)}" class="small">Breeding, Eggs, buying and selling</a></header>
+      <ul class="plain small">${eggs.map(e => `<li>${esc(e.species || 'Unknown Egg')} · ${when(e)}</li>`).join('') || '<li class="muted">No Eggs.</li>'}</ul></section>`;
   }
 
   function newPokemonForm(t) {
@@ -1094,7 +1104,7 @@ export function mount(root, ctx, param) {
   return {
     update(coll) {
       if (coll === 'rules') return loadData();
-      if (['trainers', 'pokemon', 'ledger', 'locations', 'campaigns', 'trades'].includes(coll)) draw();
+      if (['trainers', 'pokemon', 'ledger', 'locations', 'campaigns', 'trades', 'eggs', 'meta'].includes(coll)) draw();
     },
     unmount() { state.pkSheet?.close(); },
   };

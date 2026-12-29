@@ -27,8 +27,9 @@ import { newId } from './backend.js';
 // rumors: rumors the party has heard (feature 8; people.js)
 // journeys: trips along routes, rail and ferries, day by day (feature 17; travel.js). Each day's weather is on days/{iso}
 // battles: the combat tracker's battles (feature 12; combat.js). contests: the contest runner (feature 33; contests.js)
+// eggs, breeding: Eggs on trainers' sheets and each trainer's weekly breeding checks (feature 32; breeding.js)
 export const SHARED = ['rolls', 'history', 'notes', 'rules', 'regions', 'biomes', 'locations', 'swarms', 'meta',
-  'trainers', 'pokemon', 'ledger', 'days', 'activities', 'marts', 'stock', 'trades', 'threads', 'npcs', 'countdowns', 'encounters', 'rumors', 'journeys', 'battles', 'contests'];
+  'trainers', 'pokemon', 'ledger', 'days', 'activities', 'marts', 'stock', 'trades', 'threads', 'npcs', 'countdowns', 'encounters', 'rumors', 'journeys', 'battles', 'contests', 'eggs', 'breeding'];
 // Owner only: hidden places, GM notes on places, hidden towns' mart stock, hidden threads, unmet NPCs,
 // unrevealed countdowns, every wild Pokemon list in full (gm_lists, region.js), unheard rumors, and the
 // history of changes to those. gm_notes also holds each NPC's and rumor's GM-only part (people.js).

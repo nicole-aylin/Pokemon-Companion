@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Breeding and recap tests</title>
+<style>body{font:14px system-ui;padding:1rem} .ok{color:#2f7a3d} .bad{color:#a3302a;font-weight:700}</style></head>
+<body><h1>Breeding and recap tests</h1><ol id="out"></ol><p id="sum"></p>
+<script type="module">
+import * as B from '../js/breeding.js';
+import * as RC from '../js/recap.js';
+const out = document.getElementById('out');
+let pass = 0, fail = 0;
+const t = (name, fn) => { try { fn(); pass++; out.insertAdjacentHTML('beforeend', `<li class="ok">${name}</li>`); }
+  catch (e) { fail++; out.insertAdjacentHTML('beforeend', `<li class="bad">${name}: ${e.message}</li>`); } };
+const eq = (a, b, m = '') => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${m} expected ${JSON.stringify(b)}, got ${JSON.stringify(a)}`); };
+
+const DEX = {
+  Pichu: { 'Pokemon Name': 'Pichu', 'Evolution Rank': 'Rank 2 + Friendship - Pikachu', 'Egg Group(s)': 'No Eggs Discovered', 'Egg Cycle': '10', Rarity: 'Uncommon' },
+  Pikachu: { 'Pokemon Name': 'Pikachu', 'Evolution Rank': 'Rank 5 + Thunder Stone - Raichu', 'Egg Group(s)': 'Field, Fairy', 'Egg Cycle': '10', Rarity: 'Rare' },
+  Raichu: { 'Pokemon Name': 'Raichu', 'Evolution Rank': '-', 'Egg Group(s)': 'Field, Fairy', 'Egg Cycle': '10', Rarity: 'Very Rare' },
+  Eevee: { 'Pokemon Name': 'Eevee', 'Evolution Rank': 'Rank 4 + Fire Stone - Flareon / Rank 4 + Water Stone - Vaporeon', 'Egg Group(s)': 'Field', 'Egg Cycle': '35', Rarity: 'Rare' },
+  Vaporeon: { 'Pokemon Name': 'Vaporeon', 'Evolution Rank': '-', 'Egg Group(s)': 'Field', 'Egg Cycle': '35' },
+  Azumarill: { 'Pokemon Name': 'Azumarill', 'Evolution Rank': '-', 'Egg Group(s)': 'Water 1. Fairy', 'Egg Cycle': '10 Days' },
+};
+const dex = s => DEX[s] || null;
+const pk = (id, species, gender, fr, extra = {}) => ({ id, species, gender, companion: { kind: 'friendship', points: fr }, place: 'team', ...extra });
+
+t('egg groups: split on commas and full stops, "No Eggs Discovered" is none', () => {
+  eq(B.eggGroups(DEX.Pikachu), ['Field', 'Fairy']);
+  eq(B.eggGroups(DEX.Azumarill), ['Water 1', 'Fairy']);
+  eq(B.eggGroups(DEX.Pichu), []);
+  eq(B.eggGroups({ 'Egg Group(s)': 'Faity' }), ['Fairy']);
+});
+t('friendship: Rage or Fear counts as 0', () => {
+  eq(B.friendshipOf(pk('a', 'x', 'Female', 7)), 7);
+  eq(B.friendshipOf({ companion: { kind: 'rage', points: 5 } }), 0);
+});
+t('a pair: female with 6+, male with more than 6, sharing an egg group', () => {
+  const team = [pk('f', 'Raichu', 'Female', 6), pk('m1', 'Azumarill', 'Male', 7), pk('m2', 'Eevee', 'Male', 9)];
+  const { pairs } = B.breedingPairs(team, dex);
+  eq(pairs.map(p => [p.mother.id, p.father.id]), [['f', 'm2']], 'highest Friendship mate');
+  eq(pairs[0].mates.map(x => x.id), ['m2', 'm1']);
+});
+t('a male with exactly 6 is not eligible, and a mother with 5 is not', () => {
+  let r = B.breedingPairs([pk('f', 'Raichu', 'Female', 8), pk('m', 'Eevee', 'Male', 6)], dex);
+  eq(r.pairs.length, 0); eq(r.notes[0].why.startsWith('no male'), true);
+  r = B.breedingPairs([pk('f', 'Raichu', 'Female', 5), pk('m', 'Eevee', 'Male', 9)], dex);
+  eq(r.notes[0].why, 'needs 6 Friendship (has 5)');
+});
+t('a male is in one pair only; Pokemon in the box don\'t breed', () => {
+  const team = [pk('f1', 'Raichu', 'Female', 9), pk('f2', 'Eevee', 'Female', 7), pk('m', 'Pikachu', 'Male', 8), pk('m2', 'Eevee', 'Male', 10, { place: 'box' })];
+  const { pairs, notes } = B.breedingPairs(team, dex);
+  eq(pairs.map(p => [p.mother.id, p.father.id]), [['f1', 'm']]);
+  eq(notes.map(n => [n.p.id, n.why]), [['f2', 'her eligible mates are all in other pairs']]);
+});
+t('the weekly check: DC 20, or DC 15 with the Downtime Day partner', () => {
+  const team = [pk('f', 'Raichu', 'Female', 6), pk('m1', 'Azumarill', 'Male', 7), pk('m2', 'Eevee', 'Male', 9)];
+  const [pair] = B.breedingPairs(team, dex).pairs;
+  eq(B.checkFor(pair, null).dc, 20);
+  const c = B.checkFor(pair, { motherId: 'f', fatherId: 'm1' });
+  eq([c.dc, c.father.id, c.downtime], [15, 'm1', true]);
+  eq(B.checkFor(pair, { motherId: 'other', fatherId: 'm1' }).dc, 20);
+});
+t('Downtime Days don\'t stack: the latest since the last check counts', () => {
+  const acts = [{ type: 'breeding', trainerId: 'T', at: 5, motherId: 'a' }, { type: 'breeding', trainerId: 'T', at: 9, motherId: 'b' }, { type: 'training', trainerId: 'T', at: 12 }];
+  eq(B.downtimeFor(acts, 'T', 0).motherId, 'b');
+  eq(B.downtimeFor(acts, 'T', 10), null);
+});
+t('the Egg holds the earliest stage: walked back through the Tasmere dex', () => {
+  eq(B.earliestStage('Raichu', Object.values(DEX)), { species: 'Pichu', guessed: false });
+  eq(B.earliestStage('Vaporeon', Object.values(DEX)), { species: 'Eevee', guessed: false });
+  eq(B.earliestStage('Bulbasaur', [{ 'Pokemon Name': 'Bulbasaur', 'Evolution Prerequisite': 'Rank 3' }]), { species: 'Bulbasaur', guessed: true });
+});
+t('Egg Cycle and hatch date', () => {
+  eq(B.eggCycle(DEX.Azumarill), 10);
+  eq(B.eggCycle({ 'Egg Cycle': '' }), null);
+  const e = B.newEgg({ species: 'Pichu', iso: '1996-01-30', cycle: 10 });
+  eq(e.hatchOn, '1996-02-09');
+  eq(B.canHatch(e, '1996-02-08'), false); eq(B.canHatch(e, '1996-02-09'), true);
+  eq(B.canHatch({ ...e, species: '' }, '1997-01-01'), false);
+});
+t('buying a Pokemon: base × multipliers, then additions', () => {
+  eq(B.buyPokemonPrice({ rarity: 'Rare', region: 'local' }).total, 5000);
+  eq(B.buyPokemonPrice({ rarity: 'Uncommon', region: 'non-local', nature: true, ability: 'hidden', gender: true }).total, 3000 * 2 * 1.5 * 3 + 500);
+  eq(B.buyPokemonPrice({ rarity: 'Common', region: 'distant', eggMove: 'specific', size: 'King' }).total, 1000 * 4 * 4 * 10);
+  eq(B.buyPokemonPrice({ rarity: 'Special' }).total, null);
+  eq(B.buyPokemonPrice({ rarity: 'Special', base: 9000 }).total, 9000);
+  eq(B.buyPokemonPrice({ rarity: 'Pseudo' }).available, false);
+});
+t('selling a Pokemon', () => {
+  eq(B.sellPokemonPrice({ rarity: 'Very Rare', region: 'local', hidden: true }).total, 7500);
+  eq(B.sellPokemonPrice({ rarity: 'Ultra Rare', eggMoves: true, size: 'Alpha' }).total, 12000 * 4 * 3);
+  eq(B.sellFactors({ ability: 'Sap Sipper', size: 'Pygmy', notes: '' }, { 'Hidden Ability': 'Sap Sipper', 'Ability 1': 'Thick Fat' }), { rarity: '', hidden: true, eggMoves: false, size: 'Pygmy' });
+});
+t('Egg prices: base, plus the parent species\' rarity, ×2 or ×4 for where it\'s from', () => {
+  eq(B.eggPrice({ rarity: '' }).total, 500);
+  eq(B.eggPrice({ rarity: 'Rare', region: 'local' }).total, 3500);
+  eq(B.eggPrice({ rarity: 'Uncommon', region: 'distant' }).total, 500 + 1500 * 4);
+  eq(B.eggPrice({ rarity: 'Ultra Rare' }, true).total, 8300);
+  eq(B.eggPrice({ rarity: 'Special' }).total, null);
+});
+
+// ---------------------------------------------------------------- recap
+const fake = data => ({ all: c => [...(data[c] || [])], get: (c, id) => (data[c] || []).find(x => x.id === id) || null });
+t('the recap gathers the day and leaves out reversed bag changes and hidden encounters', () => {
+  const camp = fake({
+    trainers: [{ id: 'T', name: 'Ash' }], pokemon: [{ id: 'P', species: 'Pikachu', nickname: 'Sparky' }],
+    days: [{ id: '1996-01-03', events: [{ text: 'Met Professor Gum' }], ended: true, end: { hours: 8, swarm: 2 } }],
+    activities: [{ date: '1996-01-03', trainerId: 'T', type: 'training', applied: [{ pid: 'P', exp: 1, friendship: 1 }] }],
+    encounters: [{ gameDate: '1996-01-03', placeName: 'Route 1', wild: [{ species: 'Rattata', rank: 2, outcome: 'caught', caughtBy: 'T' }] },
+      { gameDate: '1996-01-03', hidden: true, wild: [{ species: 'Mew', rank: 9 }] }],
+    ledger: [{ id: 'L1', gameDate: '1996-01-03', holder: 'T', item: 'Potion', qty: 2, money: 0, reason: 'bought' },
+      { id: 'L2', gameDate: '1996-01-03', holder: 'T', item: 'Rope', qty: 1, money: 0, reason: 'found' },
+      { id: 'L3', gameDate: '1996-01-03', holder: 'T', item: 'Rope', qty: -1, money: 0, reason: 'undo', reverses: 'L2' }],
+    eggs: [{ trainerId: 'T', species: 'Pichu', laid: '1996-01-03', source: 'bred', mother: { species: 'Raichu' }, father: { species: 'Pikachu' } }],
+    notes: [{ day: '1996-01-03', title: 'Gum\'s lab', tags: [] }, { day: '1996-01-03', title: 'Recap: old', tags: ['recap'] }],
+    rolls: [{ gameDate: '1996-01-03', byName: 'Ash', result: { total: 17 }, why: 'Athletics' }],
+  });
+  const md = RC.buildRecap(camp, '1996-01-03');
+  for (const bit of ['Met Professor Gum', '**Ash**: Training: Sparky +1 EXP +1 CP', 'At Route 1: Rattata (Rank 2), caught by Ash', 'Ash: +2 Potion (bought)', 'Ash had an Egg (Pichu) from Raichu and Pikachu', "- Gum's lab", '## Rolls (1)', '**17** Athletics', '8 hours of rest', 'swarm roll: 2']) {
+    if (!md.includes(bit)) throw new Error(`missing "${bit}" in\n${md}`);
+  }
+  for (const bit of ['Mew', 'Rope', 'Recap: old']) if (md.includes(bit)) throw new Error(`should leave out "${bit}"`);
+});
+t('an empty day says so', () => {
+  if (!RC.buildRecap(fake({}), '1996-01-04').includes('Nothing was recorded')) throw new Error('no empty message');
+});
+t('the saved recap is the day\'s note tagged recap', () => {
+  const camp = fake({ notes: [{ id: 'n1', day: '1996-01-03', tags: ['recap'] }, { id: 'n2', day: '1996-01-03', tags: [] }] });
+  eq(RC.recapNote(camp, '1996-01-03').id, 'n1');
+  eq(RC.recapNote(camp, '1996-01-05'), null);
+});
+
+document.getElementById('sum').innerHTML = `<strong class="${fail ? 'bad' : 'ok'}">${pass} passed, ${fail} failed</strong>`;
+</script></body></html>

@@ -3,6 +3,9 @@
 // rests everyone, subtracts rations, recharges Tera Orbs, moves the date on and fires that day's
 // timed events (the Monday swarm roll and the Sunday night mart restock), and rolls the new day's
 // weather where the party is (feature 38, weather.js). A day end can be undone while it is the latest one.
+// It also says which Eggs are ready to hatch, and on Mondays that the weekly breeding checks are due
+// (feature 32, the Breeding screen). Each day can build a daily recap (feature 22, recap.js), which
+// can be edited and saved as that day's note.
 //
 // #calendar           the current in-game day
 // #calendar/<iso>     that day
@@ -24,6 +27,8 @@ import * as S from '../story.js';
 import * as A from '../activities.js';
 import * as T from '../travel.js';
 import * as W from '../weather.js';
+import * as B from '../breeding.js';
+import * as RC from '../recap.js';
 
 const WEBHOOK_KEY = cid => `utt:webhook:${cid}`;   // the Discord webhook stays on the owner's device
 const LK_KEY = LK.KEY_STORE;                         // and so does the LegendKeeper API key
@@ -267,7 +272,7 @@ export function mount(root, ctx, param = '') {
       <h3>How the day was spent</h3>
       ${spentHtml(iso, acts)}
 
-      <h3>Notes <a class="small" href="#notes/new/day/${esc(iso)}">+ New note for this day</a></h3>
+      <h3>Notes <a class="small" href="#notes/new/day/${esc(iso)}">+ New note for this day</a> <button class="link small recap">${RC.recapNote(camp, iso) ? 'Daily recap (saved)' : 'Daily recap'}</button></h3>
       <ul class="plain day-list">${notes.map(n => `<li><a href="#notes/${esc(n.id)}">${esc(n.title || 'Untitled')}</a>${n.coll !== 'notes' ? ' <span class="badge">Private</span>' : ''}</li>`).join('') || '<li class="muted small">No notes.</li>'}</ul>
 
       <h3>Bag changes</h3>
@@ -339,7 +344,7 @@ export function mount(root, ctx, param = '') {
     const m = modal(`${t.name}: ${hasDay ? 'a night activity' : 'spend the day'}`, `<form class="form spend-form">
       ${hasDay ? '<p class="note warn-note small">This uses the night as another Day. At the end of the day the trainer gains 1 Fatigue (−1 Training Limit) instead of resting.</p>' : ''}
       ${D.exhausted(t) ? '<p class="note warn-note small">This trainer is exhausted (Fatigue above their Training Limit) and can\'t complete a Day until they complete a Night.</p>' : ''}
-      <label>Day <select name="type">${Object.entries(D.DAY_TYPES).map(([k, v]) => `<option value="${k}">${esc(v.label)}</option>`).join('')}</select></label>
+      <label>Day <select name="type">${Object.entries(D.DAY_TYPES).filter(([, v]) => !v.hidden).map(([k, v]) => `<option value="${k}">${esc(v.label)}</option>`).join('')}</select></label>
       <p class="small type-info"></p>
       <div class="pick-wrap">
         <p class="small"><strong>Pokemon</strong> <span class="muted">(up to ${tl}, the Training Limit${+t.fatigue ? ` after ${t.fatigue} Fatigue` : ''})</span></p>
@@ -637,6 +642,10 @@ export function mount(root, ctx, param = '') {
     }
     const careDue = camp.all('pokemon').filter(p => D.lastCare(p) && D.daysBetween(D.lastCare(p), next) === 7)
       .map(p => `${pkName(p)} (${camp.get('trainers', p.trainerId)?.name || '?'})`);
+    // feature 32: Eggs ready to hatch, and the new week's breeding checks
+    const hatching = camp.all('eggs').filter(e => e.status === 'egg' && e.species && e.hatchOn && e.hatchOn <= next)
+      .map(e => `${e.species} (${camp.get('trainers', e.trainerId)?.name || '?'})`);
+    const breeders = D.weekday(next) === 1 ? trainers().filter(t => B.breedingPairs(pokemonOf(t.id), s => dex.get(s) || null).pairs.length).map(t => t.name) : [];
 
     const day = dayDoc(iso);
     day.ended = true; day.endedBy = me; day.endedAt = Date.now();
@@ -666,6 +675,8 @@ export function mount(root, ctx, param = '') {
         ${rationLog.some(r => r.fed) ? `<li>Fed, no rations used: ${rationLog.filter(r => r.fed).map(r => esc(r.trainer)).join(', ')}.</li>` : ''}
         ${swarm !== null ? `<li><strong>Swarm roll: ${swarm}.</strong> ${swarm === 4 ? 'A swarm occurs somewhere in the region. Start it on the Region screen (a route\'s sheet → Start a swarm).' : 'No swarm this week.'}</li>` : ''}
         ${careDue.length ? `<li>Care Day available again: ${careDue.map(esc).join(', ')}.</li>` : ''}
+        ${hatching.length ? `<li>Ready to hatch: ${hatching.map(esc).join(', ')} (<a href="#breeding">Breeding screen</a>).</li>` : ''}
+        ${breeders.length ? `<li>A new week: the weekly breeding check is due for ${breeders.map(esc).join(', ')} (<a href="#breeding">Breeding screen</a>).</li>` : ''}
         ${restocked.length ? `<li>${D.weekday(next) === 1 ? 'Sunday night restock' : 'Pokemart stocked'}: ${esc(M.partyTown(camp)?.name || 'the party\'s town')} has this week\'s stock (Marts screen).</li>` : ''}
         ${factions.length ? `<li>Faction countdowns: ${factions.map(r => esc(S.reportLine(r))).join(' ')}</li>` : ''}
         ${lkMsg ? `<li class="${lkMsg.includes('not synced') ? 'warn-text' : ''}">${esc(lkMsg)}</li>` : ''}
@@ -746,6 +757,29 @@ export function mount(root, ctx, param = '') {
       kept.length ? `Bought from since, so this week's stock stays: ${kept.join(', ')}.` : '', lkBack].filter(Boolean).join(' '), { error: lkBack.includes("wasn't") });
   }
 
+  // ---------------------------------------------------------------- daily recap (feature 22)
+  function recapDialog(iso) {
+    const saved = RC.recapNote(camp, iso);
+    const fresh = RC.buildRecap(camp, iso, { weatherLine: T.weatherLine });
+    const m = modal(RC.recapTitle(iso), `<form class="form recap-form">
+      <p class="small muted">Built from the day's events, days spent, encounters, battles, contests, Eggs, bag changes, notes and rolls. Edit it as you like, then save it as the day's note. Every member can read it.</p>
+      ${saved ? `<p class="small">A recap is already saved for this day: <a href="#notes/${esc(saved.id)}">open it</a>. Saving replaces its text.</p>` : ''}
+      <textarea name="body" rows="16">${esc(saved ? saved.body : fresh)}</textarea>
+      <div class="row wrap end">${saved ? '<button type="button" class="rebuild">Build it again from the day</button>' : ''}<span class="spacer"></span>
+        <button type="button" class="cancel">Cancel</button><button class="primary">${saved ? 'Save' : 'Save as the day\'s note'}</button></div></form>`);
+    const f = m.el.querySelector('form');
+    m.el.querySelector('.cancel').onclick = m.close;
+    m.el.querySelector('.rebuild')?.addEventListener('click', () => { f.body.value = fresh; });
+    f.onsubmit = async e => {
+      e.preventDefault();
+      const cur = RC.recapNote(camp, iso);
+      const note = cur ? { ...cur, body: f.body.value } : { id: newId(), title: RC.recapTitle(iso), body: f.body.value, tags: [RC.RECAP_TAG], day: iso, links: [], by: me, at: Date.now() };
+      await camp.put('notes', note, `${cur ? 'Changed' : 'Saved'} the recap for ${D.shortDate(iso)}`);
+      m.close();
+      toast('Recap saved as the day\'s note.');
+    };
+  }
+
   function setDateDialog() {
     const lk = lkOn() && camp.isOwner;
     const m = modal('Set the in-game date', `<form class="form"><label>Date <input type="date" name="d" value="${esc(today())}" required></label>
@@ -798,6 +832,7 @@ export function mount(root, ctx, param = '') {
       else if (b.matches('.end-day')) { await dexReady; endDialog(); }
       else if (b.matches('.roll-weather')) await W.rollDayWeather(camp, today());
       else if (b.matches('.set-date')) setDateDialog();
+      else if (b.matches('.recap')) recapDialog(state.sel || today());
       else if (b.matches('.undo-end')) await undoEnd(b.dataset.d);
       else if (b.matches('.lk-sync')) await lkSyncNow();
       else if (b.matches('.apply-rest')) await applyPendingRest(b.dataset.d, b.dataset.t);

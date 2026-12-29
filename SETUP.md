@@ -112,6 +112,8 @@ GitHub Pages tells browsers to keep each file for 10 minutes, so after a push a 
 | `js/story.js` | Threads, NPCs and factions, attitudes, faction countdowns |
 | `js/people.js` | NPC and rumor lists: the NPC and rumor generators and their tables, trainer teams, drawing a rumor, the NPC and rumor import |
 | `js/views/*.js` | One file per screen |
+| `js/breeding.js`, `js/recap.js` | Breeding, Eggs and Pokemon prices (feature 32); the daily recap (feature 22) |
+| `sw.js` | The offline copy of the app (feature 25) |
 | `tools/build_data.py` | Turns `Rules/Data/*.md` tables and the Sage roll tables into `App-Import/rules-data.json` |
 | `tools/build_region.py` | Builds the Tasmere region import (`App-Import/tasmere-region.json`) |
 | `tools/build_story.py` | Builds the Tasmere NPC and rumor import (`App-Import/tasmere-story.json`) |
@@ -122,6 +124,7 @@ GitHub Pages tells browsers to keep each file for 10 minutes, so after a push a 
 | `test/marts.html` | Mart and trade tests: open http://127.0.0.1:8765/test/marts.html |
 | `test/encounters.html` | Encounter, catch and loot tests: open http://127.0.0.1:8765/test/encounters.html |
 | `test/people.html` | NPC and rumor tests: open http://127.0.0.1:8765/test/people.html |
+| `test/breeding.html` | Breeding, price and recap tests: open http://127.0.0.1:8765/test/breeding.html |
 | `firestore.rules` | Firestore security rules to paste into the console |
 
 ## The calendar and ending a day
@@ -190,3 +193,26 @@ On the **Story** screen: the **People** tab and the **Rumors** tab (`#rumors`).
 - The oracle's "a new NPC appears" links to Random NPC, and "a rumor surfaces" to the Rumors tab.
 
 **Firestore rules:** trading needs the updated `firestore.rules`, which lets a player hand their own Pokemon to another player's trainer. Paste it into the console and publish again (step 4 above).
+
+## Breeding, Eggs and buying Pokemon
+
+The **Breeding** screen (`#breeding`), from the **Eggs** card on a trainer's Pokemon tab.
+
+- **Breeding Pairs** (Rules/04): a female on the team (not the box) with at least 6 Friendship, and a male with more than 6 who shares an egg group with her. Each mother takes her eligible mate with the highest Friendship, and a male is in one pair only. Females who can't breed are listed with the reason.
+- **The weekly check** shows as due once a week (Monday to Sunday). **Roll this week's check** rolls 1d20 for each pair: a 20 lays an Egg. The day end reminds you on Mondays.
+- **Downtime Day…** on a pair spends the trainer's day (or night) taking her and a partner somewhere to relax. It shows on the Calendar, where it can be taken back. Their next check is DC 15, and an Egg from it is from that partner.
+- **Eggs** hold the mother's earliest stage and hatch after its Egg Cycle. ⚠️ The standard Pokedex doesn't name evolutions, so there the Egg holds the mother's own species with a "check species" badge: edit it. **Hatch** rolls the Pokemon at Rank 1, with 2 Friendship (⚠️ Rules/04 gives none), and 1d6 + 1 days until it can battle and train (a badge on its sheet).
+- **Buy and sell** at the Rules/04 prices. Anything not paid for is rolled. Special Pokemon have no price; Pseudo and Fossil aren't in the tables either, so type an agreed base. Money goes through the Bag. A sold Pokemon's sheet is removed (the History screen can bring it back).
+
+## Daily recap
+
+**Daily recap** beside a day's Notes on the Calendar builds a summary of the day: weather, events, days spent, encounters, battles, contests, Eggs, bag changes, note titles and rolls. Edit it, then save it as that day's note (tagged "recap"). It's a shared note, so private notes, GM-only records and hidden encounters are left out.
+
+## Offline use
+
+- The app keeps a copy of its own files and the Firebase scripts (`sw.js`), so after one visit online it opens with no connection. Open it once online on each device you'll take offline, and once again after an update.
+- Shared campaigns are kept in the browser by Firestore. Changes made offline are saved on the device and sent when the connection returns. The header shows **Offline · N changes to send**. If the server refuses a change when it arrives (say, a sheet you can't edit), the app says so and Firestore takes it back.
+- Signing in needs a connection, so sign in before going offline. Signing out offline isn't a good idea: you can't sign back in until you're online.
+- In this-browser-only mode everything is on the device already.
+
+**Firestore rules:** breeding needs the updated `firestore.rules`, which treats `eggs` and `breeding` like the sheets (only the trainer's player and the owner can change them). Paste it into the console and publish again (step 4 above).

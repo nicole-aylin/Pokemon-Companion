@@ -16,7 +16,7 @@ export async function applyActivity(camp, { date, trainer: t, type, night = fals
   const iso = date || camp.today();
   const me = camp.me.email;
   const act = { id: newId(), date: iso, trainerId: t.id, owner: t.owner, type, night, applied: [], funds: 0, ledgerId: null, note, by: me, at: Date.now(), ...extra };
-  const label = type === 'battle-exp' ? 'Battle EXP' : `${D.DAY_TYPES[type].label} Day`;
+  const label = type === 'battle-exp' ? 'Battle EXP' : (D.DAY_TYPES[type].dayLabel || `${D.DAY_TYPES[type].label} Day`);
   for (const g of gains) {
     const p = camp.get('pokemon', g.pid);
     if (!p) continue;

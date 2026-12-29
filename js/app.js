@@ -1,5 +1,5 @@
 // App shell: connects storage, keeps the campaign list, opens the current campaign and shows
-// one view at a time. The view is the URL hash (#campaigns, #team, #calendar, #travel, #notes, #dice, #oracle, #story, #encounters, #marts, #trades, #lookup, #history…).
+// one view at a time. The view is the URL hash (#campaigns, #team, #breeding, #calendar, #travel, #notes, #dice, #oracle, #story, #encounters, #marts, #trades, #lookup, #history…).
 //
 // Each view module exports mount(root, ctx) and returns { update(coll), unmount() }.
 // update() is called when the open campaign's data changes, so a view can redraw only what it
@@ -26,6 +26,7 @@ import * as encountersView from './views/encounters.js';
 import * as rumorsView from './views/rumors.js';
 import * as npcgenView from './views/npcgen.js';
 import * as travelView from './views/travel.js';
+import * as breedingView from './views/breeding.js';
 import { settleMine } from './trades.js';
 import { secureLists } from './region.js';
 import { toast } from './ui.js';
@@ -45,6 +46,7 @@ const VIEWS = {
   region: { label: 'Region', icon: '⌖', mod: regionView, needsCampaign: true },
   marts: { label: 'Marts', icon: '⛫', mod: martsView, needsCampaign: true },
   trades: { label: 'Trades', mod: tradesView, needsCampaign: true, hidden: true },
+  breeding: { label: 'Breeding', mod: breedingView, needsCampaign: true, hidden: true, navAs: 'team' },
   rumors: { label: 'Rumors', mod: rumorsView, needsCampaign: true, hidden: true, navAs: 'story' },
   npcgen: { label: 'Random NPC', mod: npcgenView, needsCampaign: true, hidden: true, navAs: 'story' },
   travel: { label: 'Travel', mod: travelView, needsCampaign: true, hidden: true, navAs: 'calendar' },
@@ -83,7 +85,20 @@ async function start() {
     mounted?.view.update?.('campaigns');
   });
   window.addEventListener('hashchange', route);
+  // offline use (feature 25): the sync badge follows the connection, and a change the server
+  // refused after it was saved here is reported
+  window.addEventListener('utt-status', renderHeader);
+  window.addEventListener('utt-write-failed', e => {
+    const err = e.detail?.error;
+    toast(err?.code === 'permission-denied' ? 'A change made offline was refused when it reached the server (you may not have permission for it). It has been taken back.'
+      : `A change couldn't be saved to the server: ${err?.message || err}`, { error: true });
+  });
   route();
+}
+
+// The app's files are kept for offline use (sw.js). Not for file:// pages, which can't have one.
+if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+  navigator.serviceWorker.register('./sw.js').catch(e => console.warn('Offline copy not available:', e));
 }
 
 function openCampaign(id, { quiet = false, view = 'team' } = {}) {
@@ -171,12 +186,15 @@ function route() {
 
 function renderHeader() {
   const c = ctx.campaign;
-  const status = { local: 'This browser only', synced: 'Synced', offline: 'Offline' }[ctx.backend.status] || '';
+  const waiting = ctx.backend.waiting || 0;
+  const status = ctx.backend.status === 'offline'
+    ? `Offline${waiting ? ` · ${waiting} change${waiting > 1 ? 's' : ''} to send` : ''}`
+    : ({ local: 'This browser only', synced: waiting ? 'Saving…' : 'Synced' }[ctx.backend.status] || '');
   document.getElementById('top').innerHTML = `
     <a class="brand" href="#campaigns">Tasmere Companion</a>
     <span class="current">${c ? esc(c.record.name) + (c.isOwner ? ' <span class="badge">Owner</span>' : '') : '<span class="muted">No campaign open</span>'}</span>
     <span class="spacer"></span>
-    <span class="sync ${ctx.backend.status}" title="Where your changes are saved">${status}</span>
+    <span class="sync ${ctx.backend.status}" title="${ctx.backend.status === 'offline' ? 'No connection. Your changes are saved on this device and sent when the connection returns.' : 'Where your changes are saved'}">${status}</span>
     ${ctx.backend.signOut ? `<button class="link signout" title="${esc(ctx.backend.me.email)}">Sign out</button>` : ''}`;
   document.querySelector('#top .signout')?.addEventListener('click', () => ctx.backend.signOut());
 }

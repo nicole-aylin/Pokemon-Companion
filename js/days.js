@@ -64,6 +64,10 @@ export const DAY_TYPES = {
     info: 'In a suitable area: Tracking check vs DC 12 (each failure lowers it by 1). On a success roll 2d6: 2–4 a Pokemon encounter, 5–9 a valuable item (1d12), 10–12 a fossil fragment (1d112). 0.5 EXP if you find nothing.' },
   crafting: { label: 'Crafting', pick: false,
     info: 'Needs a Crafting Kit. Make up to TL consumable items, one gathered ingredient each, each worth no more than your Rank × 500.' },
+  // Rules/04: a Downtime Day taking a Breeding Pair somewhere to relax. Spent from the Breeding
+  // screen, which picks the pair, so the Calendar's own list leaves it out (hidden).
+  breeding: { label: 'Downtime with a Breeding Pair', dayLabel: 'Downtime Day (breeding)', pick: false, hidden: true,
+    info: 'The pair\'s next weekly breeding check is against DC 15, and an Egg from it is guaranteed to be from this partner. Downtime Days don\'t stack.' },
 };
 
 /** The Training Limit after Fatigue (Rules/08: each level of Fatigue is −1 TL). */

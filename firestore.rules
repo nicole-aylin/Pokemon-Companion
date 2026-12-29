@@ -13,7 +13,8 @@ rules_version = '2';
 //   and gm_history, the history of changes to those).
 // - Collections named private_<email> belong to that person. The owner can read them too.
 // - rules (the dex, moves, items...) can be read by every member and changed only by the owner.
-// - trainers and pokemon (character sheets) carry an `owner` email: every member can read them,
+// - trainers and pokemon (character sheets) carry an `owner` email, and so do eggs and breeding
+//   (feature 32: the Eggs on a trainer's sheet and their weekly breeding checks): every member can read them,
 //   and only that player or the campaign owner can create, change or delete one. A player can
 //   hand their own Pokemon to another player's trainer (a trade): the change may set a new owner.
 // - marts, stock and trades (feature 5 and 36) are shared like the region: any member can write.
@@ -58,7 +59,7 @@ service cloud.firestore {
         function appendOnly() { return coll in ['rolls', 'history', 'gm_history', 'ledger']; }
         function ownerWrites() { return coll in ['rules']; }
         function playerWrite() { return playerMay() && !ownerWrites(); }
-        function sheets() { return coll in ['trainers', 'pokemon']; }
+        function sheets() { return coll in ['trainers', 'pokemon', 'eggs', 'breeding']; }
         function ownsNew() { return request.resource.data.get('owner', '') == myEmail(); }
         function ownsOld() { return resource.data.get('owner', '') == myEmail(); }
 

@@ -11,7 +11,14 @@
 //   remove(cid, coll, id)
 //   joinCampaign(cid, code)              adds the signed-in person to a campaign by its invite code
 //   status                               'local' | 'synced' | 'offline'
+//   waiting                              changes saved on this device and not yet sent (Firebase only)
 //   signOut()                            (Firebase only)
+//
+// Offline (feature 25): Firestore keeps the campaigns in this browser (persistentLocalCache) and
+// queues changes made offline, sending them when the connection returns. A Firestore write only
+// resolves once the server has it, so set/setMany/remove resolve as soon as the change is saved
+// here when there's no connection (or the server is slow), and a later failure is reported with
+// a 'utt-write-failed' event. 'utt-status' fires when the status or the waiting count changes.
 //
 // A campaign record holds: id, name, region, setting, game, ownerEmail, members (lower-case emails,
 // owner included), archived, created. Inside a campaign every document is stored as one JSON
@@ -247,13 +254,32 @@ async function firebaseBackend() {
   const cdoc = id => Fs.doc(fs, 'campaigns', id);
   const ccol = (cid, coll) => Fs.collection(fs, 'campaigns', cid, coll);
 
+  // writes the server hasn't confirmed yet (see the top of this file)
+  const inFlight = new Set();
+  const notify = () => window.dispatchEvent(new CustomEvent('utt-status'));
+  const setStatus = s => { if (backend.status !== s) { backend.status = s; notify(); } };
+  window.addEventListener('online', () => setStatus('synced'));
+  window.addEventListener('offline', () => setStatus('offline'));
+  function settle(p, what) {
+    let handedBack = false;
+    const token = {};
+    inFlight.add(token); backend.waiting = inFlight.size; notify();
+    const done = p.then(() => true, err => {
+      console.error(what, err);
+      if (handedBack) window.dispatchEvent(new CustomEvent('utt-write-failed', { detail: { what, error: err } }));
+      else throw err;
+    }).finally(() => { inFlight.delete(token); backend.waiting = inFlight.size; notify(); });
+    const wait = new Promise(resolve => setTimeout(resolve, navigator.onLine ? 4000 : 0));
+    return Promise.race([done, wait.then(() => { handedBack = true; })]);
+  }
+
   const backend = {
-    kind: 'firebase', status: 'synced', me,
+    kind: 'firebase', status: navigator.onLine ? 'synced' : 'offline', waiting: 0, me,
     signOut: async () => { try { window.google?.accounts.id.disableAutoSelect(); } catch {} await Au.signOut(auth); location.reload(); },
     watchCampaigns(cb) {
       const q = Fs.query(Fs.collection(fs, 'campaigns'), Fs.where('members', 'array-contains', email));
       return Fs.onSnapshot(q, { includeMetadataChanges: true }, snap => {
-        backend.status = snap.metadata.fromCache ? 'offline' : 'synced';
+        setStatus(snap.metadata.fromCache || !navigator.onLine ? 'offline' : 'synced');
         cb(snap.docs.map(d => ({ ...d.data(), id: d.id })));
       }, err => { console.error(err); cb([]); });
     },
@@ -279,18 +305,18 @@ async function firebaseBackend() {
         cb(new Map(snap.docs.map(d => [d.id, unpack(d)])));
       }, err => { console.warn(coll, err.code); cb(new Map()); });
     },
-    set: (cid, coll, id, value) => Fs.setDoc(Fs.doc(fs, 'campaigns', cid, coll, id), pack(value)),
+    set: (cid, coll, id, value) => settle(Fs.setDoc(Fs.doc(fs, 'campaigns', cid, coll, id), pack(value)), `${coll}/${id}`),
     async setMany(cid, coll, values) {
       for (let i = 0; i < values.length; i += 400) {
         const b = Fs.writeBatch(fs);
         values.slice(i, i + 400).forEach(v => b.set(Fs.doc(fs, 'campaigns', cid, coll, v.id), pack(v)));
-        await b.commit();
+        await settle(b.commit(), coll);
       }
     },
     // The rules let anyone signed in add themselves (and only themselves) to `members`, if the
     // code they send matches the campaign's invite code. They can't read the campaign first.
     joinCampaign: (cid, code) => Fs.updateDoc(cdoc(cid), { members: Fs.arrayUnion(email), joinCode: code }),
-    remove: (cid, coll, id) => Fs.deleteDoc(Fs.doc(fs, 'campaigns', cid, coll, id)),
+    remove: (cid, coll, id) => settle(Fs.deleteDoc(Fs.doc(fs, 'campaigns', cid, coll, id)), `${coll}/${id}`),
   };
   return backend;
 }

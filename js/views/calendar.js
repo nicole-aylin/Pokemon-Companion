@@ -1,8 +1,8 @@
 // Calendar (features 4, 21 and 31): the in-game date, a month of days, and for each day its
 // events, notes, rolls, bag changes and what each trainer spent it on. Everything here is in-game. Ending a day
 // rests everyone, subtracts rations, recharges Tera Orbs, moves the date on and fires that day's
-// timed events (the Monday swarm roll and the Sunday night mart restock). A day end can be undone
-// while it is the latest one.
+// timed events (the Monday swarm roll and the Sunday night mart restock), and rolls the new day's
+// weather where the party is (feature 38, weather.js). A day end can be undone while it is the latest one.
 //
 // #calendar           the current in-game day
 // #calendar/<iso>     that day
@@ -21,6 +21,9 @@ import { notesFor } from './notes.js';
 import * as LK from '../legendkeeper.js';
 import * as M from '../marts.js';
 import * as S from '../story.js';
+import * as A from '../activities.js';
+import * as T from '../travel.js';
+import * as W from '../weather.js';
 
 const WEBHOOK_KEY = cid => `utt:webhook:${cid}`;   // the Discord webhook stays on the owner's device
 const LK_KEY = LK.KEY_STORE;                         // and so does the LegendKeeper API key
@@ -73,12 +76,19 @@ export function mount(root, ctx, param = '') {
     return `<section class="card cal-head">
       <div class="head-row"><div><p class="muted small" style="margin:0">Today in game</p>
         <h1>${esc(D.longDate(t))}</h1>
-        <p class="muted small" style="margin:0">${esc(D.season(t, hemi()))}${D.weekday(t) === 1 ? ' · Monday: swarm week starts' : ''}</p></div>
-        <div class="row wrap"><button class="primary end-day">End the day…</button>
+        <p class="muted small" style="margin:0">${esc(D.season(t, hemi()))}${D.weekday(t) === 1 ? ' · Monday: swarm week starts' : ''}</p>
+        <p class="small" style="margin:.2rem 0 0">${headWeather(t)}</p></div>
+        <div class="row wrap"><button class="primary end-day">End the day…</button><a class="button-like" href="#travel">Travel${W.activeJourney(camp) ? ' (on the road)' : ''}</a>
         ${camp.isOwner ? '<button class="set-date">Set the date…</button>' : ''}</div></div>
       ${le ? `<p class="small muted">${esc(D.shortDate(le.date))} was ended by ${esc(le.endedBy || 'someone')}. <button class="link undo-end" data-d="${esc(le.date)}">Undo that day end</button></p>` : ''}
       ${lkHeadHtml()}
     </section>`;
+  }
+
+  function headWeather(iso) {
+    const w = W.weatherOn(camp, iso);
+    if (w) return `${esc(T.weatherLine(w))} <a class="small" href="#travel">Change</a>`;
+    return `<span class="muted">Weather not rolled.</span> <button class="link roll-weather">Roll it</button>${W.partyPlaceId(camp) ? '' : ' <span class="muted">(set where the party is on the <a href="#travel">Travel</a> screen for its biome)</span>'}`;
   }
 
   // ---------------------------------------------------------------- LegendKeeper (feature 4)
@@ -248,6 +258,7 @@ export function mount(root, ctx, param = '') {
     return `<section class="card day-card">
       <h2>${esc(D.longDate(iso))}${isToday ? ' <span class="badge">Today</span>' : ''}${d.ended ? ' <span class="badge muted">Ended</span>' : ''}${iso > today() ? ' <span class="badge muted">Not yet</span>' : ''}</h2>
 
+      ${d.weather ? `<p class="small">${esc(T.weatherLine(d.weather))}${d.weather.placeName ? ` <span class="muted">· ${esc(d.weather.placeName)}</span>` : ''}</p>` : ''}
       <h3>Events</h3>
       <ul class="plain day-list">${(d.events || []).map((ev, i) => `<li class="row"><span>${esc(ev.text)}</span><span class="spacer"></span>
         <button class="icon remove-event" data-i="${i}" aria-label="Remove event">×</button></li>`).join('') || '<li class="muted small">No events.</li>'}</ul>
@@ -305,7 +316,7 @@ export function mount(root, ctx, param = '') {
     const fed = (e.rations || []).filter(r => r.fed);
     if (fed.length) lines.push(`Fed, no rations used: ${fed.map(r => esc(r.trainer)).join(', ')}.`);
     if (e.swarm) lines.push(`Monday swarm roll: ${e.swarm}${e.swarm === 4 ? ' (a swarm occurs)' : ''}.`);
-    if (e.restocked?.length) lines.push(`Sunday night restock: ${e.restocked.length} mart${e.restocked.length > 1 ? 's' : ''} rolled new stock.`);
+    if (e.restocked?.length) lines.push(`Pokemart stock rolled: ${e.restocked.length} mart${e.restocked.length > 1 ? 's' : ''}.`);
     if (e.careDue?.length) lines.push(`Care Day due again: ${e.careDue.map(esc).join(', ')}.`);
     if (e.pending?.length) lines.push(`Rest still to apply: ${e.pending.map(id => esc(camp.get('trainers', id)?.name || '?')).join(', ')}.`);
     return `<h3>Day end</h3><ul class="plain small day-list">${lines.map(l => `<li>${l}</li>`).join('')}</ul>`;
@@ -436,35 +447,7 @@ export function mount(root, ctx, param = '') {
     };
   }
 
-  /** Writes an activity and its gains to the Pokemon sheets (and funds to the ledger). */
-  async function applyActivity({ trainer: t, type, night, gains, funds, note }) {
-    const iso = today();
-    const act = { id: newId(), date: iso, trainerId: t.id, owner: t.owner, type, night, applied: [], funds: 0, ledgerId: null, note, by: me, at: Date.now() };
-    const label = type === 'battle-exp' ? 'Battle EXP' : `${D.DAY_TYPES[type].label} Day`;
-    for (const g of gains) {
-      const p = camp.get('pokemon', g.pid);
-      if (!p) continue;
-      const before = { exp: +p.exp || 0, companion: p.companion || null, careDays: p.careDays || [] };
-      p.exp = (+p.exp || 0) + g.exp;
-      if (g.friendship) p.companion = D.gainFriendship(p.companion, g.friendship);
-      if (g.care) p.careDays = [...new Set([...(p.careDays || []), iso])].sort();
-      const after = { exp: p.exp, companion: p.companion || null, careDays: p.careDays || [] };
-      await camp.put('pokemon', p, `${label}: ${pkName(p)}${g.exp ? ` +${g.exp} EXP` : ''}`);
-      act.applied.push({ pid: p.id, name: pkName(p), exp: g.exp, friendship: g.friendship || 0, before, after });
-      const ei = C.expInfo(p);
-      if (ei.canRankUp && !C.expInfo({ ...p, exp: before.exp }).canRankUp) toast(`${pkName(p)} can Rank up now. Open its sheet on the Team screen.`);
-    }
-    if (funds) {
-      const r = roll('2d4');
-      await camp.addRoll({ expr: '2d4', result: r, why: `${t.name}: trainer battle funds ((2d4 + level ${+t.level || 0}) × 200)` });
-      act.funds = (r.total + (+t.level || 0)) * 200;
-      const entry = { id: newId(), at: Date.now(), by: me, gameDate: iso, holder: t.id, item: '', qty: 0, money: act.funds, reason: 'reward', note: 'Trainer battles on a Training Day' };
-      await camp.put('ledger', entry);
-      act.ledgerId = entry.id;
-      toast(`${t.name} earned P${act.funds.toLocaleString()} (2d4 rolled ${r.total}).`);
-    }
-    await camp.put('activities', act, `${t.name}: ${label}${night ? ' at night' : ''}`);
-  }
+  const applyActivity = opts => A.applyActivity(camp, { ...opts, date: today() });
 
   /** Takes an activity back: its EXP, Companion Points and Care Day, and any funds. */
   async function removeActivity(act) {
@@ -544,8 +527,9 @@ export function mount(root, ctx, param = '') {
         ⚠️ Team Pokemon only (the box is fed by the PC): the rules don't say either way.</p>
 
       <h3>What happens next</h3>
-      <ul class="small">${D.weekday(next) === 1 ? '<li>It\'s Monday: the weekly swarm roll (1d4, a 4 means a swarm somewhere in the region) is rolled and logged.</li><li>Sunday night: every Pokemart rolls a new week\'s stock, logged in the roll log.</li>' : ''}
+      <ul class="small">${D.weekday(next) === 1 ? `<li>It's Monday: the weekly swarm roll (1d4, a 4 means a swarm somewhere in the region) is rolled and logged.</li><li>Sunday night: ${M.partyTown(camp) ? `the ${esc(M.partyTown(camp).name)} Pokemart (where the party is) rolls a new week's stock, logged in the roll log` : 'no Pokemart restocks, because the party isn\'t in a town with one'}.</li>` : ''}
         <li>Asleep and Frozen end${C.teraOn(camp) ? ', Tera Orbs recharge, and "Terastallized this battle" is cleared' : ''}.</li>
+        <li>${W.canAutoRoll(camp) ? `The new day's weather is rolled for ${esc(W.publicName(camp, W.partyPlaceId(camp)) || 'where the party is')} (${esc(T.climateName(W.climateAt(camp, W.partyPlaceId(camp)).climate))}, ${esc(D.season(next, hemi()))}).` : 'The new day\'s weather isn\'t rolled: set where the party is on the Travel screen, and it will be.'}</li>
         ${sync.discord?.on ? `<li>Discord: ${camp.isOwner ? 'the day-end message is posted with the webhook saved on this device.' : 'the campaign owner posts the message.'}</li>` : ''}
         ${sync.legendkeeper?.on ? `<li>LegendKeeper: ${camp.isOwner ? `today's events go to the ${LK.EVENTS_LANE} lane, and Today moves to ${esc(D.shortDate(next))}.` : 'the campaign owner\'s device moves Today and adds the events.'}</li>` : ''}</ul>
       ${sync.legendkeeper?.on && camp.isOwner ? `<p class="small muted lk-check"></p>${lkKeyField(false)}` : ''}
@@ -641,12 +625,10 @@ export function mount(root, ctx, param = '') {
       await camp.addRoll({ expr: '1d4', result: r, why: 'Weekly swarm roll (Rules/12): a 4 means a swarm', gameDate: next });
       swarm = r.total;
     }
-    // Sunday night: every mart players can see rolls a new week's stock (the owner's device also
-    // rolls the hidden towns'). A mart that already has this week's stock keeps it.
+    // Sunday night: the mart where the party is rolls a new week's stock. No other town's is rolled
+    // (marts.js partyTown). On any other night it's stocked only if it has none this week yet.
     let restocked = [];
-    if (D.weekday(next) === 1 && camp.get('marts', 'regional')?.items?.length) {
-      try { restocked = await M.restock(camp, next, { gameDate: next }); } catch (err) { console.error('restock', err); }
-    }
+    try { restocked = await M.stockHere(camp, next, { from: D.weekday(next) === 1 ? 'restock' : 'arrival', gameDate: next }); } catch (err) { console.error('restock', err); }
     // faction countdowns (Rules/09) roll on their time scale. Hidden ones are the owner's alone,
     // so only the owner's device rolls them; days ended elsewhere are rolled from the Story screen.
     let factions = [];
@@ -665,19 +647,26 @@ export function mount(root, ctx, param = '') {
     state.sel = next; state.month = next.slice(0, 7);
     draw();
 
+    // the new day's weather, where the party is (feature 38)
+    let weather = W.weatherOn(camp, next);
+    if (!weather && W.canAutoRoll(camp)) {
+      try { weather = await W.rollDayWeather(camp, next, { auto: true }); } catch (err) { console.error('weather', err); }
+    }
     const lkMsg = await syncLK(iso);
-    const msg = D.dayEndMessage(iso, { hemisphere: hemi(), careDue, swarm });
+    const msg = D.dayEndMessage(iso, { hemisphere: hemi(), careDue, swarm, weather: weather ? T.weatherLine(weather) : '' });
     const posted = await postDiscord(msg, iso);
     const short = rationLog.filter(r => r.short);
     const res = modal(`It's ${D.shortDate(next)}`, `<p>${esc(D.longDate(next))}, ${esc(D.season(next, hemi()))}.</p>
       <ul class="small">
+        ${weather ? `<li>Weather: <strong>${esc(T.weatherLine(weather))}</strong>.</li>` : ''}
+        ${W.activeJourney(camp) ? '<li>On the road: <a href="#travel">travel today</a>.</li>' : ''}
         <li>${snapshot.length} sheet${snapshot.length === 1 ? '' : 's'} rested${pending.length ? `; rest waits for ${pending.map(id => esc(camp.get('trainers', id)?.name)).join(', ')} (their player applies it from the Calendar)` : ''}.</li>
         ${rationLog.some(r => r.qty) ? `<li>Rations: ${rationLog.filter(r => r.qty).map(r => `${esc(r.trainer)} −${r.qty} ${esc(r.item)}`).join(', ')}.</li>` : '<li>No rations subtracted.</li>'}
         ${short.length ? `<li class="warn-text">Short of food: ${short.map(shortText).join(', ')}.</li>` : ''}
         ${rationLog.some(r => r.fed) ? `<li>Fed, no rations used: ${rationLog.filter(r => r.fed).map(r => esc(r.trainer)).join(', ')}.</li>` : ''}
         ${swarm !== null ? `<li><strong>Swarm roll: ${swarm}.</strong> ${swarm === 4 ? 'A swarm occurs somewhere in the region. Start it on the Region screen (a route\'s sheet → Start a swarm).' : 'No swarm this week.'}</li>` : ''}
         ${careDue.length ? `<li>Care Day available again: ${careDue.map(esc).join(', ')}.</li>` : ''}
-        ${restocked.length ? `<li>Sunday night restock: ${restocked.length} mart${restocked.length > 1 ? 's have' : ' has'} new stock (Marts screen).</li>` : ''}
+        ${restocked.length ? `<li>${D.weekday(next) === 1 ? 'Sunday night restock' : 'Pokemart stocked'}: ${esc(M.partyTown(camp)?.name || 'the party\'s town')} has this week\'s stock (Marts screen).</li>` : ''}
         ${factions.length ? `<li>Faction countdowns: ${factions.map(r => esc(S.reportLine(r))).join(' ')}</li>` : ''}
         ${lkMsg ? `<li class="${lkMsg.includes('not synced') ? 'warn-text' : ''}">${esc(lkMsg)}</li>` : ''}
         ${posted ? `<li>${esc(posted)}</li>` : ''}
@@ -807,6 +796,7 @@ export function mount(root, ctx, param = '') {
         state.month = D.isoOf(d).slice(0, 7); draw();
       } else if (b.matches('.to-today')) selectDay(today());
       else if (b.matches('.end-day')) { await dexReady; endDialog(); }
+      else if (b.matches('.roll-weather')) await W.rollDayWeather(camp, today());
       else if (b.matches('.set-date')) setDateDialog();
       else if (b.matches('.undo-end')) await undoEnd(b.dataset.d);
       else if (b.matches('.lk-sync')) await lkSyncNow();
@@ -832,6 +822,6 @@ export function mount(root, ctx, param = '') {
   });
 
   draw();
-  const watched = new Set(['days', 'activities', 'meta', 'trainers', 'pokemon', 'ledger', 'rolls', 'notes', 'campaigns']);
+  const watched = new Set(['days', 'activities', 'meta', 'trainers', 'pokemon', 'ledger', 'rolls', 'notes', 'campaigns', 'journeys', 'biomes']);
   return { update: coll => { if (watched.has(coll) || coll.startsWith('private_')) draw(); } };
 }

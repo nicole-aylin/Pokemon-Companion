@@ -254,12 +254,12 @@ export function rested({ health, max, status = [] }, hours, center = false) {
 }
 
 // ------------------------------------------------------------------ day-end message (Discord)
-/** The same message Tasmere/Day-End/day_end.py builds, for the day after `ending`. */
-export function dayEndMessage(ending, { hemisphere = 'southern', careDue = [], swarm = null } = {}) {
+/** The same message Tasmere/Day-End/day_end.py builds, for the day after `ending`. weather: a line, once rolled. */
+export function dayEndMessage(ending, { hemisphere = 'southern', careDue = [], swarm = null, weather = '' } = {}) {
   const next = addDays(ending, 1);
   const d = toDate(next);
   const lines = [`📅 **${WEEKDAYS[d.getUTCDay()]}, ${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}** (${season(next, hemisphere)})`, '',
-    '🌦️ Roll for today\'s weather.',
+    weather ? `🌦️ Today's weather: ${weather}.` : '🌦️ Roll for today\'s weather.',
     '🍖 Rations were subtracted for yesterday: 1 per trainer, and 1 per Pokemon that is Medium or smaller, 2 per Large, 3 per Huge or bigger (not for anyone fed at a Pokemon Center).'];
   if (weekday(next) === 1) {
     lines.push(swarm === null ? '🐾 It\'s Monday: roll 1d4 for a swarm. On a 4, one occurs somewhere in the region.'

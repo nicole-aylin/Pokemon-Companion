@@ -12,6 +12,9 @@ import {
   KINDS, GROUPS, COLUMNS, emptyLists, loadDex, checkSlot, effectiveLists, findPlace, placeName,
   fullOf, listCounts, saveLists, dropLists,
 } from '../region.js';
+import * as TR from '../travel.js';
+import * as HF from './hexflower.js';
+import { season as seasonOf } from '../days.js';
 
 export function mount(root, ctx, param = '') {
   const camp = ctx.campaign;
@@ -239,7 +242,8 @@ export function mount(root, ctx, param = '') {
     if (p.route) {
       add('Between', p.route.ends.map(e => e ? `<button class="link goto" data-id="${esc(e)}">${esc(placeName(camp, e))}</button>` : '?').join(' – '));
       if (p.kind === 'route') add('Safety', p.route.safe ? 'Safe Route: patrolled and kept clear' : 'Unsafe Route');
-      add('Travel time', p.route.travelDays ? `${p.route.travelDays} day${p.route.travelDays == 1 ? '' : 's'}` : '');
+      { const dflt = TR.settingsOf(camp)[p.kind === 'ferry' ? 'ferryDays' : 'routeDays'];
+        add('Travel time', p.route.travelDays ? `${p.route.travelDays} day${p.route.travelDays == 1 ? '' : 's'}` : `<span class="muted">Not set: the Travel screen counts ${dflt} day${dflt == 1 ? '' : 's'} ⚠️</span>`); }
       add('Terrain', esc(p.route.terrain));
       add('Encounter DC', p.route.dc ?? '');
     }
@@ -388,13 +392,41 @@ export function mount(root, ctx, param = '') {
         <dt>Region</dt><dd>${esc(regionName(b.regionId) || '—')}</dd>
         ${b.where ? `<dt>Where</dt><dd>${esc(b.where)}</dd>` : ''}
         ${b.habitats ? `<dt>Dex habitats</dt><dd>${esc(b.habitats)}</dd>` : ''}
+        <dt>Climate</dt><dd>${esc(TR.climateName(TR.guessClimate(b)))}${b.climate ? '' : ' <span class="muted small">(a guess from its name and habitats)</span>'}</dd>
         ${b.notes ? `<dt>Notes</dt><dd>${md(b.notes)}</dd>` : ''}
       </dl>
       <h3>Wild Pokemon</h3>
       ${owner ? '' : '<p class="muted small">The GM reveals these as you learn about them.</p>'}
       ${listTable(listsOf(b), { editable: owner, owner: `biome:${b.id}`, biomeId: b.id })}<p class="slot-msg" role="status"></p>
+      ${biomeWeather(b)}
       ${using.length ? `<h3>Used by</h3><p>${using.map(p => `<button class="link goto" data-id="${esc(p.id)}">${esc(p.name)}</button>${p.lists ? ' (own lists)' : ''}`).join(', ')}</p>` : ''}
       <div class="row end">${owner ? '<button class="danger delete-biome">Delete…</button>' : ''}<button class="primary edit">Edit</button></div>`;
+  }
+
+  // ---------------------------------------------------------------- a biome's weather (feature 38)
+  let flSeason = seasonOf(camp.today(), camp.record.config?.calendar?.hemisphere || 'southern') || 'Summer';
+  function biomeWeather(b) {
+    const climate = TR.guessClimate(b);
+    const f = TR.flowerFor(TR.settingsOf(camp), { biome: b, climate, season: flSeason });
+    return `<h3>Weather</h3>
+      <div class="chips">${TR.SEASONS.map(se => `<button class="chip fl-season ${se === flSeason ? 'on' : ''}" data-se="${se}">${se}${b.flowers?.[se] ? ' ✎' : ''}</button>`).join('')}</div>
+      <div class="flower-row">${HF.flowerSvg(f.cells)}<div>
+        <p class="small">${f.source === 'biome' ? 'This biome\'s own flower.' : `The ${esc(TR.climateName(climate))} ${flSeason} flower${f.source === 'campaign' ? ' (this campaign\'s)' : ''}.`}</p>
+        ${HF.sharesHtml(f.cells)}${HF.movesHtml()}
+        ${owner ? `<div class="row wrap"><button class="small edit-flower">Change ${flSeason} for this biome…</button>${f.source === 'biome' ? '<button class="small link drop-flower">Use the climate\'s again</button>' : ''}</div>` : ''}</div></div>`;
+  }
+  function flowerDialog(b) {
+    const climate = TR.guessClimate(b);
+    const start = TR.flowerFor(TR.settingsOf(camp), { biome: b, climate, season: flSeason }).cells;
+    const m = modal(`${b.name}: ${flSeason} weather`, `<div class="fl-editor"></div>${HF.movesHtml()}
+      <div class="row end"><button class="cancel">Cancel</button><button class="primary save">Save</button></div>`);
+    const ed = HF.flowerEditor(m.el.querySelector('.fl-editor'), start);
+    m.el.querySelector('.cancel').onclick = m.close;
+    m.el.querySelector('.save').onclick = async () => {
+      const cur = camp.get('biomes', b.id);
+      await camp.put('biomes', { ...cur, flowers: { ...(cur.flowers || {}), [flSeason]: ed.get() } }, `${cur.name}: ${flSeason} weather flower`);
+      m.close(); fillSheet();
+    };
   }
 
   function biomeForm(b) {
@@ -403,6 +435,8 @@ export function mount(root, ctx, param = '') {
       <label>Region ${regionSelect(b?.regionId)}</label>
       <label>Where <textarea name="where" rows="2">${esc(b?.where || '')}</textarea></label>
       <label>Dex habitats <input name="habitats" maxlength="120" value="${esc(b?.habitats || '')}"></label>
+      <label>Climate, for the weather <select name="climate"><option value="">Guess from the name and habitats (${esc(TR.climateName(TR.guessClimate({ ...(b || {}), climate: '' })))})</option>
+        ${TR.CLIMATES.map(([k, l]) => `<option value="${k}" ${b?.climate === k ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
       <label>Notes <textarea name="notes" rows="3">${esc(b?.notes || '')}</textarea></label>
       <p class="neg err" role="alert"></p>
       <div class="row end"><button type="button" class="cancel-edit">Cancel</button><button class="primary">Save</button></div></form>`;
@@ -429,7 +463,7 @@ export function mount(root, ctx, param = '') {
           const f = new FormData(form);
           const old = openSheet.id ? camp.get('biomes', openSheet.id) : null;
           const b = { ...(old || { lists: emptyLists() }), id: openSheet.id || newId(), name: f.get('name').trim(), regionId: f.get('regionId'),
-            where: f.get('where').trim(), habitats: f.get('habitats').trim(), notes: f.get('notes').trim() };
+            where: f.get('where').trim(), habitats: f.get('habitats').trim(), climate: f.get('climate') || '', notes: f.get('notes').trim() };
           if (!b.name) { form.querySelector('.err').textContent = 'Give it a name.'; return; }
           await camp.put('biomes', b, old ? `Edited ${b.name}` : `Added biome ${b.name}`);
           openSheet.id = b.id; openSheet.edit = false; fillSheet(); renderResults();
@@ -460,6 +494,14 @@ export function mount(root, ctx, param = '') {
       const p = openSheet.kind === 'place' && openSheet.id ? findPlace(camp, openSheet.id) : null;
       try {
         if (b.classList.contains('edit')) { openSheet.edit = true; fillSheet(); el.querySelector('input')?.focus(); }
+        else if (b.classList.contains('fl-season')) { flSeason = b.dataset.se; fillSheet(); }
+        else if (b.classList.contains('edit-flower') && owner) flowerDialog(camp.get('biomes', openSheet.id));
+        else if (b.classList.contains('drop-flower') && owner) {
+          const cur = camp.get('biomes', openSheet.id);
+          const { [flSeason]: _, ...rest } = cur.flowers || {};
+          await camp.put('biomes', { ...cur, flowers: rest }, `${cur.name}: ${flSeason} weather from the climate again`);
+          fillSheet();
+        }
         else if (b.classList.contains('cancel-edit')) { if (!openSheet.id) openSheet.close(); else { openSheet.edit = false; fillSheet(); } }
         else if (b.classList.contains('goto')) sheet('place', b.dataset.id);
         else if (b.classList.contains('goto-biome')) sheet('biome', b.dataset.id);

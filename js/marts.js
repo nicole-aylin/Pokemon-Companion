@@ -18,6 +18,9 @@
 //   gm_stock/…              the same, for a town hidden from players
 //
 // A week runs Monday to Sunday: the restock happens when the calendar passes from Sunday to Monday.
+// Only the mart where the party is gets stock, and only it shows (partyTown): a town the party
+// reaches later in the week is stocked when they arrive (stockHere), so no other town's shelf is
+// ever rolled or seen.
 import { addDays, weekday, longDate } from './days.js';
 import { itemPrice } from './characters.js';
 import { load as loadRules } from './rules.js';
@@ -161,9 +164,27 @@ export async function restock(camp, week, { only = null, items = null, from = 'r
   const shown = made.stock.map(s => s.town), hiddenN = made.gm_stock.length;
   if (names.length) {
     await camp.addRoll({ expr: 'Mart stock', result: { terms: [], total: names.length }, gameDate,
-      why: `${from === 'restock' ? 'Sunday night restock' : 'Stock rolled'} for the week of ${longDate(week)}: ${[shown.join(', '), hiddenN ? `${hiddenN} hidden mart${hiddenN > 1 ? 's' : ''}` : ''].filter(Boolean).join(', ')}` });
+      why: `${from === 'restock' ? 'Sunday night restock' : from === 'arrival' ? 'The party arrived: stock rolled' : 'Stock rolled'} for the week of ${longDate(week)}: ${[shown.join(', '), hiddenN ? `${hiddenN} hidden mart${hiddenN > 1 ? 's' : ''}` : ''].filter(Boolean).join(', ')}` });
   }
   return [...made.stock.map(s => ({ coll: 'stock', id: s.id })), ...made.gm_stock.map(s => ({ coll: 'gm_stock', id: s.id }))];
+}
+
+/**
+ * The town with a Pokemart where the party is (meta/party, set on the Travel screen), or null: on
+ * the road, at a place with no mart, or nowhere set. A hidden town only for the owner.
+ */
+export function partyTown(camp) {
+  if (camp.all('journeys').some(j => j.status === 'travelling')) return null;
+  const id = camp.get('meta', 'party')?.placeId;
+  const p = id ? camp.get('locations', id) || (camp.isOwner ? camp.get('gm_locations', id) : null) : null;
+  return p && hasMart(p) ? p : null;
+}
+
+/** Stocks the party's town for the week of `iso` if it has no stock yet. Returns what restock() does. */
+export async function stockHere(camp, iso = camp.today(), { from = 'arrival', gameDate = iso, items = null } = {}) {
+  const t = partyTown(camp);
+  if (!t || !camp.get('marts', 'regional')?.items?.length) return [];
+  return restock(camp, weekOf(iso), { only: [t.id], from, gameDate, items });
 }
 
 /** Whether nothing has been bought from a stock yet (so a restock can be taken back). */

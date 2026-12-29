@@ -20,6 +20,8 @@ import { effectiveLists, findPlace, fullOf, COLUMNS } from '../region.js';
 import * as C from '../characters.js';
 import * as E from '../encounters.js';
 import { shortDate } from '../days.js';
+import { weatherOn } from '../weather.js';
+import { weatherLine, weatherOf } from '../travel.js';
 
 const TABS = [['roll', 'Roll'], ['open', 'Open'], ['loot', 'Loot']];
 const COL_LABEL = Object.fromEntries(COLUMNS);
@@ -228,6 +230,8 @@ export function mount(root, ctx, param = '') {
       steps: Object.entries(d.steps).map(([key, s]) => ({ key, label: s.label, roll: s.roll ?? null, sides: s.sides ?? null, text: s.text })),
       band: d.band ? { key: d.band.key, label: d.band.label, exp: d.band.exp } : null, mode: d.mode, partyAvg: d.avg ?? null,
       wild: d.wild.map(w => { const { log, ...rest } = w; return rest; }), status: 'open', by: me, at: Date.now(), title: who,
+      // the day's weather carries into the battle (Rules/08, Rules/14; feature 38)
+      weather: (() => { const w = weatherOn(camp, camp.today()); return w ? { key: w.key, label: w.label, battle: w.battle || '', obscure: w.obscure || '' } : null; })(),
     };
     await camp.put('encounters', enc, `Encounter: ${who}${enc.placeName ? ` at ${enc.placeName}` : ''}`);
     await markSeen(d.wild.map(w => w.species));
@@ -285,6 +289,7 @@ export function mount(root, ctx, param = '') {
         ${pl.hidden ? ' <span class="badge warn">🔒 Hidden</span> The roll log says "a hidden place".' : ''}</p>` : ''}
       <fieldset class="choices party"><legend>Party <span class="muted small">(average Rank ${avg ?? '—'})</span></legend>
         <div class="row wrap">${trainers().map(t => `<label class="check"><input type="checkbox" class="party-t" value="${esc(t.id)}" ${ids.has(t.id) ? 'checked' : ''}> ${esc(t.name)}</label>`).join('') || '<span class="muted small">No trainers yet: Rank comes out as if the party were Rank 1.</span>'}</div></fieldset>
+      ${(() => { const w = weatherOn(camp, camp.today()); return `<p class="small">${w ? `Today: ${esc(weatherLine(w))}.` : '<span class="muted">Today\'s weather isn\'t rolled yet</span> (<a href="#travel">Travel</a>).'}</p>`; })()}
       <div class="row wrap"><button class="primary roll-all" ${R.tables.size ? '' : 'disabled'}>Roll an encounter</button>
         <button class="wild-only" ${pl?.lists || pl?.swarm ? '' : 'disabled'}>Wild Pokemon only</button>
         <span class="spacer"></span>${state.draft ? '<button class="clear-draft small">Clear</button>' : ''}</div>
@@ -348,6 +353,7 @@ export function mount(root, ctx, param = '') {
         <span class="muted small">${esc(shortDate(e.gameDate || ''))}</span></header>
       ${e.steps?.length ? `<details class="small"><summary>${esc(e.steps.filter(s => ['what', 'where', 'why', 'reaction'].includes(s.key)).map(s => s.text).join(' · ') || 'Rolls')}</summary>
         <ol class="plain enc-steps">${e.steps.map(s => stepRow(s.key, s, { reroll: false })).join('')}</ol></details>` : ''}
+      ${e.weather?.battle || e.weather?.obscure ? `<p class="small">${esc(weatherOf(e.weather.key).icon)} ${esc(e.weather.label)}: the battle starts in ${e.weather.battle ? `<strong>${esc(e.weather.battle)}</strong>` : 'no weather'}${e.weather.obscure ? `, with ${esc(e.weather.obscure)} Obscurement` : ''} (Rules/14).</p>` : ''}
       ${e.band ? `<p class="small"><span class="badge">${esc(e.band.label)}</span> ${esc(e.band.exp)} battle: ${exp[0]} EXP on a win, ${exp[1]} on a loss or draw, +${exp[2]} for each enemy Pokemon beyond the party's (Rules/05).</p>` : ''}
       ${e.wild.length ? `<ul class="plain wild-list">${e.wild.map(w => wildRow(e, w)).join('')}</ul>` : '<p class="muted small">No wild Pokemon in this encounter.</p>'}
       <div class="row wrap">${camp.isOwner ? `<button class="small add-wild" data-id="${esc(e.id)}">Add a wild Pokemon</button>` : ''}<span class="spacer"></span>

@@ -427,3 +427,25 @@ table.mart-list input:disabled, table.tweaks input:disabled { opacity: .35; }
 .loot-list .loot-name { flex: 1 1 10rem; }
 .throw-form .odds { min-height: 2.5em; }
 .chip.on .badge.muted { color: inherit; border-color: currentColor; }
+
+/* Travel and weather (features 17 and 38) */
+.weather-now { font-size: 1.1rem; font-weight: 600; margin: .2rem 0; }
+.journey-bar { height: .6rem; border-radius: 99px; background: var(--line); overflow: hidden; margin: .3rem 0 .4rem; }
+.journey-bar span { display: block; height: 100%; background: var(--accent); }
+ol.legs { margin: .3rem 0; padding-left: 1.4rem; }
+ol.legs li { margin: .15rem 0; }
+.cur-leg strong { color: var(--accent); }
+.day-result { border-top: 1px solid var(--line); margin-top: .6rem; padding-top: .4rem; }
+.travel-tables details { margin: .3rem 0; }
+/* weather hex flowers */
+.flower-row { display: flex; flex-wrap: wrap; gap: .8rem; align-items: flex-start; margin: .4rem 0; }
+.flower-row > div { flex: 1 1 14rem; }
+.hexflower { max-width: 100%; height: auto; }
+.hexflower polygon { fill: var(--card); stroke: var(--line); stroke-width: 1.5; }
+.hexflower text { font-size: 17px; pointer-events: none; }
+.hexflower .obstacle polygon { fill: #fbefd5; }
+.hexflower .from polygon { stroke: var(--muted); stroke-dasharray: 4 3; stroke-width: 2.5; }
+.hexflower .cur polygon { stroke: var(--accent); stroke-width: 4; fill: var(--accent-soft); }
+.hexflower.editable .hex { cursor: pointer; }
+.hexflower.editable .hex:hover polygon, .hexflower.editable .hex:focus polygon { fill: var(--accent-soft); outline: none; }
+@media (prefers-color-scheme: dark) { .hexflower .obstacle polygon { fill: #3a3020; } }

@@ -43,27 +43,29 @@ export function mount(root, ctx, param = '') {
 
   function listPage() {
     const week = thisWeek();
-    const towns = M.martTowns(camp);
-    const missing = towns.filter(x => !stockFor(week, x.town.id));
+    const here = M.partyTown(camp);
     const reg = regional();
+    const others = camp.isOwner ? M.martTowns(camp).filter(x => x.town.id !== here?.id) : [];
+    const travelling = camp.all('journeys').some(j => j.status === 'travelling');
+    const s = here ? stockFor(week, here.id) : null;
+    const n = s ? s.items.filter(i => i.qty === null || i.left > 0).length : 0;
     return `<section class="card">
       <header class="row wrap"><h1>Pokemarts</h1><span class="spacer"></span></header>
       <div class="chips" role="tablist">
         <button class="chip tab ${state.tab === 'marts' ? 'on' : ''}" data-tab="marts" role="tab" aria-selected="${state.tab === 'marts'}">Marts</button>
         <button class="chip tab ${state.tab === 'list' ? 'on' : ''}" data-tab="list" role="tab" aria-selected="${state.tab === 'list'}">Regional list</button></div>
-      <p class="muted small">Week of ${esc(D.longDate(week))}. Every mart restocks when the calendar passes from Sunday to Monday.</p>
+      <p class="muted small">Week of ${esc(D.longDate(week))}. Only the Pokemart of the town the party is in opens, and only it gets stock: at the Sunday night restock, or when the party arrives.</p>
     </section>
     ${state.tab === 'list' ? regionalTab(reg) : `
       ${!reg.items.length ? `<p class="card note">The regional list is empty, so marts have nothing to stock. Open <strong>Regional list</strong> to fill it.</p>` : ''}
-      ${missing.length && reg.items.length ? `<section class="card"><p>${missing.length} mart${missing.length > 1 ? 's have' : ' has'} no stock for this week yet${camp.isOwner && missing.some(x => x.hidden) ? ' (hidden towns are rolled from your device only)' : ''}.</p>
-        <button class="primary roll-missing">Roll stock for ${missing.length === 1 ? 'it' : `all ${missing.length}`}</button></section>` : ''}
-      ${towns.length ? `<ul class="plain place-list card">${towns.map(({ town: p, hidden }) => {
-        const s = stockFor(week, p.id);
-        const n = s ? s.items.filter(i => i.qty === null || i.left > 0).length : 0;
-        return `<li><button class="row-btn open-mart" data-id="${esc(p.id)}"><span class="name">${esc(p.name)}</span>
-          ${hidden ? '<span class="badge warn">🔒 Hidden</span>' : ''}${(p.mart?.tweaks || []).length ? `<span class="badge muted">${p.mart.tweaks.length} tweak${p.mart.tweaks.length > 1 ? 's' : ''}</span>` : ''}
-          <span class="muted small sub">${s ? `${n} item${n === 1 ? '' : 's'} on the shelf` : 'No stock this week yet'}</span></button></li>`;
-      }).join('')}</ul>` : '<p class="card muted">No town has a Pokemart. Towns and cities get one on the Region screen (Edit → Services).</p>'}`}`;
+      ${here ? `<ul class="plain place-list card"><li><button class="row-btn open-mart" data-id="${esc(here.id)}"><span class="name">${esc(here.name)} Pokemart</span>
+          ${camp.get('gm_locations', here.id) ? '<span class="badge warn">🔒 Hidden</span>' : ''}
+          <span class="muted small sub">${s ? `${n} item${n === 1 ? '' : 's'} on the shelf` : 'No stock this week yet'}</span></button></li></ul>`
+        : `<p class="card muted">${travelling ? 'The party is on the road, so no Pokemart is open. ' : 'The party isn\'t in a town with a Pokemart. '}Set where the party is on the <a href="#travel">Travel</a> screen.</p>`}
+      ${others.length ? `<details class="card"><summary>Other towns' marts (only you see these)</summary>
+        <p class="muted small">For their changes to the regional list. Their shelves aren't stocked or shown until the party is there.</p>
+        <ul class="plain place-list">${others.map(({ town: p, hidden }) => `<li><button class="row-btn open-mart" data-id="${esc(p.id)}"><span class="name">${esc(p.name)}</span>
+          ${hidden ? '<span class="badge warn">🔒 Hidden</span>' : ''}${(p.mart?.tweaks || []).length ? `<span class="badge muted">${p.mart.tweaks.length} tweak${p.mart.tweaks.length > 1 ? 's' : ''}</span>` : ''}</button></li>`).join('')}</ul></details>` : ''}`}`;
   }
 
   // ---------------------------------------------------------------- the regional list
@@ -96,6 +98,11 @@ export function mount(root, ctx, param = '') {
   // ---------------------------------------------------------------- one town's mart
   function townPage(t) {
     const cur = thisWeek();
+    if (M.partyTown(camp)?.id !== t.id) {
+      return `<section class="card"><header class="row wrap"><button class="back" aria-label="All marts">← Marts</button><h1>${esc(t.name)} Pokemart</h1></header>
+        <p>The party isn't in ${esc(t.name)}, so its Pokemart is closed to them. It opens, with this week's stock, when they arrive.</p></section>
+        ${camp.isOwner ? tweaksCard(t, M.townList(regional(), t.mart?.tweaks, items)) : ''}`;
+    }
     const weeks = [...new Set([cur, ...[...camp.all('stock'), ...(camp.isOwner ? camp.all('gm_stock') : [])]
       .filter(s => s.locationId === t.id).map(s => s.week)])].sort().reverse();
     const week = weeks.includes(state.week) ? state.week : cur;
@@ -191,17 +198,12 @@ export function mount(root, ctx, param = '') {
     if (b.matches('.tab')) { state.tab = b.dataset.tab; return draw(); }
     if (b.matches('.open-mart')) { state.week = null; return ctx.go(`marts/${b.dataset.id}`); }
     if (b.matches('.back')) return ctx.go('marts');
-    if (b.matches('.roll-missing')) {
-      b.disabled = true;
-      const made = await M.restock(camp, thisWeek(), { items, from: 'by hand', gameDate: camp.today() });
-      return toast(`Rolled stock for ${made.length} mart${made.length === 1 ? '' : 's'}.`);
-    }
-    if (b.matches('.roll-one') && t) {
+    if (b.matches('.roll-one') && t && M.partyTown(camp)?.id === t.id) {
       b.disabled = true;
       await M.restock(camp, thisWeek(), { only: [t.id], items, from: 'by hand', gameDate: camp.today() });
       return toast(`${t.name}'s stock is rolled and logged.`);
     }
-    if (b.matches('.buy') && t) {
+    if (b.matches('.buy') && t && M.partyTown(camp)?.id === t.id) {
       b.disabled = true;
       await buy(t, thisWeek(), +b.dataset.i, b.parentElement.querySelector('.buy-qty').value);
       return;
@@ -272,12 +274,22 @@ export function mount(root, ctx, param = '') {
     }
   });
 
+  // the party's town has no stock this week (they arrived on another device, or before a list existed)
+  let stocking = false;
+  const stockIfNeeded = async () => {
+    const here = M.partyTown(camp);
+    if (stocking || !here || stockFor(thisWeek(), here.id) || !regional().items.length) return;
+    stocking = true;
+    try { await M.stockHere(camp, camp.today(), { items }); } catch (err) { console.error('stock', err); }
+    stocking = false;
+  };
   draw();
-  M.loadItems(camp).then(m => { items = m; draw(); });
+  M.loadItems(camp).then(m => { items = m; draw(); stockIfNeeded(); });
   return {
     update(coll) {
       if (coll === 'rules') { M.loadItems(camp).then(m => { items = m; draw(); }); return; }
-      if (['marts', 'stock', 'gm_stock', 'locations', 'gm_locations', 'meta', 'ledger', 'trainers'].includes(coll)) draw();
+      if (['marts', 'stock', 'gm_stock', 'locations', 'gm_locations', 'meta', 'ledger', 'trainers', 'journeys'].includes(coll)) draw();
+      if (coll === 'meta' || coll === 'journeys') stockIfNeeded();
     },
   };
 }

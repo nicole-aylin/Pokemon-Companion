@@ -1,5 +1,5 @@
 // App shell: connects storage, keeps the campaign list, opens the current campaign and shows
-// one view at a time. The view is the URL hash (#campaigns, #team, #calendar, #notes, #dice, #oracle, #story, #encounters, #marts, #trades, #lookup, #history…).
+// one view at a time. The view is the URL hash (#campaigns, #team, #calendar, #travel, #notes, #dice, #oracle, #story, #encounters, #marts, #trades, #lookup, #history…).
 //
 // Each view module exports mount(root, ctx) and returns { update(coll), unmount() }.
 // update() is called when the open campaign's data changes, so a view can redraw only what it
@@ -23,6 +23,7 @@ import * as storyView from './views/story.js';
 import * as encountersView from './views/encounters.js';
 import * as rumorsView from './views/rumors.js';
 import * as npcgenView from './views/npcgen.js';
+import * as travelView from './views/travel.js';
 import { settleMine } from './trades.js';
 import { secureLists } from './region.js';
 import { toast } from './ui.js';
@@ -42,6 +43,7 @@ const VIEWS = {
   trades: { label: 'Trades', mod: tradesView, needsCampaign: true, hidden: true },
   rumors: { label: 'Rumors', mod: rumorsView, needsCampaign: true, hidden: true, navAs: 'story' },
   npcgen: { label: 'Random NPC', mod: npcgenView, needsCampaign: true, hidden: true, navAs: 'story' },
+  travel: { label: 'Travel', mod: travelView, needsCampaign: true, hidden: true, navAs: 'calendar' },
   lookup: { label: 'Rules', icon: '❖', mod: lookupView, needsCampaign: false },
   history: { label: 'History', icon: '↺', mod: historyView, needsCampaign: true },
   setup: { label: 'New campaign', mod: setupView, needsCampaign: false, hidden: true },

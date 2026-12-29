@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Travel and weather tests</title>
+<style>body{font:14px system-ui;padding:1rem} .ok{color:#2f7a3d} .bad{color:#a3302a;font-weight:700}</style></head>
+<body><h1>Travel and weather tests</h1><ol id="out"></ol><p id="sum"></p>
+<script type="module">
+import * as T from '../js/travel.js';
+import * as D from '../js/days.js';
+const out = document.getElementById('out');
+let pass = 0, fail = 0;
+const t = (name, fn) => { try { fn(); pass++; out.insertAdjacentHTML('beforeend', `<li class="ok">${name}</li>`); }
+  catch (e) { fail++; out.insertAdjacentHTML('beforeend', `<li class="bad">${name}: ${e.message}</li>`); } };
+const eq = (a, b, m = '') => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${m} expected ${JSON.stringify(b)}, got ${JSON.stringify(a)}`); };
+const seq = list => { let i = 0; return () => list[i++ % list.length]; };
+const fakeCamp = (meta = {}) => ({ get: (c, id) => (c === 'meta' ? meta[id] || null : null) });
+
+// ---------------------------------------------------------------- weather tables
+t('every default weather table adds up to 20, with known weathers', () => {
+  for (const [c] of T.CLIMATES) for (const s of T.SEASONS) eq(T.checkTable(T.WEATHER_TABLES[c][s]), '', `${c} ${s}`);
+});
+t('campaign settings over the defaults', () => {
+  eq([T.settingsOf(fakeCamp({ travel: { rumorDC: 12 } })).rumorDC, T.settingsOf(fakeCamp({})).routeDays], [12, 1]);
+  eq(T.settingsOf(fakeCamp({ travel: { events: ['too few'] } })).events, T.TRAVEL_EVENTS);
+});
+t('a flower has 19 hexes, the centre in the middle, and steps stay on it', () => {
+  eq(T.HEX_COUNT, 19);
+  eq(T.HEX_CELLS[T.CENTER], { q: 0, r: 0, y: 0, i: 9 });
+  const top = T.HEX_CELLS.findIndex(c => c.q === 0 && c.r === -2);
+  eq(top, 0, 'the top hex comes first');
+  eq(T.step(T.CENTER, 'N'), T.HEX_CELLS.findIndex(c => c.q === 0 && c.r === -1));
+  eq(T.step(top, 'N'), top, 'off the edge: stays');
+  eq(T.step(T.CENTER, 'stay'), T.CENTER);
+  for (const c of T.HEX_CELLS) for (const d of Object.keys(T.DIRS)) { const n = T.step(c.i, d); if (n < 0 || n > 18) throw new Error('left the flower'); }
+});
+t('2d6 moves: 2–3 N, 4–5 NE, 6 SE, 7 S, 8 SW, 9–10 NW, 11 stay, 12 N', () => {
+  eq([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map(T.moveFor), ['N', 'N', 'NE', 'NE', 'SE', 'S', 'SW', 'NW', 'NW', 'stay', 'N']);
+  const cells = Array(19).fill('clear'); cells[T.step(T.CENTER, 'S')] = 'rain';
+  eq(T.rollFlower(cells, T.CENTER, seq([3, 4])), { roll: 7, dice: [3, 4], dir: 'S', from: 9, cell: T.step(9, 'S'), key: 'rain' });
+  eq(T.rollFlower(cells, undefined, seq([6, 5])).from, T.CENTER, 'no yesterday: the centre');
+});
+t('a default flower keeps each weather, the most common in the centre, harsh at the top', () => {
+  for (const [c] of T.CLIMATES) for (const se of T.SEASONS) {
+    const f = T.defaultFlower(c, se);
+    eq(T.checkFlower(f), '', `${c} ${se}`);
+    for (const [k] of T.WEATHER_TABLES[c][se]) if (!f.includes(k)) throw new Error(`${c} ${se} lost ${k}`);
+  }
+  const f = T.flowerFromTable([['clear', 12], ['rain', 6], ['thunderstorm', 2]]);
+  eq(T.flowerShares(f), [['clear', 11], ['rain', 6], ['thunderstorm', 2]]);
+  eq(f[T.CENTER], 'clear');
+  eq(f[0], 'thunderstorm', 'the harshest at the top');
+  eq(f[18], 'clear', 'the mildest at the bottom');
+});
+t('a biome’s own flower wins, then the campaign’s, then the default', () => {
+  const mine = Array(19).fill('rain'), camp = Array(19).fill('fog');
+  const S = T.settingsOf(fakeCamp({ travel: { flowers: { temperate: { Summer: camp, Winter: ['bad'] } } } }));
+  eq(T.flowerFor(S, { biome: { id: 'b', flowers: { Summer: mine } }, climate: 'temperate', season: 'Summer' }).source, 'biome');
+  eq(T.flowerFor(S, { biome: { id: 'b' }, climate: 'temperate', season: 'Summer' }).cells, camp);
+  eq(T.flowerFor(S, { climate: 'temperate', season: 'Winter' }).source, 'default', 'a broken flower is ignored');
+  eq(T.flowerFor(S, { climate: 'temperate', season: 'Winter' }).key, 'climate:temperate:Winter');
+  eq(T.checkFlower(Array(18).fill('rain')), 'A flower has 19 hexes.');
+});
+t('Southern Hemisphere seasons: August is Winter, September Spring', () => {
+  eq([D.season('1996-08-31'), D.season('1996-09-01'), D.season('1996-09-01', 'northern')], ['Winter', 'Spring', 'Autumn']);
+});
+t('the obstacle weathers bring their Rules/08 obstacle and battle weather', () => {
+  eq([T.WEATHER['heat-wave'].obstacle, T.WEATHER['heat-wave'].battle], ['heat-wave', 'Harsh Sunlight']);
+  eq([T.WEATHER['heavy-snow'].obstacle, T.WEATHER['heavy-snow'].battle], ['heavy-snow', 'Hail']);
+  eq([T.WEATHER.thunderstorm.obstacle, T.WEATHER.thunderstorm.battle], ['thunderstorm', 'Rain']);
+  eq(T.weatherLine({ key: 'fog' }), '🌫️ Fog (Light Obscurement)');
+});
+
+// ---------------------------------------------------------------- climates
+t('climates are guessed from the biome, and a set one wins', () => {
+  const g = (name, habitats, climate) => T.guessClimate({ name, habitats, climate });
+  eq(g('Storm Isles', 'Heath and Scrubland; Beaches; Glaciers, Mountain Peaks and Icy Caves'), 'polar');
+  eq(g('Fiords and Sounds', 'Coastal Waters; Beaches'), 'wet');
+  eq(g('The High Snows', 'Alpine; Mountains'), 'alpine');
+  eq(g('Red Desert and Dunes', 'Deserts and Outback'), 'arid');
+  eq(g('Timeless Wood', 'Tropical Rainforest'), 'tropical');
+  eq(g('Highland Cloud Forest', 'Mountains; Tropical Rainforest'), 'tropical');
+  eq(g('Harbour and Surf Coast', 'Beaches; Coastal Waters'), 'coastal');
+  eq(g('Lumina Cave and the Limestone Country', 'Caves'), 'underground');
+  eq(g('Iron Ranges and Gorges', 'Rocky Plateau; Mountains; Caves'), 'arid');
+  eq(g('Ash Plains', 'Volcanic'), 'volcanic');
+  eq(g('Cool Rainforest', 'Temperate Forest'), 'temperate');
+  eq(g('Cool Rainforest', 'Temperate Forest', 'wet'), 'wet');
+  eq(T.guessClimate(null), 'temperate');
+});
+t("a place with no biome takes its region's most common climate, caves left out", () => {
+  const b = (name, habitats) => ({ name, habitats });
+  eq(T.regionClimate([b('Harbour', 'Beaches'), b('Haze Ranges', 'Temperate Forest'), b('Plains', 'Temperate Grassland'), b('High Snows', 'Alpine')]), 'temperate');
+  eq(T.regionClimate([b('Caves', 'Caves'), b('Caves 2', 'Caves'), b('Dunes', 'Deserts and Outback')]), 'arid');
+  eq(T.regionClimate([]), '');
+});
+
+// ---------------------------------------------------------------- the map
+const place = (id, kind, extra = {}) => ({ id, kind, name: id, ...extra });
+const route = (id, a, b, days = null) => place(id, 'route', { route: { ends: [a, b], travelDays: days } });
+const places = [
+  place('A', 'town'), place('B', 'town'), place('C', 'town'), place('D', 'town'), place('E', 'town'),
+  route('r1', 'A', 'B', 2), route('r2', 'B', 'C'), route('r3', 'A', 'C', 5),
+  place('ferry', 'ferry', { route: { ends: ['C', 'D'], travelDays: null } }),
+  place('rail', 'rail', { rail: { stops: ['A', 'E', 'D'] } }),
+];
+t('the quickest way, with untimed routes counting the default', () => {
+  const g = T.buildGraph(places, { rail: false });
+  eq(T.findPath(g, 'A', 'C').map(l => l.id), ['r1', 'r2']);        // 2 + 1 beats 5
+  eq(T.findPath(g, 'A', 'C')[1].guessed, true);
+  eq(T.findPath(g, 'C', 'A').map(l => [l.from, l.to]), [['C', 'B'], ['B', 'A']]);
+  eq(T.findPath(g, 'A', 'D').map(l => l.kind), ['route', 'route', 'ferry']);
+});
+t('rail hops on one line ride as one leg; ferries and rail can be left out', () => {
+  const g = T.buildGraph(places);
+  const p = T.findPath(g, 'A', 'D');
+  eq(p.map(l => [l.id, l.from, l.to, l.hops]), [['rail', 'A', 'D', 2]]);
+  eq(p[0].days, 1);
+  eq(T.findPath(T.buildGraph(places, { rail: false, ferry: false }), 'A', 'D'), null);
+  eq(T.findPath(g, 'A', 'A'), null);
+});
+t('hidden links are marked, so the shared journey can hide their names', () => {
+  const g = T.buildGraph(places, { rail: false, hiddenIds: new Set(['r1']) });
+  eq(T.findPath(g, 'A', 'B')[0].hidden, true);
+});
+
+// ---------------------------------------------------------------- journeys
+const legs = [{ id: 'r1', kind: 'route', days: 2 }, { id: 'f', kind: 'ferry', days: 1 }];
+t('the pace and a mount change only the road legs', () => {
+  eq(T.plan(legs).total, 3);
+  const slow = T.plan(legs, { pace: { factor: 1.5 } });
+  eq([slow.legs[0].scaled, slow.legs[1].scaled, slow.sum, slow.total], [3, 1, 4, 4]);
+  const fast = T.plan(legs, { pace: { factor: 0.75 } });
+  eq([fast.sum, fast.total], [2.5, 3]);
+  eq(T.travelSpeed(0), 18); eq(T.travelSpeed(12), 36);
+  eq(T.plan(legs, { speed: 36 }).sum, 2);
+  eq([T.paceFor(1).label, T.paceFor(3).factor, T.paceFor(6).factor], ['Slow going', 1, 0.75]);
+});
+t('the leg the party is on, and arriving', () => {
+  const p = T.plan(legs);
+  eq([T.legAt(p.legs, 0), T.legAt(p.legs, 1.5), T.legAt(p.legs, 2), T.legAt(p.legs, 9)], [0, 0, 1, 1]);
+  eq([T.arrived({ sum: 2.5, done: 2 }), T.arrived({ sum: 2.5, done: 2.5 }), T.daysLeft({ sum: 2.5, done: 1 })], [false, true, 2]);
+});
+t('the legs a day touches, so a day off the train still checks the road', () => {
+  const p = T.plan([{ kind: 'rail', days: 0.5 }, { kind: 'route', days: 1 }, { kind: 'rail', days: 0.5 }]).legs;
+  eq(T.legsTouched(p, 0), [0, 1]);
+  eq(T.legsTouched(p, 0.5), [1]);
+  eq(T.legsTouched(p, 1.5), [2]);
+  eq(T.legsTouched(p, 5), [2]);
+});
+t("a day's progress: obstacles slow the road, storms stop the ferry, events add or take half a day", () => {
+  const road = { kind: 'route' }, ferry = { kind: 'ferry' }, rail = { kind: 'rail' };
+  eq(T.progressFor(road, 'clear'), 1);
+  eq(T.progressFor(road, 'heavy-snow'), 0.5);
+  eq(T.progressFor(road, 'heavy-snow', ['delay']), 0);
+  eq(T.progressFor(road, 'clear', ['ahead']), 1.5);
+  eq(T.progressFor(ferry, 'gale'), 0);
+  eq(T.progressFor(ferry, 'rain'), 1);
+  eq(T.progressFor(rail, 'thunderstorm', ['delay']), 1);
+  eq(T.onRoad(road), true); eq(T.onRoad(rail), false);
+});
+t('travel events: twenty rows, with their tags read out of the text', () => {
+  eq(T.TRAVEL_EVENTS.length, 20);
+  eq(T.parseEvent('A shortcut! {ahead}'), { text: 'A shortcut!', tags: ['ahead'] });
+  eq(T.parseEvent('Odd {nope} thing'), { text: 'Odd thing', tags: [] });
+  eq(T.rollEvent(T.TRAVEL_EVENTS, () => 3).tags, ['encounter']);
+});
+
+// ---------------------------------------------------------------- road checks (Rules/08)
+const ash = { id: 'a', name: 'Ash', level: 2, stats: { FORT: 'd6', PHY: 'd8' } };
+const run = (ob, rolls, chances = [100]) => {
+  const r = seq(rolls), c = seq(chances);
+  return T.roadChecks(ob, [ash], { check: () => r(), chance: () => c() });
+};
+t('the stat die explodes and adds the Trainer Level', () => { eq(T.statExpr(ash, 'FORT'), 'd6! + 2'); eq(T.statExpr({}, 'PHY'), 'd4! + 0'); });
+t('Heat Wave: three failures over the day and the trainer faints', () => {
+  const r = run('heat-wave', [12, 5, 12, 5, 12, 12, 9, 12, 12, 12, 12, 12]);
+  eq([r.trainers[0].fails, r.trainers[0].fainted, r.trainers[0].damage], [3, 7, 0]);
+  eq(run('heat-wave', [5, 5, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12]).trainers[0].fainted, 0, 'two failures, then passes');
+});
+t('Heavy Snow: each failure deals 1 + the consecutive failures', () => {
+  // fail, fail, pass, fail, then passes: 2 + 3 + 2
+  const r = run('heavy-snow', [3, 3, 11, 3, 11, 11, 11, 11, 11, 11, 11, 11]);
+  eq([r.trainers[0].fails, r.trainers[0].damage], [3, 7]);
+  eq(r.trainers[0].hours.length, 12);
+});
+t('Thunderstorm: a cumulative 25% every second hour, then Physique vs DC 12', () => {
+  // 25% (d100 30: no), 50% (d100 40: strike), back to 25% (d100 90: no), 50% (no), 75% (d100 70: strike), 25% (no)
+  const r = run('thunderstorm', [5, 9], [30, 40, 90, 60, 70, 99]);
+  eq(r.strikes.map(s => [s.hour, s.chance]), [[4, 50], [10, 75]]);
+  eq(r.trainers[0].hours.map(h => h.damage), [6, 3]);   // 5 fails by 7: 6 damage; 9 fails: 3
+  eq(r.trainers[0].damage, 9);
+  eq(run('thunderstorm', [12], [100]).trainers[0].damage, 0, 'passing takes nothing');
+});
+t('sheltering early means fewer checks', () => {
+  const r = T.roadChecks('heavy-snow', [ash], { check: () => 3, chance: () => 100, hours: 3 });
+  eq([r.trainers[0].hours.length, r.trainers[0].damage], [3, 9]);   // 2 + 3 + 4
+  const s = T.roadChecks('thunderstorm', [ash], { check: () => 3, chance: () => 1, hours: 5 });
+  eq(s.strikes.map(x => x.hour), [2, 4]);
+});
+
+document.getElementById('sum').innerHTML = `<strong class="${fail ? 'bad' : 'ok'}">${pass} passed, ${fail} failed</strong>`;
+</script></body></html>

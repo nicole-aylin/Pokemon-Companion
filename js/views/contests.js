@@ -1,0 +1,307 @@
+// The contest runner (feature 33): the Talent Round, three Action rounds, points, and the Contest
+// Ribbon for a Contest Circuit winner. The rules and their ⚠️ readings are in contests.js.
+//
+// #contests          the contests, and a new one
+// #contests/<id>     one contest
+//
+// Anyone in the campaign can run one (contests is shared). Every roll goes to the roll log. The
+// ribbon goes on the winner's sheet, so it needs someone who can change that sheet.
+import { esc, md, modal, toast, confirmBox } from '../ui.js';
+import { newId } from '../backend.js';
+import { roll, formatResult } from '../dice.js';
+import { load as loadRules } from '../rules.js';
+import * as C from '../characters.js';
+import * as D from '../days.js';
+import * as K from '../contests.js';
+
+const clone = v => JSON.parse(JSON.stringify(v));
+
+export function mount(root, ctx, param = '') {
+  const camp = ctx.campaign;
+  const me = camp.me.email;
+  const R = { moves: new Map() };
+  const id = param || '';
+  let pending = false;
+
+  const contest = () => (id ? camp.get('contests', id) : null);
+  const canEdit = rec => camp.isOwner || rec?.owner === me;
+  const trainers = () => camp.all('trainers').sort((a, b) => (b.owner === me) - (a.owner === me) || a.name.localeCompare(b.name));
+  const teamOf = tid => camp.all('pokemon').filter(p => p.trainerId === tid && p.place !== 'box').sort((a, b) => (a.order ?? 99) - (b.order ?? 99));
+  const halls = () => camp.all('locations').filter(l => l.services?.contestHall).sort((a, b) => a.name.localeCompare(b.name));
+  const entrant = (c, eid) => c.entrants.find(e => e.eid === eid);
+
+  function logRoll(expr, why) {
+    const r = roll(expr);
+    camp.addRoll({ expr, result: r, why, gameDate: camp.today(), contest: id });
+    return r;
+  }
+  async function change(fn, label) {
+    const cur = contest();
+    if (!cur) return;
+    const c = clone(cur);
+    if (await fn(c) === false) return;
+    await camp.put('contests', c, label);
+  }
+
+  async function loadData() {
+    try { const data = await loadRules(camp); for (const e of data.entries) if (e.kind === 'move') R.moves.set(e.name, e.row); } catch { /* moves typed by hand */ }
+    draw();
+  }
+  const moveRow = name => R.moves.get(name) || [...R.moves].find(([k]) => k.toLowerCase() === String(name || '').toLowerCase())?.[1] || null;
+
+  // ---------------------------------------------------------------- drawing
+  function draw() {
+    const el = document.activeElement;
+    if (el && root.contains(el) && el.matches('input, textarea, select')) { pending = true; return; }
+    pending = false;
+    const c = contest();
+    root.innerHTML = id ? (c ? contestPage(c) : '<section class="card"><p>This contest was deleted.</p><a href="#contests">All contests</a></section>') : listPage();
+  }
+
+  function listPage() {
+    const all = camp.all('contests').sort((a, b) => (b.at || 0) - (a.at || 0));
+    return `<section class="card"><header class="row wrap"><h1>Contests</h1><span class="spacer"></span><a href="#battles" class="button-like">Battles</a><button class="primary new-contest">New contest</button></header>
+      <p class="muted small">Any contest of skill in front of judges (Rules/12): a Talent Round, then three Action rounds. A Contest Circuit winner gets a Contest Ribbon; 5 enter the Grand Festival.</p></section>
+      ${all.length ? `<section class="card"><ul class="plain place-list">${all.map(c => `<li><a class="row-btn" href="#contests/${esc(c.id)}"><span class="name">${esc(c.title)}</span>
+        ${c.circuit ? '<span class="badge">Contest Circuit</span>' : ''}<span class="badge ${c.status === 'done' ? 'muted' : 'safe'}">${c.status === 'done' ? `Won by ${esc((c.winners || []).map(w => entrant(c, w)?.name).join(' and ') || '?')}` : 'Going on'}</span>
+        <span class="muted small sub">${esc(D.shortDate(c.gameDate || ''))}${c.hall ? ` · ${esc(c.hall)}` : ''} · ${c.entrants.map(e => esc(e.name)).join(', ')}</span></a></li>`).join('')}</ul></section>` : '<p class="card muted">No contests yet.</p>'}`;
+  }
+
+  function contestPage(c) {
+    const done = c.status === 'done';
+    const st = K.standings(c);
+    return `<section class="card"><header class="row wrap"><a href="#contests" class="back" aria-label="All contests">← Contests</a><h1>${esc(c.title)}</h1>
+        ${c.circuit ? '<span class="badge">Contest Circuit</span>' : ''}<span class="spacer"></span><span class="muted small">${esc(D.shortDate(c.gameDate || ''))}${c.hall ? ` · ${esc(c.hall)}` : ''}</span></header>
+      <form class="row wrap contest-set">
+        <label class="small">Judges <input name="judges" type="number" min="1" max="9" class="pts" value="${esc(c.judges)}" ${done ? 'disabled' : ''}></label>
+        <label class="small">Talent Round DC <input name="talentDC" type="number" min="1" max="40" class="pts" value="${esc(c.talentDC)}" ${done ? 'disabled' : ''}></label>
+        <label class="small">Skill <select name="skill" ${done ? 'disabled' : ''}>${C.SKILLS.map(([n]) => `<option ${n === c.skill ? 'selected' : ''}>${n}</option>`).join('')}</select></label></form>
+      <p class="muted small">⚠️ The rules set no DCs or number of judges: the observers set them. ${c.circuit ? 'A formal Contest Circuit uses Flair.' : 'An informal contest can use any skill.'}</p></section>
+    <section class="card"><h2>Points</h2><table class="standings"><thead><tr><th></th><th>Entrant</th><th>Talent</th><th>Action</th><th>Total</th></tr></thead><tbody>
+      ${st.map(r => `<tr class="${r.place === 1 && r.total ? 'lead' : ''}"><td>${r.place}</td><td>${esc(r.name)}${entrant(c, r.eid)?.pokemonName ? ` <span class="muted small">with ${esc(entrant(c, r.eid).pokemonName)}</span>` : ''}</td><td>${r.talent}</td><td>${r.action}</td><td><strong>${r.total}</strong></td></tr>`).join('')}</tbody></table>
+      ${done ? doneHtml(c) : `<div class="row wrap"><span class="muted small">${K.complete(c) ? 'Everyone has rolled.' : 'Roll for everyone, then decide.'}</span><span class="spacer"></span><button class="primary decide">Decide the winner…</button></div>`}</section>
+    ${talentHtml(c, done)}
+    ${c.rounds.map((r, i) => roundHtml(c, r, i, done)).join('')}
+    <section class="card"><div class="row wrap">${done ? '<button class="small reopen">Reopen</button>' : '<button class="small add-entrant">Add an entrant…</button>'}<span class="spacer"></span><button class="small danger del-contest">Delete</button></div></section>`;
+  }
+
+  const resultText = r => (r ? `${r.move ? `${esc(r.move)}: ` : ''}<strong>${r.total}</strong> vs ${r.vs}${r.repeat ? ' (repeated: Disadvantage)' : ''} → <span class="badge ${r.pass ? 'safe' : 'muted'}">${r.pass ? 'pass' : 'fail'}</span>` : '');
+  const edgeSelect = (cls, label) => `<select class="${cls} small" aria-label="${label}"><option value="">No edge</option><option value="adv">Advantage</option><option value="dis">Disadvantage</option></select>`;
+  const movesOf = e => (e.pokemonId ? (camp.get('pokemon', e.pokemonId)?.moves || []).filter(Boolean) : e.moves || []);
+  /** A move list, with the first move not used yet picked (a repeated Move has Disadvantage). */
+  const movePicker = (e, cls, c = null, round = 0) => {
+    if (e.npc) return '';
+    const ms = movesOf(e);
+    const fresh = c ? ms.find(m => !K.repeated(c, e.eid, m, round)) : ms[0];
+    return ms.length ? `<select class="${cls} small" aria-label="Move">${ms.map(m => `<option value="${esc(m)}" ${m === fresh ? 'selected' : ''}>${esc(m)}${c && K.repeated(c, e.eid, m, round) ? ' (used)' : ''}</option>`).join('')}</select>` : `<input class="${cls} small" list="dl-contest-moves" placeholder="Move" aria-label="Move">`;
+  };
+
+  function talentHtml(c, done) {
+    return `<section class="card"><h2>Talent Round</h2>
+      <p class="muted small">${esc(c.skill)} check by the trainer and a Move by the Pokemon, each against DC ${c.talentDC}. Each judge gives 1 point to each passing roll (${c.judges} a pass). Give Advantage or Disadvantage for a hyped or angry audience, advertising and the like.</p>
+      <ul class="plain contest-rows">${c.entrants.map(e => {
+        const t = c.talent?.[e.eid] || {};
+        return `<li data-eid="${esc(e.eid)}"><strong>${esc(e.name)}</strong>${e.pokemonName ? ` <span class="muted small">with ${esc(e.pokemonName)}</span>` : ''}
+          <div class="row wrap"><span class="small">${esc(c.skill)}:</span> ${t.check ? resultText(t.check) : done ? '<span class="muted">–</span>' : `${edgeSelect('t-edge', 'Advantage or Disadvantage')}<button class="small roll-check">Roll ${esc(c.skill)}</button>`}</div>
+          <div class="row wrap"><span class="small">Move:</span> ${t.move ? resultText(t.move) : done ? '<span class="muted">–</span>' : `${movePicker(e, 't-move')}${edgeSelect('t-medge', 'Advantage or Disadvantage')}<button class="small roll-tmove">Roll the Move</button>`}</div>
+          ${!done && (t.check || t.move) ? '<button class="link small redo-talent">Roll again</button>' : ''}</li>`;
+      }).join('')}</ul><datalist id="dl-contest-moves">${[...R.moves.keys()].map(n => `<option value="${esc(n)}">`).join('')}</datalist></section>`;
+  }
+
+  function roundHtml(c, r, i, done) {
+    return `<section class="card" data-round="${i}"><h2>Action round ${i + 1}</h2>
+      <form class="row wrap round-set">
+        <label class="small">Theme or obstacle <input name="theme" maxlength="80" value="${esc(r.theme)}" placeholder="e.g. Cute, or a rain-soaked stage" ${done ? 'disabled' : ''}></label>
+        <label class="small">Against <select name="mode" ${done ? 'disabled' : ''}><option value="dc" ${r.mode === 'dc' ? 'selected' : ''}>a DC</option><option value="die" ${r.mode === 'die' ? 'selected' : ''}>a die (an opponent)</option></select></label>
+        ${r.mode === 'die' ? `<label class="small">Die <input name="die" maxlength="30" value="${esc(r.die)}" placeholder="d10! + 4" ${done ? 'disabled' : ''}></label>` : `<label class="small">DC <input name="dc" type="number" min="1" max="40" class="pts" value="${esc(r.dc)}" ${done ? 'disabled' : ''}></label>`}</form>
+      <p class="muted small">A Move against ${r.mode === 'die' ? `the die${r.die ? ` (${esc(r.die)})` : ''}, rolled for each entrant` : `DC ${r.dc}`}, adding the trainer's ${esc(c.skill)} Skill Points. A repeated Move has Disadvantage; matching the theme can give Advantage, and clashing with it Disadvantage. Each success is +1 point.</p>
+      <ul class="plain contest-rows">${c.entrants.map(e => {
+        const res = r.results?.[e.eid];
+        return `<li data-eid="${esc(e.eid)}"><strong>${esc(e.name)}</strong> ${res ? resultText(res) : done ? '<span class="muted">–</span>' : `${movePicker(e, 'r-move', c, i)}${edgeSelect('r-edge', 'Theme: Advantage or Disadvantage')}<button class="small roll-round">Roll</button>`}
+          ${res && !done ? '<button class="link small redo-round">Roll again</button>' : ''}</li>`;
+      }).join('')}</ul></section>`;
+  }
+
+  function doneHtml(c) {
+    const names = (c.winners || []).map(w => entrant(c, w)?.name).join(' and ');
+    const w = c.winners?.length === 1 ? entrant(c, c.winners[0]) : null;
+    const t = w?.trainerId ? camp.get('trainers', w.trainerId) : null;
+    return `<p><strong>${esc(names || 'No winner')} won${c.winners?.length > 1 ? ' (a tie)' : ''}.</strong></p>
+      ${c.circuit ? (c.ribbon ? `<p class="small">🎀 ${esc(t?.name || 'The winner')} has the Contest Ribbon (${(t?.ribbons || []).length}/${C.RIBBONS_FOR_FESTIVAL}).</p>`
+        : t ? (canEdit(t) ? `<button class="primary give-ribbon">Give ${esc(t.name)} the Contest Ribbon</button>` : `<p class="small">${esc(t.name)}'s player (or the owner) can give the Contest Ribbon from here.</p>`)
+        : '<p class="muted small">The winner has no sheet, so there is no ribbon to give.</p>') : ''}`;
+  }
+
+  // ---------------------------------------------------------------- a new contest
+  function newContestDialog() {
+    const ts = trainers().filter(t => teamOf(t.id).length);
+    const m = modal('New contest', `<form class="form">
+      <label>Name <input name="cname" maxlength="80" value="Contest" required></label>
+      <div class="two"><label>Contest hall <select name="hall"><option value="">None</option>${halls().map(h => `<option value="${esc(h.id)}">${esc(h.services.contestHall)}, ${esc(h.name)}</option>`).join('')}</select></label>
+        <label class="check"><input type="checkbox" name="circuit" checked> A Contest Circuit event (Flair; the winner gets a ribbon)</label></div>
+      <div class="two"><label>Judges <input name="judges" type="number" min="1" max="9" value="${K.DEFAULTS.judges}"></label><label>Talent Round DC <input name="talentDC" type="number" min="1" max="40" value="${K.DEFAULTS.talentDC}"></label></div>
+      <fieldset><legend>Entrants</legend>${ts.map(t => `<div class="row wrap"><label class="check"><input type="checkbox" name="t" value="${esc(t.id)}" checked> ${esc(t.name)}</label>
+        <label class="small">with <select name="p-${esc(t.id)}">${teamOf(t.id).map(p => `<option value="${esc(p.id)}">${esc(p.nickname || p.species)}</option>`).join('')}</select></label></div>`).join('') || '<p class="muted small">No trainer has a team yet.</p>'}
+        <label>Rivals, one a line: name, their skill roll, their Move roll <textarea name="npcs" rows="3" placeholder="Rhea and Milcery, d8! + 3, d10! + 4"></textarea></label></fieldset>
+      <p class="neg err" role="alert"></p><div class="row end"><button type="button" class="cancel">Cancel</button><button class="primary">Start</button></div></form>`);
+    const f = m.el.querySelector('form');
+    m.el.querySelector('.cancel').onclick = m.close;
+    f.onsubmit = async ev => {
+      ev.preventDefault();
+      const entrants = [];
+      for (const i of f.querySelectorAll('input[name="t"]:checked')) {
+        const t = camp.get('trainers', i.value), p = camp.get('pokemon', f[`p-${t.id}`].value);
+        entrants.push({ eid: newId(), trainerId: t.id, name: t.name, pokemonId: p?.id || '', pokemonName: p ? p.nickname || p.species : '' });
+      }
+      for (const line of f.npcs.value.split('\n').map(s => s.trim()).filter(Boolean)) {
+        const [name, check, move] = line.split(',').map(s => s.trim());
+        try { roll(check || 'd6! + 2'); roll(move || 'd8! + 2'); } catch (err) { f.querySelector('.err').textContent = `${name}: ${err.message}`; return; }
+        entrants.push({ eid: newId(), name, npc: { check: check || 'd6! + 2', move: move || 'd8! + 2' } });
+      }
+      if (entrants.length < 1) { f.querySelector('.err').textContent = 'Add at least one entrant.'; return; }
+      const hall = f.hall.value ? camp.get('locations', f.hall.value) : null;
+      const c = {
+        id: newId(), title: f.cname.value.trim() || 'Contest', hallId: hall?.id || '', hall: hall ? `${hall.services.contestHall}, ${hall.name}` : '',
+        gameDate: camp.today(), circuit: f.circuit.checked, skill: 'Flair', judges: Math.max(1, +f.judges.value || 3), talentDC: Math.max(1, +f.talentDC.value || 12),
+        entrants, talent: {}, rounds: K.emptyRounds(), status: 'open', winners: [], ribbon: null, by: me, at: Date.now(),
+      };
+      await camp.put('contests', c, `Contest: ${c.title}`);
+      m.close();
+      ctx.go(`contests/${c.id}`);
+    };
+  }
+
+  function addEntrantDialog() {
+    const c = contest();
+    const free = trainers().filter(t => teamOf(t.id).length && !c.entrants.some(e => e.trainerId === t.id));
+    const m = modal('Add an entrant', `<form class="form">
+      <label>A trainer <select name="tid"><option value="">None</option>${free.map(t => `<option value="${esc(t.id)}">${esc(t.name)}</option>`).join('')}</select></label>
+      <label>Or a rival: name, skill roll, Move roll <input name="npc" placeholder="Rhea, d8! + 3, d10! + 4"></label>
+      <p class="neg err" role="alert"></p><div class="row end"><button type="button" class="cancel">Cancel</button><button class="primary">Add</button></div></form>`);
+    const f = m.el.querySelector('form');
+    m.el.querySelector('.cancel').onclick = m.close;
+    f.onsubmit = async ev => {
+      ev.preventDefault();
+      let e = null;
+      if (f.tid.value) { const t = camp.get('trainers', f.tid.value), p = teamOf(t.id)[0]; e = { eid: newId(), trainerId: t.id, name: t.name, pokemonId: p?.id || '', pokemonName: p ? p.nickname || p.species : '' }; }
+      else if (f.npc.value.trim()) {
+        const [name, check, move] = f.npc.value.split(',').map(s => s.trim());
+        try { roll(check || 'd6! + 2'); roll(move || 'd8! + 2'); } catch (err) { f.querySelector('.err').textContent = err.message; return; }
+        e = { eid: newId(), name, npc: { check: check || 'd6! + 2', move: move || 'd8! + 2' } };
+      }
+      if (!e) return;
+      await change(x => { x.entrants.push(e); }, `Contest: ${e.name} enters`);
+      m.close();
+    };
+  }
+
+  // ---------------------------------------------------------------- rolling
+  const edgeOf = v => ({ adv: v === 'adv' ? 1 : 0, dis: v === 'dis' ? 1 : 0 });
+  function trainerOf(e) { return e.trainerId ? camp.get('trainers', e.trainerId) : null; }
+  function pokemonOf(e) { return e.pokemonId ? camp.get('pokemon', e.pokemonId) : null; }
+
+  async function rollCheck(eid, edge) {
+    const c = contest(), e = entrant(c, eid);
+    const base = e.npc ? e.npc.check : K.checkExpr(trainerOf(e), c.skill);
+    const { adv, dis } = edgeOf(edge);
+    const expr = K.withEdge(base, adv, dis);
+    const r = logRoll(expr, `${c.title}: ${e.name}'s ${c.skill} check (Talent Round, DC ${c.talentDC})`);
+    await change(x => { x.talent[eid] = { ...(x.talent[eid] || {}), check: { expr, total: r.total, vs: x.talentDC, pass: r.total >= x.talentDC, adv, dis } }; }, `Contest: ${e.name}'s ${c.skill} check`);
+    toast(`${e.name}: ${formatResult(r)} vs DC ${c.talentDC}`);
+  }
+
+  function moveRollFor(c, e, move, addPoints) {
+    if (e.npc) return addPoints ? `${e.npc.move}` : e.npc.move;
+    const p = pokemonOf(e);
+    return K.moveExpr(p, moveRow(move), addPoints);
+  }
+
+  async function rollTalentMove(eid, move, edge) {
+    const c = contest(), e = entrant(c, eid);
+    if (!e.npc && !move) { toast('Pick a Move.', { error: true }); return; }
+    const { adv, dis } = edgeOf(edge);
+    const expr = K.withEdge(moveRollFor(c, e, move, 0), adv, dis);
+    const r = logRoll(expr, `${c.title}: ${e.name}${e.pokemonName ? `'s ${e.pokemonName}` : ''}${move ? `, ${move}` : ''} (Talent Round, DC ${c.talentDC})`);
+    await change(x => { x.talent[eid] = { ...(x.talent[eid] || {}), move: { expr, move: move || '', total: r.total, vs: x.talentDC, pass: r.total >= x.talentDC, adv, dis } }; }, `Contest: ${e.name}'s Talent Round Move`);
+    toast(`${e.name}: ${formatResult(r)} vs DC ${c.talentDC}`);
+  }
+
+  async function rollRound(i, eid, move, edge) {
+    const c = contest(), e = entrant(c, eid), r0 = c.rounds[i];
+    if (!e.npc && !move) { toast('Pick a Move.', { error: true }); return; }
+    const t = trainerOf(e);
+    const repeat = K.repeated(c, eid, move, i);
+    const ed = edgeOf(edge);
+    const dis = ed.dis + (repeat ? 1 : 0);
+    const expr = K.withEdge(moveRollFor(c, e, move, e.npc ? 0 : +t?.skills?.[c.skill] || 0), ed.adv, dis);
+    let vs = +r0.dc;
+    if (r0.mode === 'die') {
+      try { vs = logRoll(r0.die || 'd10!', `${c.title}: round ${i + 1}, the opposition against ${e.name}`).total; } catch (err) { toast(err.message, { error: true }); return; }
+    }
+    const r = logRoll(expr, `${c.title}: round ${i + 1}, ${e.name}${move ? `: ${move}` : ''}${r0.theme ? ` (theme: ${r0.theme})` : ''}${repeat ? ', repeated Move' : ''}`);
+    await change(x => { x.rounds[i].results = { ...(x.rounds[i].results || {}), [eid]: { expr, move: move || '', total: r.total, vs, pass: r.total >= vs, adv: ed.adv, dis, repeat } }; }, `Contest: round ${i + 1}, ${e.name}`);
+    toast(`${e.name}: ${formatResult(r)} vs ${vs}`);
+  }
+
+  function decideDialog() {
+    const c = contest();
+    const st = K.standings(c), top = K.leaders(c);
+    const m = modal('Decide the winner', `<form class="form">
+      ${K.complete(c) ? '' : '<p class="warn-text small">Not everyone has rolled everything yet.</p>'}
+      <p>${top.length > 1 ? 'A tie on points: the judges pick (⚠️ the rules give no tie-break).' : `${esc(entrant(c, top[0])?.name || '')} leads with ${st[0]?.total || 0} points.`}</p>
+      <label>Winner <select name="w">${st.map(r => `<option value="${esc(r.eid)}" ${r.eid === top[0] ? 'selected' : ''}>${esc(r.name)} (${r.total})</option>`).join('')}</select></label>
+      <div class="row end"><button type="button" class="cancel">Cancel</button><button class="primary">Decide</button></div></form>`);
+    const f = m.el.querySelector('form');
+    m.el.querySelector('.cancel').onclick = m.close;
+    f.onsubmit = async ev => {
+      ev.preventDefault();
+      await change(x => { x.status = 'done'; x.winners = [f.w.value]; }, `Contest won by ${entrant(c, f.w.value)?.name}`);
+      m.close();
+    };
+  }
+
+  async function giveRibbon() {
+    const c = contest(), w = entrant(c, c.winners[0]), t = camp.get('trainers', w.trainerId);
+    if (!t || !canEdit(t) || c.ribbon) return;
+    await camp.put('trainers', { ...t, ribbons: [...(t.ribbons || []), { name: `${c.title} Ribbon`, hall: c.hall || '', date: c.gameDate || camp.today() }] }, `${t.name}: a Contest Ribbon (${c.title})`);
+    await change(x => { x.ribbon = { trainerId: t.id, at: Date.now() }; }, 'Contest: the ribbon is given');
+    toast(`🎀 ${t.name} has ${(t.ribbons || []).length + 1} Contest Ribbon${(t.ribbons || []).length ? 's' : ''}.`);
+  }
+
+  // ---------------------------------------------------------------- events
+  root.addEventListener('click', async e => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    const li = b.closest('[data-eid]'), eid = li?.dataset.eid;
+    const ri = b.closest('[data-round]')?.dataset.round;
+    if (b.matches('.new-contest')) return newContestDialog();
+    if (b.matches('.add-entrant')) return addEntrantDialog();
+    if (b.matches('.decide')) return decideDialog();
+    if (b.matches('.give-ribbon')) { b.disabled = true; return giveRibbon(); }
+    if (b.matches('.reopen')) return change(x => { x.status = 'open'; }, 'Contest reopened');
+    if (b.matches('.del-contest')) {
+      if (!await confirmBox('Delete the contest', 'Delete this contest? Its rolls stay in the roll log, and a ribbon already given stays on the sheet.', { yes: 'Delete', danger: true })) return;
+      await camp.del('contests', id, 'Contest deleted');
+      return ctx.go('contests');
+    }
+    if (!eid) return;
+    if (b.matches('.roll-check')) { b.disabled = true; return rollCheck(eid, li.querySelector('.t-edge')?.value); }
+    if (b.matches('.roll-tmove')) { b.disabled = true; return rollTalentMove(eid, li.querySelector('.t-move')?.value.trim() || '', li.querySelector('.t-medge')?.value); }
+    if (b.matches('.redo-talent')) return change(x => { delete x.talent[eid]; }, 'Contest: Talent Round rolled again');
+    if (b.matches('.roll-round') && ri !== undefined) { b.disabled = true; return rollRound(+ri, eid, (li.querySelector('.r-move')?.value || '').replace(/ \(used\)$/, '').trim(), li.querySelector('.r-edge')?.value); }
+    if (b.matches('.redo-round') && ri !== undefined) return change(x => { delete x.rounds[+ri].results[eid]; }, 'Contest: rolled again');
+  });
+  root.addEventListener('change', async e => {
+    const f = e.target.closest('form');
+    if (f?.matches('.contest-set')) return change(x => { x.judges = Math.max(1, +f.judges.value || 1); x.talentDC = Math.max(1, +f.talentDC.value || 1); x.skill = f.skill.value; }, 'Contest: settings');
+    if (f?.matches('.round-set')) {
+      const i = +f.closest('[data-round]').dataset.round;
+      return change(x => { const r = x.rounds[i]; r.theme = f.theme.value.trim(); r.mode = f.mode.value; if (f.dc) r.dc = Math.max(1, +f.dc.value || 1); if (f.die) r.die = f.die.value.trim(); }, `Contest: round ${i + 1}`);
+    }
+  });
+  root.addEventListener('focusout', () => setTimeout(() => { if (pending) draw(); }, 0));
+
+  draw();
+  loadData();
+  return { update(coll) { if (['contests', 'trainers', 'pokemon'].includes(coll)) draw(); } };
+}

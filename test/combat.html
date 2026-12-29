@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Combat tests</title>
+<style>body{font:14px system-ui;padding:1rem} .ok{color:#2f7a3d} .bad{color:#a3302a;font-weight:700}</style></head>
+<body><h1>Combat tests</h1><ol id="out"></ol><p id="sum"></p>
+<script type="module">
+import * as B from '../js/combat.js';
+const out = document.getElementById('out');
+let pass = 0, fail = 0;
+const t = (name, fn) => { try { fn(); pass++; out.insertAdjacentHTML('beforeend', `<li class="ok">${name}</li>`); }
+  catch (e) { fail++; out.insertAdjacentHTML('beforeend', `<li class="bad">${name}: ${e.message}</li>`); } };
+const eq = (a, b, m = '') => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${m} expected ${JSON.stringify(b)}, got ${JSON.stringify(a)}`); };
+const seq = list => { let i = 0; return () => list[i++ % list.length]; };
+
+const mon = (o = {}) => ({ ...B.foe({ species: 'Test', types: ['Normal'], rank: 4, base: { hp: 'd8', atk: 'd8', def: 'd6', spa: 'd6', spd: 'd6', spe: 'd8' }, health: 15 }), ...o });
+const tackle = { name: 'Tackle', type: 'Normal', category: 'Physical', base: 2, target: 'Single Target', text: '' };
+const ember = { name: 'Ember', type: 'Fire', category: 'Special', base: 2, target: 'Single Target', text: 'The target may be Burned.' };
+
+t('the type chart: vulnerable and resistant add up, immunity wins', () => {
+  eq(B.matchup('Ice', { types: ['Flying', 'Grass'] }).net, 2, 'Flying/Grass vs Ice');
+  eq(B.matchup('Ice', { types: ['Water', 'Grass'] }).net, 0, 'Water/Grass vs Ice');
+  eq(B.matchup('Poison', { types: ['Steel', 'Fairy'] }).immune, true, 'Tinkaton vs Poison');
+  eq(B.matchup('Fire', { types: ['Grass'], tera: true, teraType: 'Water' }).net, -1, 'a Tera Water Pokemon resists Fire');
+  eq(B.matchup('Stellar', { types: ['Grass'], tera: true, teraType: 'Water' }).vuln, 1, 'and is weak to Stellar');
+});
+t('stages are halved, rounding up, and stay within ±12', () => {
+  eq([1, 2, 3, 4, 5, -1, -2, -3].map(B.halveStage), [1, 1, 2, 2, 3, -1, -1, -2]);
+  eq(B.addStage(11, 4), 12);
+  eq(B.addStage(0, -6), -3);
+});
+t('damage: Base + STAB + half Rank, then crit, vulnerability and resistance (min 1)', () => {
+  const a = mon({ rank: 5 }), d = mon({ types: ['Normal'] });
+  eq(B.damage(a, d, tackle).total, 2 + 1 + 2, 'Tackle from a Rank 5 Normal type');
+  eq(B.damage(a, d, tackle, {}, { crit: true }).total, 8);
+  eq(B.damage(a, mon({ types: ['Rock', 'Steel'] }), tackle).total, 3, 'resisted twice');
+  eq(B.damage(mon({ rank: 1, types: ['Water'] }), mon({ types: ['Rock', 'Steel'] }), tackle).total, 1, 'never below 1');
+  eq(B.damage(a, mon({ types: ['Ghost'] }), tackle).total, 0, 'Ghost is immune');
+  eq(B.damage(a, d, { ...tackle, category: 'Status', base: 0 }).total, 0);
+});
+t('weather, terrain and Burned change damage', () => {
+  const fire = mon({ types: ['Fire'], rank: 2 }), d = mon({ types: ['Normal'] });
+  eq(B.damage(fire, d, ember).total, 4);
+  eq(B.damage(fire, d, ember, { weather: { key: 'Harsh Sunlight' } }).total, 6);
+  eq(B.damage(fire, d, ember, { weather: { key: 'Rain' } }).total, 2);
+  eq(B.damage(mon({ rank: 2 }), d, tackle, {}).total, 4);
+  eq(B.damage(mon({ rank: 2, status: ['Burned'] }), d, tackle).total, 3, 'Burned: physical −1');
+  const dragon = { ...tackle, type: 'Dragon' };
+  eq(B.damage(mon({ types: ['Dragon'], rank: 4 }), d, dragon, { terrain: { key: 'Misty Terrain' } }).total, 2, 'Misty halves Dragon (5 → 2)');
+  eq(B.failsReason(ember, { weather: { key: 'Heavy Rain' } }), 'Fire moves fail in Heavy Rain');
+});
+t('Terastallized STAB: the Tera Type too, +1 more when it matches an original type', () => {
+  const d = mon({ types: ['Normal'] });
+  const a = mon({ types: ['Normal'], rank: 2, tera: true, teraType: 'Fire' });
+  eq(B.damage(a, d, ember).total, 2 + 1 + 1, 'STAB from the Tera Type');
+  const b = mon({ types: ['Fire'], rank: 2, tera: true, teraType: 'Fire' });
+  eq(B.damage(b, d, ember).total, 2 + 1 + 1 + 1, 'matching: 2 extra');
+});
+t('attack rolls: stat die by category, Rank, stages, auto-hit, obscurement, Asleep and Dodge', () => {
+  const a = mon({ rank: 3, stages: { atk: 2, def: 0, spa: 0, spd: 0, spe: 0 } }), d = mon({ rank: 2 });
+  eq(B.attackExprs(a, d, tackle).att, 'd8! + 5');
+  eq(B.attackExprs(a, d, tackle).def, 'd6! + 2');
+  eq(B.attackExprs(a, d, { ...tackle, autoHit: true }, { obscure: 'Light' }).att, 'd8! + 7');
+  eq(B.attackExprs(a, { ...d, status: ['Asleep'], dodge: true }, tackle).def, 'd6! + 2', 'Advantage and Disadvantage cancel');
+  eq(B.attackExprs(a, { ...d, dodge: true }, tackle).def, 'd6! + 2 + 1adv');
+  eq(B.attackExprs(a, d, { ...ember }).att, 'd6! + 3', 'special uses Sp. Atk');
+  eq(B.attackExprs(a, d, { ...tackle, category: 'Status' }).att, 'd8! + 3', 'status uses HP');
+  eq(B.attackExprs(a, d, tackle, {}, { overTL: 2 }).att, 'd8! + 5 + 2dis');
+});
+t('a hit ties or beats the defence; a crit is 10 or more over', () => {
+  eq(B.hitResult(10, 10, tackle), { hit: true, crit: false, by: 0 });
+  eq(B.hitResult(20, 10, tackle).crit, true);
+  eq(B.hitResult(9, 10, tackle).hit, false);
+  eq(B.hitResult(25, 5, { category: 'Status' }).crit, false);
+  eq(B.noRollReason({ name: 'Thunder', target: 'Single Target' }, { weather: { key: 'Rain' } }), 'Thunder hits without a roll in Rain');
+  eq(B.attackExprs(mon(), mon(), { name: 'Rock Slide', type: 'Rock', category: 'Physical' }, { weather: { key: 'Sandstorm' } }).def, 'd6! + 4');
+  eq(B.attackExprs(mon(), mon({ types: ['Rock'] }), { name: 'Swift', type: 'Normal', category: 'Special' }, { weather: { key: 'Sandstorm' } }).def, 'd10! + 4', 'Sandstorm: a Rock type\'s Sp. Def two sizes up');
+});
+t('turn order: highest first; Paralyzed halves it; Speed stages move it; ties by die, then Rank', () => {
+  const a = mon({ cid: 'a', init: 12, inBattle: true }), b = mon({ cid: 'b', init: 9, inBattle: true }), c = mon({ cid: 'c', init: 12, inBattle: true, dice: { spe: 'd10' } });
+  eq(B.sortOrder([a, b, c]).map(x => x.cid), ['c', 'a', 'b']);
+  eq(B.initValue({ ...a, status: ['Paralyzed'] }), 6);
+  eq(B.initValue({ ...b, stages: { spe: 4 } }), 13);
+  const battle = { combatants: [a, b, { ...c, priority: true }, mon({ cid: 'd', init: 20, inBattle: true, joinNext: true })], acted: ['b'] };
+  eq(B.roundOrder(battle).map(x => x.cid), ['c', 'a', 'b'], 'priority first; a newcomer waits for the next round');
+  eq(B.nextUp(battle).cid, 'c');
+});
+t('trainers roll Athletics (Physique) for turn order', () => {
+  const tr = B.fromTrainer({ id: 't', name: 'Ash', stats: { PHY: 'd8' }, level: 2, skills: { Athletics: 3 } });
+  eq(B.initExpr(tr), 'd8! + 5');
+  eq(B.initExpr(mon({ rank: 4 })), 'd8! + 4');
+  eq(tr.maxHealth, 13);
+  eq(tr.deathAt, -4);
+});
+t('conditions: type immunities, Misty Terrain, the three-condition trainer limit, timers', () => {
+  eq(B.cannotGain(mon({ types: ['Fire'] }), 'Burned'), "Fire-type Pokemon can't be Burned.");
+  eq(B.cannotGain(mon(), 'Asleep', { terrain: { key: 'Misty Terrain' } }), 'Misty Terrain stops it.');
+  eq(B.cannotGain(mon(), 'Frozen', { weather: { key: 'Harsh Sunlight' } }), 'Nothing can be Frozen in Harsh Sunlight.');
+  eq(B.cannotGain({ kind: 'trainer', status: ['Burned', 'Bound', 'Asleep'], types: [] }, 'Confused').startsWith('A trainer has at most 3'), true);
+  const c = mon(); eq(B.gainStatus(c, 'Confused', () => 3), 4, '1d4 + 1 rounds');
+  eq(B.gainStatus(c, 'Asleep', () => 3), 0);
+});
+t('start of turn: Confused 30% (2 damage), Infatuation 50%, Paralyzed 25%; Asleep blocks', () => {
+  const s = B.startOfTurn(mon({ status: ['Confused', 'Paralyzed'] }), seq([30, 26]));
+  eq(s.checks.map(x => x.fails), [true, false]);
+  eq(s.damage, 2);
+  eq(B.startOfTurn(mon({ status: ['Asleep'] }), () => 1).blocked.length, 1);
+});
+t('cleanup: poison, badly poisoned, burn, bound, hail, sand, grassy, sleep chances, timers', () => {
+  const battle = { weather: { key: 'Hail' }, terrain: { key: 'Grassy Terrain' }, combatants: [
+    mon({ cid: 'p', inBattle: true, status: ['Poisoned', 'Burned'], health: 10 }),
+    mon({ cid: 'b', inBattle: true, status: ['Poisoned (Badly)'], timers: { 'Poisoned (Badly)': 2 }, types: ['Ice'] }),
+    mon({ cid: 's', inBattle: true, status: ['Asleep'], timers: { Asleep: 1 }, health: 15, maxHealth: 15, types: ['Ice'] }),
+    mon({ cid: 'c', inBattle: true, status: ['Confused', 'Flinched'], timers: { Confused: 1 }, ability: 'Snow Cloak', health: 15, maxHealth: 15 }),
+    mon({ cid: 'x', inBattle: false, status: ['Poisoned'] }),
+  ] };
+  const r = B.cleanup(battle, seq([40]));
+  const by = Object.fromEntries(r.map(e => [e.cid, e]));
+  eq([by.p.damage, by.p.heal], [3, 1], 'Poisoned 1 + Burned 1 + Hail 1, Grassy heals 1');
+  eq(by.b.damage, 3, 'badly poisoned, third round; Ice types take no hail');
+  eq(by.s.ends, ['Asleep'], 'second round asleep: 40% or less wakes');
+  eq(by.c.ends, ['Confused', 'Flinched']);
+  eq(by.c.damage, 0, 'Snow Cloak: no hail');
+  eq(by.x, undefined, 'out of battle: nothing');
+  eq(B.cleanup({ weather: { key: 'Sandstorm' }, combatants: [mon({ cid: 'g', inBattle: true, types: ['Ground'] }), mon({ cid: 'n', inBattle: true })] }, () => 99).map(e => e.cid), ['n']);
+});
+t('damage stops at the death threshold, and fainting clears conditions', () => {
+  const c = mon({ health: 3, deathAt: -4, status: ['Burned'] });
+  eq(B.hurt(c, 3), { from: 3, to: 0, fainted: true, died: false });
+  eq(c.status, []);
+  eq(B.hurt(c, 10).to, -4);
+  eq(B.dead(c), true);
+});
+t('a move\'s weather ends and the day\'s returns', () => {
+  const b = { weather: { key: 'Rain', rounds: 1, from: 'move' }, dayWeather: 'Hail', terrain: { key: 'Grassy Terrain', rounds: 2 } };
+  eq(B.tickField(b), ['Rain ends.', "The day's Hail returns."]);
+  eq(b.weather.key, 'Hail');
+  eq(b.terrain.rounds, 1);
+});
+t('Terastallization: once per battle, with a charged orb, on a Pokemon with a Tera Type', () => {
+  const tr = { cid: 't', kind: 'trainer', teraOrb: true }, p = mon({ cid: 'p', inBattle: true, teraType: 'Fire' });
+  eq(B.cannotTera({ teraBy: [] }, tr, p, { on: false }), 'Terastallization is off in this campaign.');
+  eq(B.cannotTera({ teraBy: [] }, tr, p, { on: true }), '');
+  eq(B.cannotTera({ teraBy: ['t'] }, tr, p, { on: true }), 'Once per battle.');
+  eq(B.cannotTera({ teraBy: [] }, { ...tr, teraOrb: false }, p, { on: true }).startsWith('Their Tera Orb is spent'), true);
+});
+t('battle EXP: the band from Ranks, extra enemies, doubling below the trainer\'s level', () => {
+  const battle = { combatants: [mon({ side: 'party', rank: 3, used: true }), mon({ side: 'party', rank: 3, used: true }),
+    mon({ side: 'enemy', rank: 5, used: true }), mon({ side: 'enemy', rank: 2, used: true }), mon({ side: 'enemy', rank: 2, used: true })] };
+  const x = B.battleExp(battle, true);
+  eq([x.difficulty, x.extra, x.yield], ['difficult', 1, 5]);
+  eq(B.battleExp({ ...battle, band: 'Easy' }, false).yield, 0.5, 'an encounter\'s band wins');
+  eq(B.expFor(2, 2, 3), 4);
+  eq(B.expFor(2, 3, 3), 2);
+});
+t('prize money: 250 × the loser\'s best Rank, from what they have over P1000', () => {
+  eq(B.prize(4, 5000), { owed: 1000, paid: 1000 });
+  eq(B.prize(4, 1300), { owed: 1000, paid: 300 });
+  eq(B.prize(4, 800).paid, 0);
+});
+t('recoil is a third of the damage dealt, rounded up', () => { eq([1, 3, 4, 7].map(B.recoilOf), [1, 1, 2, 3]); });
+
+document.getElementById('sum').textContent = `${pass} passed, ${fail} failed`;
+</script></body></html>

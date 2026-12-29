@@ -357,7 +357,7 @@ export function mount(root, ctx, param = '') {
       ${e.band ? `<p class="small"><span class="badge">${esc(e.band.label)}</span> ${esc(e.band.exp)} battle: ${exp[0]} EXP on a win, ${exp[1]} on a loss or draw, +${exp[2]} for each enemy Pokemon beyond the party's (Rules/05).</p>` : ''}
       ${e.wild.length ? `<ul class="plain wild-list">${e.wild.map(w => wildRow(e, w)).join('')}</ul>` : '<p class="muted small">No wild Pokemon in this encounter.</p>'}
       <div class="row wrap">${camp.isOwner ? `<button class="small add-wild" data-id="${esc(e.id)}">Add a wild Pokemon</button>` : ''}<span class="spacer"></span>
-        <button class="small close-enc" data-id="${esc(e.id)}">${left.length ? 'End the encounter' : 'Done'}</button>
+        ${left.length ? `<a class="button-like small" href="#battles/new/${esc(e.id)}">Battle…</a>` : ''}<button class="small close-enc" data-id="${esc(e.id)}">${left.length ? 'End the encounter' : 'Done'}</button>
         ${camp.isOwner || e.by === me ? `<button class="small danger del-enc" data-id="${esc(e.id)}">Delete</button>` : ''}</div>
     </section>`;
   }

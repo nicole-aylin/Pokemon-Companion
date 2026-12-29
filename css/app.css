@@ -449,3 +449,15 @@ ol.legs li { margin: .15rem 0; }
 .hexflower.editable .hex { cursor: pointer; }
 .hexflower.editable .hex:hover polygon, .hexflower.editable .hex:focus polygon { fill: var(--accent-soft); outline: none; }
 @media (prefers-color-scheme: dark) { .hexflower .obstacle polygon { fill: #3a3020; } }
+/* combat tracker and contests (features 12 and 33) */
+ol.combatants > li.combatant { border: 1px solid var(--line); border-radius: 10px; padding: .5rem .6rem; margin: .4rem 0; }
+li.combatant.cur { border-color: var(--accent); border-width: 2px; background: var(--accent-soft); }
+li.combatant.out { opacity: .7; }
+li.combatant .init { display: inline-block; min-width: 2rem; text-align: center; font-weight: 700; border-radius: 6px; background: var(--line); padding: 0 .3rem; }
+li.combatant details.stages .stage { display: inline-flex; align-items: center; gap: .2rem; margin-right: .6rem; }
+ol.battle-log { max-height: 22rem; overflow: auto; font-size: .9em; }
+ol.battle-log li { padding: .15rem 0; border-bottom: 1px dotted var(--line); }
+table.crowd td, table.standings td, table.standings th { padding: .25rem .5rem; }
+table.standings tr.lead td { font-weight: 700; }
+ul.contest-rows > li { border-bottom: 1px solid var(--line); padding: .4rem 0; }
+li.combatant select, .field-form select, .contest-rows select, .crowd select { width: auto; max-width: 100%; }

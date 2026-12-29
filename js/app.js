@@ -17,6 +17,8 @@ import * as teamView from './views/team.js';
 import * as calendarView from './views/calendar.js';
 import * as notesView from './views/notes.js';
 import * as martsView from './views/marts.js';
+import * as battleView from './views/battle.js';
+import * as contestsView from './views/contests.js';
 import * as tradesView from './views/trades.js';
 import * as oracleView from './views/oracle.js';
 import * as storyView from './views/story.js';
@@ -36,6 +38,8 @@ const VIEWS = {
   oracle: { label: 'Oracle', icon: '◎', mod: oracleView, needsCampaign: true },
   story: { label: 'Story', icon: '⚑', mod: storyView, needsCampaign: true },
   encounters: { label: 'Wild', icon: '❦', mod: encountersView, needsCampaign: true },
+  battles: { label: 'Battle', icon: '⚔', mod: battleView, needsCampaign: true },
+  contests: { label: 'Contests', mod: contestsView, needsCampaign: true, hidden: true, navAs: 'battles' },
   calendar: { label: 'Calendar', icon: '▦', mod: calendarView, needsCampaign: true },
   notes: { label: 'Notes', icon: '✎', mod: notesView, needsCampaign: true },
   region: { label: 'Region', icon: '⌖', mod: regionView, needsCampaign: true },

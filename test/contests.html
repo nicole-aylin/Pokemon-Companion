@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Contest tests</title>
+<style>body{font:14px system-ui;padding:1rem} .ok{color:#2f7a3d} .bad{color:#a3302a;font-weight:700}</style></head>
+<body><h1>Contest tests</h1><ol id="out"></ol><p id="sum"></p>
+<script type="module">
+import * as K from '../js/contests.js';
+const out = document.getElementById('out');
+let pass = 0, fail = 0;
+const t = (name, fn) => { try { fn(); pass++; out.insertAdjacentHTML('beforeend', `<li class="ok">${name}</li>`); }
+  catch (e) { fail++; out.insertAdjacentHTML('beforeend', `<li class="bad">${name}: ${e.message}</li>`); } };
+const eq = (a, b, m = '') => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${m} expected ${JSON.stringify(b)}, got ${JSON.stringify(a)}`); };
+
+const ash = { stats: { PHY: 'd6', CHA: 'd10' }, level: 2, skills: { Flair: 3 } };
+const pika = { rank: 3, base: { hp: 'd6', atk: 'd8', def: 'd6', spa: 'd10', spd: 'd6', spe: 'd12' }, nature: '' };
+
+t('Flair: the better of Physique and Charm, + Level + Skill Points', () => {
+  eq(K.checkExpr(ash), 'd10! + 5');
+  eq(K.checkExpr({ stats: { PHY: 'd12', CHA: 'd6' }, level: 0 }), 'd12! + 0');
+  eq(K.checkExpr({}), 'd4! + 0');
+});
+t('a Move rolls its stat die + Rank, with the skill points in the Action rounds', () => {
+  eq(K.moveExpr(pika, { Category: 'Special' }), 'd10! + 3');
+  eq(K.moveExpr(pika, { Category: 'Physical' }, 3), 'd8! + 6');
+  eq(K.moveExpr(pika, { Category: 'Status' }), 'd6! + 3');
+  eq(K.withEdge('d8! + 2', 1, 0), 'd8! + 2 + 1adv');
+  eq(K.withEdge('d8! + 2', 1, 2), 'd8! + 2 + 1dis');
+});
+const contest = {
+  judges: 3, entrants: [{ eid: 'a', name: 'Ash' }, { eid: 'b', name: 'Rival' }, { eid: 'c', name: 'Third' }],
+  talent: { a: { check: { pass: true }, move: { pass: true, move: 'Thunderbolt' } }, b: { check: { pass: true }, move: { pass: false, move: 'Tackle' } }, c: { check: { pass: true }, move: { pass: false } } },
+  rounds: [{ results: { a: { pass: false, move: 'Quick Attack' }, b: { pass: true, move: 'Tackle' }, c: { pass: true } } }, { results: { a: { pass: true, move: 'Thunderbolt' }, b: { pass: true } } }, { results: {} }],
+};
+t('points: each passing Talent roll is a point from every judge; each Action success is 1', () => {
+  eq(K.pointsOf(contest, 'a'), { talent: 6, action: 1, total: 7 });
+  eq(K.pointsOf(contest, 'b'), { talent: 3, action: 2, total: 5 });
+  eq(K.standings(contest).map(r => [r.eid, r.place]), [['a', 1], ['b', 2], ['c', 3]]);
+});
+t('a tie shares the place, and both lead', () => {
+  const c = { ...contest, judges: 1 };   // a: 2 + 1, b: 1 + 2, c: 1 + 1
+  eq(K.standings(c).map(r => r.place), [1, 1, 3]);
+  eq(K.leaders(c), ['a', 'b']);
+});
+t('repeating a Move (from the Talent Round or an earlier round) gives Disadvantage', () => {
+  eq(K.repeated(contest, 'a', 'thunderbolt', 0), true, 'used in the Talent Round');
+  eq(K.repeated(contest, 'a', 'Quick Attack', 1), true);
+  eq(K.repeated(contest, 'a', 'Quick Attack', 0), false, 'not before round 1');
+  eq(K.repeated(contest, 'b', 'Tackle', 0), true);
+  eq(K.repeated(contest, 'a', '', 2), false);
+});
+t('three rounds, and done when everyone has rolled everything', () => {
+  eq(K.emptyRounds().length, 3);
+  eq(K.complete(contest), false);
+  const done = { entrants: [{ eid: 'a' }], talent: { a: { check: {}, move: {} } }, rounds: [{ results: { a: {} } }, { results: { a: {} } }, { results: { a: {} } }] };
+  eq(K.complete(done), true);
+});
+
+document.getElementById('sum').textContent = `${pass} passed, ${fail} failed`;
+</script></body></html>

@@ -10,6 +10,8 @@
 // #calendar           the current in-game day
 // #calendar/<iso>     that day
 //
+// Below the month, the campaign's notes (notes.js), searchable; a note opens at #notes/<id>.
+//
 // Who can do what: any player can record a day for their own trainers, add events and
 // notes, and end the day. Sheets can only be changed by their player and the owner
 // (firestore.rules), so when a player ends the day, the rest for other players' trainers waits
@@ -20,7 +22,7 @@ import { roll } from '../dice.js';
 import { load as loadRules } from '../rules.js';
 import * as C from '../characters.js';
 import * as D from '../days.js';
-import { notesFor } from './notes.js';
+import { notesFor, mount as mountNotes } from './notes.js';
 import * as LK from '../legendkeeper.js';
 import * as M from '../marts.js';
 import * as S from '../story.js';
@@ -35,6 +37,13 @@ const LK_KEY = LK.KEY_STORE;                         // and so does the LegendKe
 
 export function mount(root, ctx, param = '') {
   const camp = ctx.campaign;
+  // the notes list is part of this screen (feature 3): the calendar draws in its own part, above it
+  const outer = root;
+  root = document.createElement('div');
+  const notesEl = document.createElement('div');
+  notesEl.className = 'cal-notes';
+  outer.append(root, notesEl);
+  const notesPart = mountNotes(notesEl, ctx, '@calendar');
   const me = camp.me.email;
   const cfg = () => camp.record.config || {};
   const hemi = () => cfg().calendar?.hemisphere || 'southern';
@@ -858,5 +867,5 @@ export function mount(root, ctx, param = '') {
 
   draw();
   const watched = new Set(['days', 'activities', 'meta', 'trainers', 'pokemon', 'ledger', 'rolls', 'notes', 'campaigns', 'journeys', 'biomes']);
-  return { update: coll => { if (watched.has(coll) || coll.startsWith('private_')) draw(); } };
+  return { update: coll => { if (watched.has(coll) || coll.startsWith('private_')) draw(); notesPart.update?.(coll); } };
 }

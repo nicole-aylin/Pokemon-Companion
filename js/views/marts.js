@@ -50,7 +50,8 @@ export function mount(root, ctx, param = '') {
     const s = here ? stockFor(week, here.id) : null;
     const n = s ? s.items.filter(i => i.qty === null || i.left > 0).length : 0;
     return `<section class="card">
-      <header class="row wrap"><h1>Pokemarts</h1><span class="spacer"></span></header>
+      <header class="row wrap"><h1>Shopping</h1><span class="spacer"></span><a class="button-like" href="#trades">Trades</a><a class="button-like" href="#breeding">Buy and sell Pokemon</a></header>
+      <h2>Pokemarts</h2>
       <div class="chips" role="tablist">
         <button class="chip tab ${state.tab === 'marts' ? 'on' : ''}" data-tab="marts" role="tab" aria-selected="${state.tab === 'marts'}">Marts</button>
         <button class="chip tab ${state.tab === 'list' ? 'on' : ''}" data-tab="list" role="tab" aria-selected="${state.tab === 'list'}">Regional list</button></div>

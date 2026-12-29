@@ -263,7 +263,11 @@ export function mount(root, ctx, param = '') {
   async function giveRibbon() {
     const c = contest(), w = entrant(c, c.winners[0]), t = camp.get('trainers', w.trainerId);
     if (!t || !canEdit(t) || c.ribbon) return;
-    await camp.put('trainers', { ...t, ribbons: [...(t.ribbons || []), { name: `${c.title} Ribbon`, hall: c.hall || '', date: c.gameDate || camp.today() }] }, `${t.name}: a Contest Ribbon (${c.title})`);
+    // the ribbon is named after its contest hall for now (as on the Progress tab)
+    const loc = c.hallId ? camp.get('locations', c.hallId) : null;
+    const h = String(loc?.services?.contestHall || '').trim();
+    const name = loc && h ? (h.toLowerCase().includes(loc.name.toLowerCase()) ? h : `${loc.name} ${h}`) : (c.hall || `${c.title} Ribbon`);
+    await camp.put('trainers', { ...t, ribbons: [...(t.ribbons || []), { name, hall: name, hallId: c.hallId || '', date: c.gameDate || camp.today() }] }, `${t.name}: a Contest Ribbon (${name})`);
     await change(x => { x.ribbon = { trainerId: t.id, at: Date.now() }; }, 'Contest: the ribbon is given');
     toast(`🎀 ${t.name} has ${(t.ribbons || []).length + 1} Contest Ribbon${(t.ribbons || []).length ? 's' : ''}.`);
   }

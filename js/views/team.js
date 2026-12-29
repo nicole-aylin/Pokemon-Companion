@@ -625,41 +625,59 @@ export function mount(root, ctx, param) {
   }
 
   // ---------------------------------------------------------------- progress (feature 20)
-  /** One badge slot per type: lit when the trainer has a badge of that type. Tapping one adds or removes it. */
+  /** One badge slot per type: lit when the trainer has a badge of that type. Tapping one adds it (with
+   *  today's in-game date and the gym of that type) or removes it. */
   function badgeCase(t, edit) {
     const have = new Map();
     for (const b of t.badges || []) { const ty = C.badgeType(b); if (ty && !have.has(ty)) have.set(ty, b); }
+    const won = C.TYPES.filter(ty => have.has(ty));
     return `<div class="badge-case">${C.TYPES.map(ty => {
       const [colour, icon] = C.TYPE_LOOK[ty], b = have.get(ty);
-      const tip = b ? `${ty}: ${b.name || `${ty} badge`}${b.gym ? `, ${b.gym}` : ''}${b.date ? `, ${b.date}` : ''}` : `${ty}: not yet`;
+      const tip = b ? `${ty}: ${b.name || `${ty} badge`}${b.gym ? `, ${b.gym}` : ''}${b.date ? `, ${D.shortDate(b.date)}` : ''}` : `${ty}: not yet`;
       return `<button class="gym-badge ${b ? 'on' : ''}" style="--tc:${colour}" data-type="${ty}" title="${esc(tip)}" aria-label="${esc(tip)}" aria-pressed="${!!b}" ${edit ? '' : 'disabled'}><span>${icon}</span></button>`;
     }).join('')}</div>
-    ${edit ? '<p class="muted small">Tap a type to add or remove its badge. Add one below to give it a name, gym and date.</p>' : ''}`;
+    ${won.length ? `<p class="small prog-dates">${won.map(ty => `${esc(ty)} <span class="muted">${esc(have.get(ty).date ? D.shortDate(have.get(ty).date) : '')}</span>`).join(' · ')}</p>` : ''}
+    ${edit ? '<p class="muted small">Tap a type to add its badge, dated today in game, or tap it again to remove it.</p>' : ''}`;
   }
 
-  /** Five ribbon slots, lit in order as ribbons are won, and a larger Grand Festival rosette. */
+  /** The campaign's contest halls, each with its ribbon's name (the hall's name, for now). */
+  function contestHalls() {
+    return camp.all('locations').filter(l => l.services?.contestHall).sort((a, b) => a.name.localeCompare(b.name)).map(l => {
+      const h = String(l.services.contestHall).trim();
+      return { id: l.id, town: l.name, name: h.toLowerCase().includes(l.name.toLowerCase()) ? h : `${l.name} ${h}` };
+    });
+  }
+  /** The ribbon a trainer has from a hall, if any (by its id, or by name for older ribbons). */
+  const ribbonFrom = (t, h) => (t.ribbons || []).find(r => r.hallId === h.id || r.name === h.name || (r.hall || '').includes(h.town));
+
+  /** One ribbon per contest hall, lit once won (tap to add or remove, dated today in game), and the
+   *  Grand Festival rosette, which lights up for entry at five ribbons. */
   function ribbonCase(t, edit) {
-    const ribbons = t.ribbons || [], n = C.RIBBONS_FOR_FESTIVAL;
-    const colours = ['#e0607e', '#4f8fd8', '#f0c43a', '#58b368', '#9b6bd3'];
+    const ribbons = t.ribbons || [], n = C.RIBBONS_FOR_FESTIVAL, halls = contestHalls();
+    const colours = ['#e0607e', '#4f8fd8', '#f0c43a', '#58b368', '#9b6bd3', '#e98a3c', '#3fb6b0'];
     const rosette = (cls, colour, star) => `<svg viewBox="0 0 40 54" class="${cls}" aria-hidden="true" style="--rc:${colour}">
       <path class="tail" d="M13 28 L6 52 L13 47 L18 53 L21 31Z"/><path class="tail" d="M27 28 L34 52 L27 47 L22 53 L19 31Z"/>
       <circle class="outer" cx="20" cy="19" r="17"/><circle class="inner" cx="20" cy="19" r="10"/>
       ${star ? '<path class="star" d="M20 11.5l2.3 4.7 5.2.8-3.8 3.6.9 5.1L20 23.3l-4.6 2.4.9-5.1-3.8-3.6 5.2-.8z"/>' : ''}</svg>`;
-    const slots = Array.from({ length: n }, (_, i) => {
-      const r = ribbons[i];
-      const tip = r ? `${r.name || `Ribbon ${i + 1}`}${r.hall ? `, ${r.hall}` : ''}${r.date ? `, ${r.date}` : ''}` : `Ribbon ${i + 1}: not yet`;
-      return `<span class="ribbon ${r ? 'on' : ''}" title="${esc(tip)}" role="img" aria-label="${esc(tip)}">${rosette('', colours[i], false)}</span>`;
+    const matched = new Set();
+    const slots = halls.map((h, i) => {
+      const r = ribbonFrom(t, h);
+      if (r) matched.add(r);
+      const tip = r ? `${h.name}${r.date ? `, ${D.shortDate(r.date)}` : ''}` : `${h.name}: not yet`;
+      return `<span class="ribbon-slot"><button class="ribbon hall-ribbon ${r ? 'on' : ''}" data-hall="${esc(h.id)}" title="${esc(tip)}" aria-label="${esc(tip)}" aria-pressed="${!!r}" ${edit ? '' : 'disabled'}>${rosette('', colours[i % colours.length], false)}</button>
+        <span class="ribbon-name small">${esc(h.town)}${r?.date ? `<br><span class="muted">${esc(D.shortDate(r.date))}</span>` : ''}</span></span>`;
     }).join('');
+    const others = ribbons.filter(r => !matched.has(r));
     const ready = ribbons.length >= n, won = !!t.grandFestival;
     const tip = won ? 'Grand Festival: won' : ready ? 'Grand Festival: can enter' : `Grand Festival: needs ${n} ribbons`;
-    return `<div class="ribbon-case">${slots}
-      <button class="ribbon festival ${won ? 'on' : ready ? 'ready' : ''}" title="${esc(tip)}" aria-label="${esc(tip)}${edit && (ready || won) ? ' (tap to mark won or not)' : ''}" aria-pressed="${won}" ${edit && (ready || won) ? '' : 'disabled'}>${rosette('big', '#d4a017', true)}</button>
-      ${ribbons.length > n ? `<span class="badge">+${ribbons.length - n}</span>` : ''}</div>`;
+    return `<div class="ribbon-case">${slots || '<span class="muted small">No contest halls in this region yet. Add one to a town on the Region screen.</span>'}
+      <span class="ribbon-slot"><button class="ribbon festival ${won ? 'on' : ready ? 'ready' : ''}" title="${esc(tip)}" aria-label="${esc(tip)}${edit && (ready || won) ? ' (tap to mark won or not)' : ''}" aria-pressed="${won}" ${edit && (ready || won) ? '' : 'disabled'}>${rosette('big', '#d4a017', true)}</button>
+        <span class="ribbon-name small">Grand Festival</span></span></div>
+      ${others.length ? `<p class="small">Other ribbons: ${others.map(r => `${esc(r.name || 'Ribbon')}${r.date ? ` <span class="muted">${esc(D.shortDate(r.date))}</span>` : ''}${edit ? ` <button class="icon remove-ribbon" data-i="${ribbons.indexOf(r)}" aria-label="Remove ${esc(r.name || 'ribbon')}">×</button>` : ''}`).join(' · ')}</p>` : ''}
+      ${edit && halls.length ? '<p class="muted small">Tap a hall\'s ribbon to add it, dated today in game, or tap it again to remove it.</p>' : ''}`;
   }
 
   function progressTab(t, edit) {
-    const gyms = camp.all('locations').filter(l => l.services?.gym).sort((a, b) => a.name.localeCompare(b.name));
-    const halls = camp.all('locations').filter(l => l.services?.contestHall).sort((a, b) => a.name.localeCompare(b.name));
     const ribbons = t.ribbons || [];
     const team = pokemonOf(t.id).filter(p => p.place !== 'box');
     const withReqs = R.archetypes.filter(a => a.prereq && a.prereq !== 'None' && a.section !== 'Community Archetypes');
@@ -667,22 +685,12 @@ export function mount(root, ctx, param) {
       ${edit ? `<button class="icon remove-prog" data-k="${key}" data-i="${i}" aria-label="Remove">×</button>` : ''}</li>`).join('')}</ul>` : '<p class="muted small">None yet.</p>';
     return `<section class="card"><h2>Gym badges <span class="badge">${(t.badges || []).length}</span></h2>
       ${badgeCase(t, edit)}
-      ${list('badges', t.badges || [], b => `<strong>${esc(b.name || (C.badgeType(b) ? `${C.badgeType(b)} badge` : 'Badge'))}</strong> <span class="muted small">${esc(b.gym || '')}${b.date ? ` · ${esc(b.date)}` : ''}</span>`)}
-      ${edit ? `<form class="row wrap add-prog" data-k="badges">
-        <select name="gym" aria-label="Gym"><option value="">Gym…</option>${gyms.map(g => `<option value="${esc(`${g.name} (${g.services.gym.type})`)}">${esc(g.name)}: ${esc(g.services.gym.type)}${g.services.gym.leader ? `, ${esc(g.services.gym.leader)}` : ''}</option>`).join('')}<option value="other">Other</option></select>
-        <select name="type" aria-label="Badge type"><option value="">Type (from the gym)</option>${C.TYPES.map(ty => `<option>${ty}</option>`).join('')}</select>
-        <input name="name" placeholder="Badge name" maxlength="60" aria-label="Badge name">
-        <input name="date" type="date" value="${esc(C.gameDate(camp))}" aria-label="In-game date"><button>Add badge</button></form>` : ''}
       <p class="muted small">Each badge usually means a Trainer Level: +3 Skill Points, and more Training Limit at levels 1, 3, 5, 7 and 9.</p></section>
 
     <section class="card"><h2>Contest Ribbons <span class="badge ${ribbons.length >= C.RIBBONS_FOR_FESTIVAL ? 'safe' : ''}">${ribbons.length}/${C.RIBBONS_FOR_FESTIVAL}</span></h2>
       <p class="small">${t.grandFestival ? '<strong>Won the Grand Festival.</strong>' : ribbons.length >= C.RIBBONS_FOR_FESTIVAL ? '<strong>Can enter the Grand Festival.</strong>' : `${C.RIBBONS_FOR_FESTIVAL - ribbons.length} more to enter the Grand Festival.`}</p>
       ${ribbonCase(t, edit)}
-      ${list('ribbons', ribbons, r => `<strong>${esc(r.name || 'Ribbon')}</strong> <span class="muted small">${esc(r.hall || '')}${r.date ? ` · ${esc(r.date)}` : ''}</span>`)}
-      ${edit ? `<form class="row wrap add-prog" data-k="ribbons">
-        <select name="hall" aria-label="Contest hall"><option value="">Contest hall…</option>${halls.map(h => `<option value="${esc(`${h.services.contestHall}, ${h.name}`)}">${esc(h.services.contestHall)}, ${esc(h.name)}</option>`).join('')}<option value="other">Other</option></select>
-        <input name="name" placeholder="Ribbon name" maxlength="60" aria-label="Ribbon name">
-        <input name="date" type="date" value="${esc(C.gameDate(camp))}" aria-label="In-game date"><button>Add ribbon</button></form>` : ''}</section>
+</section>
 
     <section class="card"><h2>Stickers <span class="badge">${(t.stickers || []).length}</span></h2>
       <p class="muted small">Register a win with the League for a sticker based on the trainer's ace.</p>
@@ -984,6 +992,20 @@ export function mount(root, ctx, param) {
       await save('trainers', t, `Added the ${ty} badge`);
       return toast(`${ty} badge added. Raise ${t.name}'s Trainer Level on the Trainer tab if this gym gives one.`);
     }
+    if (b.matches('.hall-ribbon') && edit) {
+      const h = contestHalls().find(x => x.id === b.dataset.hall);
+      if (!h) return;
+      const r = ribbonFrom(t, h);
+      if (r) {
+        if (!await confirmBox('Remove ribbon', `Remove ${t.name}'s ${h.name} ribbon?`, { yes: 'Remove', danger: true })) return;
+        t.ribbons = (t.ribbons || []).filter(x => x !== r && !(x.hallId === r.hallId && x.name === r.name && x.date === r.date));
+        return save('trainers', t, `Removed the ${h.name} ribbon`);
+      }
+      t.ribbons = [...(t.ribbons || []), { name: h.name, hall: h.name, hallId: h.id, date: C.gameDate(camp) }];
+      await save('trainers', t, `Added the ${h.name} ribbon`);
+      return toast(`🎀 ${h.name} ribbon added (${t.ribbons.length}/${C.RIBBONS_FOR_FESTIVAL}).`);
+    }
+    if (b.matches('.remove-ribbon') && edit) { t.ribbons.splice(+b.dataset.i, 1); return save('trainers', t, 'Removed a ribbon'); }
     if (b.matches('.festival') && edit) {
       t.grandFestival = !t.grandFestival;
       return save('trainers', t, t.grandFestival ? 'Won the Grand Festival' : 'Grand Festival: not won');

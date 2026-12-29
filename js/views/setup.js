@@ -28,6 +28,7 @@ export function mount(root, ctx, param = '') {
     game: source?.game ?? '',
     setting: source?.setting ?? 'tasmere',
     dex: source?.config?.dex ?? 'tasmere', items: source?.config?.items ?? 'tasmere',
+    tera: source?.config?.tera === true,   // Terastallization: off unless turned on
     calendar: { type: 'gregorian', hemisphere: 'southern', start: '1996-08-31', ...(source?.config?.calendar || {}) },
     sync: {
       legendkeeper: { on: false, world: '', calendar: '', ...(source?.config?.sync?.legendkeeper || {}) },
@@ -53,6 +54,9 @@ export function mount(root, ctx, param = '') {
         ${s.setting === 'custom' ? `
           <label>Dex <select name="dex"><option value="tasmere" ${s.dex === 'tasmere' ? 'selected' : ''}>TM Dex</option><option value="standard" ${s.dex === 'standard' ? 'selected' : ''}>Full Pokedex</option></select></label>
           <label>Item list <select name="items"><option value="tasmere" ${s.items === 'tasmere' ? 'selected' : ''}>Tasmere items</option><option value="standard" ${s.items === 'standard' ? 'selected' : ''}>Standard items</option></select></label>` : ''}
+        <h3>Options</h3>
+        <label class="check"><input type="checkbox" name="tera" ${s.tera ? 'checked' : ''}> Terastallization</label>
+        <p class="muted small">Off by default. When it's on, trainers have Tera Orbs and Pokemon have Tera Types (Rules/07). You can change it later from the campaign's Options button.</p>
         <h3>Rules data</h3>
         ${source ? `<p class="muted small">Comes from ${esc(source.name)}${source.rulesBuilt ? ` (built ${esc(source.rulesBuilt)})` : ''}, unless you pick a newer file.</p>` : ''}
         <label>Rules data file <input type="file" name="rulesfile" accept=".json,application/json"></label>
@@ -78,7 +82,7 @@ export function mount(root, ctx, param = '') {
           <textarea name="emails" rows="4" placeholder="player@example.com">${esc(s.emails)}</textarea></label>
         <label class="check"><input type="checkbox" name="invite" ${s.invite ? 'checked' : ''} ${local ? 'disabled' : ''}> Make an invite link as well</label>
         <p class="muted small">${local ? 'Invite links and other players work once Firebase is set up (SETUP.md).'
-          : 'Anyone with the invite link can join after signing in. You can turn the link off or make a new one from the People button.'}
+          : '<strong>The app doesn\'t email anyone.</strong> Once the campaign is made, send each player the invite link (or the app\'s address) yourself, from the People button. Anyone with the invite link can join after signing in, and you can turn the link off or make a new one there.'}
           Each player makes their trainer once character sheets are built.</p>`;
       case 'Region': return `
         <fieldset class="choices"><legend>Where the region's towns and routes come from</legend>
@@ -102,6 +106,7 @@ export function mount(root, ctx, param = '') {
           <dt>Campaign</dt><dd>${esc(s.name || '(no name)')}${s.game ? ` · ${esc(s.game)}` : ''}</dd>
           <dt>Region</dt><dd>${esc(s.region || '—')}</dd>
           <dt>Setting</dt><dd>${esc(SETTINGS[s.setting][0])}</dd>
+          <dt>Terastallization</dt><dd>${s.tera ? 'On' : 'Off'}</dd>
           <dt>Rules data</dt><dd>${s.rulesInfo ? `Built ${esc(s.rulesInfo.built)}` : source?.rulesBuilt && s.regionMode === 'copy' ? `From ${esc(source.name)} (built ${esc(source.rulesBuilt)})` : '<span class="warn-text">None yet: the lookup and the dex checks won\'t work until you load it</span>'}</dd>
           <dt>Calendar</dt><dd>Gregorian, ${esc(s.calendar.hemisphere)} seasons, from ${esc(startDay())}</dd>
           <dt>Sync</dt><dd>${[s.sync.legendkeeper.on && 'LegendKeeper', s.sync.discord.on && 'Discord'].filter(Boolean).join(' and ') || 'Off'}</dd>
@@ -152,7 +157,7 @@ export function mount(root, ctx, param = '') {
     const v = k => (f.get(k) ?? '').toString();
     switch (STEPS[s.step]) {
       case 'Basics': s.name = v('name').trim(); s.region = v('region').trim(); s.game = v('game').trim(); break;
-      case 'Setting': s.setting = v('setting') || s.setting; if (f.has('dex')) { s.dex = v('dex'); s.items = v('items'); } break;
+      case 'Setting': s.setting = v('setting') || s.setting; s.tera = f.has('tera'); if (f.has('dex')) { s.dex = v('dex'); s.items = v('items'); } break;
       case 'Calendar': s.calendar.hemisphere = v('hemi') || 'southern'; s.calendar.start = v('start'); break;
       case 'Sync':
         s.sync.legendkeeper.on = f.has('lk'); s.sync.discord.on = f.has('dc');
@@ -205,7 +210,7 @@ export function mount(root, ctx, param = '') {
       inviteCode: s.invite ? newCode() : '',
       config: {
         dex: s.setting === 'custom' ? s.dex : effSetting, items: s.setting === 'custom' ? s.items : effSetting,
-        calendar: s.calendar, sync: s.sync,
+        calendar: s.calendar, sync: s.sync, tera: s.tera,
       },
     };
     try {

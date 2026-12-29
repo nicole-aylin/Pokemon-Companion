@@ -218,7 +218,7 @@ function femaleShare(ratio) {
  * Rolls the generation steps of Rules/04 for a species. `d` is a die roller d(sides, what) → number.
  * Returns the fields and a readable list of what was rolled, for the roll log.
  */
-export function rollNewPokemon(info, d) {
+export function rollNewPokemon(info, d, { tera = true } = {}) {
   const log = [], out = {};
   const shiny = d(100, 'shiny'); out.shiny = shiny === 100; log.push(`Shiny: d100 ${shiny}${out.shiny ? ' (shiny!)' : ''}`);
   const sz = d(100, 'size'); out.size = SIZES.find(([max]) => sz <= max)[1]; log.push(`Size: d100 ${sz} (${out.size})`);
@@ -234,6 +234,7 @@ export function rollNewPokemon(info, d) {
   let s, tries = 0;
   do { s = d(10, 'random skill'); tries++; } while (RANDOM_SKILLS[s - 1] === info.speciesSkill && tries < 20);
   out.randomSkill = RANDOM_SKILLS[s - 1]; log.push(`Random skill: d10 ${s} (${out.randomSkill})`);
+  if (!tera) return { fields: out, log };   // Terastallization is off: no Tera Type roll
   const t = d(10, 'Tera Type');
   if (t <= 9) {
     out.teraType = info.types.length > 1 ? info.types[d(2, 'Tera Type, which natural type') - 1] : info.types[0] || '';
@@ -286,6 +287,10 @@ export function itemPrice(row) {
   const n = +String(v ?? '').replace(/[^\d.]/g, '');
   return n ? n : null;
 }
+
+/** Whether the campaign plays with Terastallization (Rules/12, a campaign option, off by default).
+ *  Off: no Tera Orbs, Tera Types or Terastallizing anywhere in the app. */
+export const teraOn = camp => (camp?.record ?? camp)?.config?.tera === true;
 
 /** The campaign's in-game date (ISO): the shared calendar (meta/calendar), else the start date. */
 export const gameDate = camp => camp?.today?.() || camp?.record.config?.calendar?.current || camp?.record.config?.calendar?.start || '';

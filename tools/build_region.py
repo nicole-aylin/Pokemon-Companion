@@ -236,8 +236,8 @@ def parse_pois(lines):
     out = []
     for r in rows:
         num, place, where, basis, theme = r[:5]
-        out.append({'number': int(num), 'name': plain(re.sub(r'\s*\((Tasmania|Victory Road)\)', '', place)),
-                    'aside': (re.search(r'\((Tasmania|Victory Road)\)', place) or [None, ''])[1],
+        out.append({'number': int(num), 'name': plain(re.sub(r'\s*\((Huon Isle|Victory Road)\)', '', place)),
+                    'aside': (re.search(r'\((Huon Isle|Victory Road)\)', place) or [None, ''])[1],
                     'where': plain(where), 'basis': plain(basis), 'theme': plain(theme)})
     # a "The Totem of <place>" section goes to that place's GM notes. The script is published with
     # the app, so it doesn't name the place: the gazetteer heading does.

@@ -96,7 +96,7 @@ Node isn't installed on this PC, so the Firebase CLI isn't available. GitHub Pag
 
 ## The calendar and ending a day
 
-The in-game date is kept in the campaign (`meta/calendar`), so any player can end a day. **End the day** on the Calendar screen rests everyone overnight, subtracts rations from each trainer's bag, recharges Tera Orbs, ends Asleep and Frozen, moves the date on, and rolls the weekly swarm die on Mondays. The latest day end can be undone from the Calendar screen.
+The in-game date is kept in the campaign (`meta/calendar`), so any player can end a day. **End the day** on the Calendar screen rests everyone overnight, subtracts rations from each trainer's bag, recharges Tera Orbs (in campaigns with Terastallization turned on), ends Asleep and Frozen, moves the date on, and rolls the weekly swarm die on Mondays. The latest day end can be undone from the Calendar screen.
 
 Only a sheet's player and the campaign owner can change it. When a player ends the day, the rest for other players' trainers waits on the Calendar screen until their player (or the owner) applies it.
 

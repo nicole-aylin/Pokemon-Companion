@@ -3,6 +3,7 @@
 // The campaign's setting decides which dex and item list show (Tasmere or Standard).
 import { esc, md, toast } from '../ui.js';
 import { load, search, FILTERS, NoRulesError, saveRulesFile } from '../rules.js';
+import { teraOn } from '../characters.js';
 
 const PLURAL = { Pokemon: 'Pokemon', Ability: 'Abilities' };
 
@@ -36,7 +37,9 @@ export function mount(root, ctx, param = '') {
 
   function renderResults() {
     if (!data) return;
-    const hits = search(data, state.q, { label: state.label, setting });
+    // the Tera Orb item only shows when the campaign plays with Terastallization
+    const hits = search(data, state.q, { label: state.label, setting })
+      .filter(e => teraOn(camp) || !(e.label === 'Item' && /^Tera Orb$/i.test(e.name)));
     $('.results').innerHTML = hits.length ? `<ul class="plain hits">${hits.map((e, i) => `
       <li class="card hit ${state.open === i ? 'open' : ''}">
         <button class="hit-head" data-i="${i}" aria-expanded="${state.open === i}">

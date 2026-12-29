@@ -392,7 +392,7 @@ export function mount(root, ctx, param = '') {
       <h3>The night</h3>
       <div class="two"><label>Hours of rest <input name="hours" type="number" min="0" max="24" value="8" inputmode="numeric"></label>
         <label class="check" style="margin-top:1.8rem"><input type="checkbox" name="center"> At a Pokemon Center</label></div>
-      <p class="muted small">Each hour heals 1 Health and removes one status condition (a fainted creature heals every 2 hours). A Pokemon Center heals everyone fully. Asleep and Frozen end, Tera Orbs recharge, and each trainer who rested loses 1 Fatigue.
+      <p class="muted small">Each hour heals 1 Health and removes one status condition (a fainted creature heals every 2 hours). A Pokemon Center heals everyone fully. Asleep and Frozen end, ${C.teraOn(camp) ? 'Tera Orbs recharge, ' : ''}and each trainer who rested loses 1 Fatigue.
         ⚠️ The rules don't say how many hours a Night's sleep is: 8 is a default, so change it if the table agrees on another.</p>
       ${night.length ? `<p class="small warn-text">${night.map(t => esc(t.name)).join(', ')} used the night as another Day: they don't rest, and gain 1 Fatigue. Their Pokemon still rest in their balls.</p>` : ''}
 
@@ -406,7 +406,7 @@ export function mount(root, ctx, param = '') {
 
       <h3>What happens next</h3>
       <ul class="small">${D.weekday(next) === 1 ? '<li>It\'s Monday: the weekly swarm roll (1d4, a 4 means a swarm somewhere in the region) is rolled and logged.</li>' : ''}
-        <li>Asleep and Frozen end, Tera Orbs recharge, and "Terastallized this battle" is cleared.</li>
+        <li>Asleep and Frozen end${C.teraOn(camp) ? ', Tera Orbs recharge, and "Terastallized this battle" is cleared' : ''}.</li>
         ${sync.discord?.on ? `<li>Discord: ${camp.isOwner ? 'the day-end message is posted with the webhook saved on this device.' : 'the campaign owner posts the message.'}</li>` : ''}
         ${sync.legendkeeper?.on ? '<li>LegendKeeper: ⚠️ the app can\'t move the Today event itself yet. Move it, or run <code>day_end.py</code>, as before.</li>' : ''}</ul>
       ${sync.discord?.on && camp.isOwner ? `<details ${localStorage.getItem(WEBHOOK_KEY(camp.id)) ? '' : 'open'}><summary class="small">Discord webhook (kept on this device only)</summary>
@@ -451,13 +451,13 @@ export function mount(root, ctx, param = '') {
     const tmax = C.trainerMaxHealth(tr);
     if (!night) Object.assign(tr, D.rested({ health: tr.health ?? tmax, max: tmax, status: tr.status || [] }, hours, center));
     tr.fatigue = night ? (+tr.fatigue || 0) + 1 : Math.max(0, (+tr.fatigue || 0) - 1);
-    tr.teraOrb = true;
+    if (C.teraOn(camp)) tr.teraOrb = true;
     await put('trainers', tr, ['health', 'status', 'fatigue', 'teraOrb'], `Night: ${tr.name}`);
     for (const { id } of pokemonOf(t.id)) {
       const p = camp.get('pokemon', id);   // a copy: camp.all() hands out the live records
       const max = C.pokemonMaxHealth(p);
       Object.assign(p, D.rested({ health: p.health ?? max, max, status: p.status || [] }, hours, center));
-      p.teraUsed = false;
+      if (C.teraOn(camp)) p.teraUsed = false;
       await put('pokemon', p, ['health', 'status', 'teraUsed'], `Night: ${pkName(p)}`);
     }
     return snap;

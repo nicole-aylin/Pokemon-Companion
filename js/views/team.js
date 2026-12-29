@@ -29,6 +29,7 @@ export function mount(root, ctx, param) {
   }
   const setting = camp.record.config?.dex || (camp.record.setting === 'standard' ? 'standard' : 'tasmere');
   const itemSetting = camp.record.config?.items || setting;
+  const tera = () => C.teraOn(camp);
   const state = { tab: startTab, holder: null, openPk: null, pkSheet: null };
   const R = { dex: new Map(), moves: new Map(), abilities: new Map(), items: new Map(), archetypes: [] };
   let pending = false;
@@ -48,7 +49,7 @@ export function mount(root, ctx, param) {
         if (e.kind === `pokemon-${setting}`) R.dex.set(e.name, e.row);
         else if (e.kind === 'move') R.moves.set(e.name, e.row);
         else if (e.kind === 'ability') R.abilities.set(e.name, e.row);
-        else if (e.kind === `item-${itemSetting}` && !/Pricing|Travel Costs|Other Tables/i.test(e.section)) R.items.set(e.name, { ...e.row, _section: e.section });
+        else if (e.kind === `item-${itemSetting}` && !/Pricing|Travel Costs|Other Tables/i.test(e.section) && (tera() || !/^Tera Orb$/i.test(e.name))) R.items.set(e.name, { ...e.row, _section: e.section });
         else if (e.kind === 'archetype' && (setting === 'tasmere' || !/Tasmere/i.test(e.section))) {
           R.archetypes.push({ name: e.name, prereq: e.row['Pre-reqs'] ?? 'None', row: e.row, section: e.section });
         }
@@ -196,11 +197,11 @@ export function mount(root, ctx, param) {
     </section>
 
     <section class="card">
-      <h2>Honour, Fame, Tera Orb and Fatigue</h2>
+      <h2>Honour, Fame, ${tera() ? 'Tera Orb ' : ''}and Fatigue</h2>
       <div class="row wrap">${step('honour', +t.honour || 0, edit, { min: 0, label: 'Honour' })}
         <span class="muted small">Spend 1 to reroll one of your own dice (not an Advantage die).</span></div>
       ${fameEditor(t, edit)}
-      <label class="check"><input type="checkbox" data-f="teraOrb" data-t="bool" ${t.teraOrb !== false ? 'checked' : ''} ${dis(edit)}> Tera Orb charged <span class="muted small">(recharges overnight)</span></label>
+      ${tera() ? `<label class="check"><input type="checkbox" data-f="teraOrb" data-t="bool" ${t.teraOrb !== false ? 'checked' : ''} ${dis(edit)}> Tera Orb charged <span class="muted small">(recharges overnight)</span></label>` : ''}
       <div class="row wrap">${step('fatigue', +t.fatigue || 0, edit, { min: 0, label: 'Fatigue' })}
         <span class="muted small">Each level is −1 Training Limit (now ${D.effectiveTL(t)}). Using a night as a Day adds one; a full Night removes one.${D.exhausted(t) ? ' <strong class="neg">Exhausted</strong> until a Night.' : ''}</span></div>
     </section>
@@ -288,7 +289,7 @@ export function mount(root, ctx, param) {
         <option value="unfriendly">Aggressive or unfriendly catch (0 Friendship)</option>
         <option value="other">Other (set Companion Points by hand)</option></select></label>
       <label>Goes to <select name="place"><option value="team" ${team.length < 6 ? 'selected' : ''}>Team</option><option value="box" ${team.length >= 6 ? 'selected' : ''}>Box</option></select></label>
-      <label class="check"><input type="checkbox" name="roll" checked> Roll shiny, size, nature, ability, gender, random skill and Tera Type (Rules/04). The rolls go to the roll log.</label>
+      <label class="check"><input type="checkbox" name="roll" checked> Roll shiny, size, nature, ability, gender, random skill${tera() ? ' and Tera Type' : ''} (Rules/04). The rolls go to the roll log.</label>
       <div class="row end"><button type="button" class="cancel">Cancel</button><button class="primary">Add</button></div></form>`);
     const f = m.el.querySelector('form');
     m.el.querySelector('.cancel').onclick = m.close;
@@ -307,13 +308,13 @@ export function mount(root, ctx, param) {
         species, nickname: f.nickname.value.trim(), rank, exp: C.GROWTH[info.growth][rank - 1], growth: info.growth,
         types: info.types, base: info.base, nature: '', vitamins: [], ability: info.abilities[0] || '',
         moves: ['', '', '', ''], gender: '', shiny: false, size: 'Average', speciesSkill: info.speciesSkill,
-        randomSkill: '', teraType: info.types[0] || '', heldItem: '', status: [], teraUsed: false, notes: '',
+        randomSkill: '', teraType: tera() ? info.types[0] || '' : '', heldItem: '', status: [], teraUsed: false, notes: '',
         companion: { kind: 'friendship', points: C.STARTING_FRIENDSHIP[f.how.value] ?? 0 },
       };
       if (f.roll.checked) {
         const rolls = [];
         const d = (sides, what) => { const r = roll(`d${sides}`); rolls.push({ expr: `d${sides}`, result: r, why: `New ${species}: ${what}` }); return r.total; };
-        const out = C.rollNewPokemon(info, d);
+        const out = C.rollNewPokemon(info, d, { tera: tera() });
         Object.assign(p, out.fields);
         for (const r of rolls) await camp.addRoll(r);
         toast(out.log.join(' · '));
@@ -374,7 +375,7 @@ export function mount(root, ctx, param) {
       </div>
       <div class="two">
         <label>Nature ${sel('nature', p.nature, [['', '–'], ...Object.entries(C.NATURES).map(([n, v]) => [n, `${n} (+${statName(v.up)}, −${statName(v.down)})`])], edit)}</label>
-        <label>Tera Type ${sel('teraType', p.teraType, ['', ...C.TYPES], edit)}</label>
+        ${tera() ? `<label>Tera Type ${sel('teraType', p.teraType, ['', ...C.TYPES], edit)}</label>` : ''}
       </div>
       <div class="two">
         <label>Ability ${txt('ability', p.ability, edit, `list="dl-pk-abil" maxlength="60"`)}</label>
@@ -423,7 +424,7 @@ export function mount(root, ctx, param) {
         ${step('companion.points', +p.companion?.points || 0, edit, { min: 0, max: cpMax, label: `0–${cpMax}` })}
       </div>
       ${p.companion?.kind !== 'rage' && p.companion?.kind !== 'fear' && (+p.companion?.points || 0) < 3 ? '<p class="small warn-text">Under 3 Friendship: a Friendship check is needed to use it in battle.</p>' : ''}
-      <label class="check"><input type="checkbox" data-f="teraUsed" data-t="bool" ${p.teraUsed ? 'checked' : ''} ${dis(edit)}> Terastallized this battle <span class="muted small">(once per battle)</span></label>
+      ${tera() ? `<label class="check"><input type="checkbox" data-f="teraUsed" data-t="bool" ${p.teraUsed ? 'checked' : ''} ${dis(edit)}> Terastallized this battle <span class="muted small">(once per battle)</span></label>` : ''}
     </section>
 
     <section class="card">
@@ -443,7 +444,7 @@ export function mount(root, ctx, param) {
     <section class="card">
       <h2>Moves</h2>
       ${[0, 1, 2, 3].map(i => moveRow(p, i, dice, edit)).join('')}
-      <p class="muted small">Damage = Base Damage + STAB (+1 for its own type, or its Tera Type once Terastallized, +1 more if both match) + half Rank (${Math.floor((+p.rank || 1) / 2)}). Then a crit adds 3, each weakness +1 and each resistance −1 (at least 1).</p>
+      <p class="muted small">Damage = Base Damage + STAB (+1 for its own type${tera() ? ', or its Tera Type once Terastallized, +1 more if both match' : ''}) + half Rank (${Math.floor((+p.rank || 1) / 2)}). Then a crit adds 3, each weakness +1 and each resistance −1 (at least 1).</p>
     </section>
 
     <section class="card">
@@ -482,9 +483,9 @@ export function mount(root, ctx, param) {
     if (mv) {
       const cat = mv.Category || '';
       const types = p.types || [];
-      const tera = p.teraUsed && p.teraType;
-      const stab = types.includes(mv.Type) || (tera && p.teraType === mv.Type);
-      const both = tera && types.includes(mv.Type) && p.teraType === mv.Type;
+      const teraNow = tera() && p.teraUsed && p.teraType;
+      const stab = types.includes(mv.Type) || (teraNow && p.teraType === mv.Type);
+      const both = teraNow && types.includes(mv.Type) && p.teraType === mv.Type;
       const base = +mv['Base Damage'];
       const dmg = Number.isFinite(base) && base > 0 ? base + (stab ? 1 : 0) + (both ? 1 : 0) + Math.floor((+p.rank || 1) / 2) : null;
       const atk = /physical/i.test(cat) ? dice.atk : /special/i.test(cat) ? dice.spa : dice.hp;

@@ -12,6 +12,9 @@ const inGameDate = c => {
   return isNaN(t) ? '' : t.toLocaleDateString('en-AU', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
 };
 const inviteLink = c => `${location.origin}${location.pathname}#join/${c.id}/${c.inviteCode}`;
+const appLink = () => `${location.origin}${location.pathname}`;
+// links made on a local test server point at this computer, so nobody else can open them
+const onThisComputerOnly = () => /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
 
 const SETTINGS = { tasmere: 'Tasmere', standard: 'Standard', custom: 'Custom' };
 
@@ -48,7 +51,7 @@ export function mount(root, ctx) {
       <p class="muted small">${inGameDate(c) ? `In-game: ${esc(inGameDate(c))} · ` : ''}${(c.members || []).length} ${(c.members || []).length === 1 ? 'person' : 'people'} · made ${esc(when(c.created))}</p>
       <div class="row">
         ${open ? '<button class="close-c">Close</button>' : '<button class="primary open-c">Open</button>'}
-        ${owner ? `<button class="members">People</button><button class="rename">Rename</button>
+        ${owner ? `<button class="members">People</button><button class="rename">Rename</button><button class="options">Options</button>
           <button class="archive">${c.archived ? 'Restore' : 'Archive'}</button>` : ''}
         <button class="export">Download backup</button>
  ${owner ? '<button class="load-rules" title="Load App-Import/rules-data.json into this campaign">Load rules data…</button>' : ''}
@@ -60,16 +63,26 @@ export function mount(root, ctx) {
   const byId = id => ctx.campaigns.find(c => c.id === id);
 
   function membersForm(c) {
+    let added = null; // the email just added, for the "send them the link" notice
+    const link = () => c.inviteCode ? inviteLink(c) : appLink();
+    const addedNotice = () => !added ? '' : `
+      <div class="note warn-note added-notice"><p><strong>No email is sent.</strong> ${esc(added)} won't hear about this from the app.
+        Send them ${c.inviteCode ? 'the invite link' : 'the app’s address'} yourself (by Discord or text), and ask them to sign in with Google${c.inviteCode ? '.' : ` using exactly <strong>${esc(added)}</strong>.`}</p>
+        ${onThisComputerOnly() ? '<p class="small"><strong>This link only works on this computer</strong>, because the app is running on a local test server. Host the app first (SETUP.md, Hosting) and send the hosted link.</p>' : ''}
+        <div class="row"><input class="link-box" readonly value="${esc(link())}" aria-label="Link to send"><button class="copy-msg">Copy message</button></div>
+        ${c.inviteCode ? '' : '<p class="small muted">Tip: an invite link works whichever Google account they sign in with. Make one below.</p>'}</div>`;
     const render = () => `
       <p>People listed here can open this campaign once they sign in with that Google account.
-      As the owner, you see everything. Players see what has been revealed to them.</p>
+      As the owner, you see everything. Players see what has been revealed to them.
+      <strong>Adding someone doesn't email them</strong>: send them the link yourself.</p>
       <ul class="plain members-list">${(c.members || []).map(e => `<li><span>${esc(e)}</span>
         ${e === c.ownerEmail ? '<span class="badge">Owner</span>' : `<span class="row"><button class="link make-owner" data-e="${esc(e)}">Make owner</button><button class="link remove" data-e="${esc(e)}">Remove</button></span>`}</li>`).join('')}</ul>
       <form class="row add"><input name="email" type="email" required placeholder="Email address" aria-label="Email address to add">
         <button class="primary">Add</button></form>
+      ${addedNotice()}
       <h3>Invite link</h3>
       ${c.inviteCode ? `<p class="small">Anyone with this link can join after signing in with Google.</p>
-        <div class="row"><input class="link-box" readonly value="${esc(inviteLink(c))}" aria-label="Invite link"><button class="copy-link">Copy</button></div>
+        <div class="row"><input class="link-box invite-box" readonly value="${esc(inviteLink(c))}" aria-label="Invite link"><button class="copy-link">Copy</button></div>
         <div class="row"><button class="link new-link">Make a new link</button><button class="link no-link">Turn the link off</button></div>`
         : `<p class="small muted">No invite link. People can only join if you add their email.</p><button class="new-link">Make an invite link</button>`}
       ${ctx.backend.kind === 'local' ? '<p class="note">In this-browser-only mode, nobody else can open the campaign until Firebase is set up.</p>' : ''}`;
@@ -80,12 +93,19 @@ export function mount(root, ctx) {
       const email = new FormData(e.target).get('email').trim().toLowerCase();
       if (!email || c.members.includes(email)) return;
       await ctx.backend.updateCampaign(c.id, { members: [...c.members, email] });
-      c = { ...c, members: [...c.members, email] }; refresh();
+      c = { ...c, members: [...c.members, email] };
+      added = ctx.backend.kind === 'local' ? null : email; refresh();
     });
     m.el.addEventListener('click', async e => {
       const email = e.target.dataset?.e;
+      if (e.target.classList.contains('copy-msg')) {
+        const msg = `You're invited to ${c.name} in the Tasmere Companion. Open ${link()} and sign in with Google`
+          + (c.inviteCode ? '.' : ` using ${added}.`);
+        await navigator.clipboard.writeText(msg).then(() => toast('Message copied. Paste it to them.'), () => m.el.querySelector('.added-notice .link-box').select());
+        return;
+      }
       if (e.target.classList.contains('copy-link')) {
-        await navigator.clipboard.writeText(inviteLink(c)).then(() => toast('Invite link copied.'), () => m.el.querySelector('.link-box').select());
+        await navigator.clipboard.writeText(inviteLink(c)).then(() => toast('Invite link copied.'), () => m.el.querySelector('.invite-box').select());
         return;
       }
       if (e.target.classList.contains('new-link') || e.target.classList.contains('no-link')) {
@@ -179,6 +199,17 @@ export function mount(root, ctx) {
         m.el.querySelector('form').onsubmit = async ev => {
           ev.preventDefault();
           await ctx.backend.updateCampaign(c.id, { name: new FormData(ev.target).get('name').trim() });
+          m.close();
+        };
+      }
+      else if (b.classList.contains('options')) {
+        const m = modal('Campaign options', `<form class="form">
+          <label class="check"><input type="checkbox" name="tera" ${c.config?.tera === true ? 'checked' : ''}> Terastallization</label>
+          <p class="muted small">Off by default. When it's on, trainers have Tera Orbs and Pokemon have Tera Types (Rules/07). Turning it off hides them; nothing is deleted.</p>
+          <div class="row end"><button class="primary">Save</button></div></form>`);
+        m.el.querySelector('form').onsubmit = async ev => {
+          ev.preventDefault();
+          await ctx.backend.updateCampaign(c.id, { config: { ...(c.config || {}), tera: new FormData(ev.target).has('tera') } });
           m.close();
         };
       }

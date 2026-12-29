@@ -13,10 +13,13 @@ import * as lookupView from './views/lookup.js';
 import * as historyView from './views/history.js';
 import * as setupView from './views/setup.js';
 import * as regionView from './views/region-view.js';
+import * as teamView from './views/team.js';
 import { toast } from './ui.js';
 
 const VIEWS = {
   campaigns: { label: 'Campaigns', icon: '◫', mod: campaignsView, needsCampaign: false },
+  team: { label: 'Team', icon: '☺', mod: teamView, needsCampaign: true },
+  bag: { label: 'Bag', icon: '⛁', mod: { mount: (root, ctx) => teamView.mount(root, ctx, '@bag') }, needsCampaign: true },
   region: { label: 'Region', icon: '⌖', mod: regionView, needsCampaign: true },
   dice: { label: 'Dice', icon: '⚄', mod: diceView, needsCampaign: true },
   lookup: { label: 'Rules', icon: '❖', mod: lookupView, needsCampaign: false },
@@ -57,7 +60,7 @@ async function start() {
   route();
 }
 
-function openCampaign(id, { quiet = false, view = 'dice' } = {}) {
+function openCampaign(id, { quiet = false, view = 'team' } = {}) {
   const rec = ctx.campaigns.find(c => c.id === id);
   if (!rec) return;
   ctx.campaign?.close();

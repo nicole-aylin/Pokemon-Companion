@@ -57,6 +57,8 @@ The config values aren't secret: anyone can see them in a web page. Access is co
 - Only people in a campaign's **People** list can open it, and only the owner can change that list.
 - Collections whose names start with `gm_` are owner-only.
 - `private_<email>` collections belong to that player, and the owner can read them too.
+- Character sheets (trainers and Pokemon) can be read by every member, and changed only by the player they belong to and by the owner.
+- The inventory ledger can't be edited or deleted. Undoing an entry adds a reversing entry.
 - Rolls and history can't be edited or deleted.
 
 Local-mode campaigns don't move to Firebase on their own. To bring one across, download a backup in local mode, then use **Restore from backup** after signing in.
@@ -80,6 +82,7 @@ Node isn't installed on this PC, so the Firebase CLI isn't available. GitHub Pag
 | `js/dice.js` | Dice rules: exploding dice, Advantage and Disadvantage, Honour rerolls |
 | `js/rules.js` | Loads the rules data into a campaign, and searches it |
 | `js/region.js` | Region builder rules: the campaign's dex, wild Pokemon markers and checks, region import |
+| `js/characters.js` | Character rules: trainer and Pokemon stats, Health, EXP, natures, generation rolls, archetype checks, the inventory ledger |
 | `js/views/*.js` | One file per screen |
 | `tools/build_data.py` | Turns `Rules/Data/*.md` tables into `App-Import/rules-data.json` |
 | `tools/build_region.py` | Builds the Tasmere region import (`App-Import/tasmere-region.json`) |

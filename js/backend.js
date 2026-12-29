@@ -171,7 +171,8 @@ async function firebaseBackend() {
 
   const email = user.email.toLowerCase();
   const me = { email, name: user.displayName || email };
-  const pack = (v) => ({ json: JSON.stringify(v), updated: Date.now(), by: email });
+  // `owner` is copied out of the JSON so the Firestore rules can check who may change a sheet
+  const pack = (v) => ({ json: JSON.stringify(v), updated: Date.now(), by: email, ...(typeof v?.owner === 'string' ? { owner: v.owner.toLowerCase() } : {}) });
   const unpack = d => { const x = d.data(); try { return typeof x?.json === 'string' ? JSON.parse(x.json) : x; } catch { return null; } };
   const cdoc = id => Fs.doc(fs, 'campaigns', id);
   const ccol = (cid, coll) => Fs.collection(fs, 'campaigns', cid, coll);

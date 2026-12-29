@@ -1,0 +1,294 @@
+// Character rules: trainers, Pokemon, the inventory ledger and progress (features 1, 2 and 20).
+//
+// Rules sources (Rules/ is canonical):
+//   Rules/02  trainer stats (15-point buy, no d20), Health, skills and Skill Points, Training
+//             Limit, Advancement, Fame Track, Honour
+//   Rules/03  Pokemon stats, Health, skills, natures, Companion Points, Vitamins
+//   Rules/04  generating a Pokemon (size, nature, ability, gender, skills, Tera Type)
+//   Rules/05  growth rate tables, Rank, evolution
+//   Rules/12  Contest Ribbons, stickers
+//
+// Records:
+//   trainers/{id}  { owner (email), name, archetypes [], stats {FORT,PHY,EDU,AWR,CHA}, level,
+//                    skills {skill: points}, typeSpecs [{type, points}], health, honour,
+//                    fame {league, contest, public}, badges [], ribbons [], stickers [],
+//                    teraOrb, dex {seen [], caught []}, status [] }
+//   pokemon/{id}   { owner, trainerId, place 'team'|'box', order, species, nickname, rank, exp,
+//                    growth, types [], teraType, base {hp,atk,def,spa,spd,spe}, nature, vitamins [],
+//                    ability, moves [4], gender, shiny, size, speciesSkill, randomSkill,
+//                    companion {kind, points}, heldItem, health, status [], teraUsed, notes }
+//   ledger/{id}    { holder (trainer id or 'stash'), item, qty, money, reason, note, gameDate,
+//                    reverses (id), by, at }  append-only: undo writes a reversing entry
+
+// ------------------------------------------------------------------ dice sizes
+export const DICE = [4, 6, 8, 10, 12, 14, 16, 18, 20];
+export const dieMax = d => +String(d || '').replace(/^d/i, '') || 0;
+export const dieName = n => (n ? `d${n}` : '');
+/** One die size up (+1) or down (−1), within d4..d20. */
+export function stepDie(d, by) {
+  const i = DICE.indexOf(dieMax(d));
+  if (i < 0) return d;
+  return dieName(DICE[Math.max(0, Math.min(DICE.length - 1, i + by))]);
+}
+
+// ------------------------------------------------------------------ trainers (Rules/02)
+export const TRAINER_STATS = [
+  ['FORT', 'Fortitude'], ['PHY', 'Physique'], ['EDU', 'Education'], ['AWR', 'Awareness'], ['CHA', 'Charm'],
+];
+export const POINT_COST = { 4: 1, 6: 2, 8: 3, 10: 4, 12: 5 };   // 🏠 15-point buy, no d20
+export const POINT_BUY = 15;
+export const pointsSpent = stats => TRAINER_STATS.reduce((n, [k]) => n + (POINT_COST[dieMax(stats?.[k])] || 0), 0);
+
+export const SKILLS = [
+  ['Athletics', ['FORT', 'PHY']], ['Bluff', ['CHA', 'FORT']], ['Crafting', ['PHY', 'EDU']],
+  ['Empathy', ['AWR', 'CHA']], ['Flair', ['PHY', 'CHA']], ['Geography', ['EDU']],
+  ['Handling', ['AWR', 'EDU']], ['History', ['EDU']], ['Intimidate', ['CHA', 'PHY']],
+  ['Medicine', ['EDU']], ['Persuade', ['AWR', 'CHA']], ['Pokemon Lore', ['EDU']],
+  ['Observe', ['AWR']], ['Stealth', ['PHY']], ['Subtlety', ['PHY', 'AWR']],
+  ['Technology', ['EDU']], ['Tracking', ['AWR', 'EDU']],
+];
+export const SKILL_MAX = 10;
+/** Skill Points to spend: 6 at creation, plus 3 per Trainer Level. */
+export const skillPointsAvailable = level => 6 + 3 * (+level || 0);
+export const skillPointsSpent = t =>
+  Object.values(t.skills || {}).reduce((n, v) => n + (+v || 0), 0) + (t.typeSpecs || []).reduce((n, s) => n + (+s.points || 0), 0);
+
+export const trainerMaxHealth = t => 5 + dieMax(t.stats?.PHY);
+export const trainerDeathAt = t => -Math.floor(dieMax(t.stats?.PHY) / 2);
+export function trainingLimit(level) {
+  const l = +level || 0;
+  return l >= 9 ? 6 : l >= 7 ? 5 : l >= 5 ? 4 : l >= 3 ? 3 : l >= 1 ? 2 : 1;
+}
+/** Archetypes a trainer may have: 1, plus one at level 4 and one at level 8. */
+export const archetypeSlots = level => 1 + (+level >= 4) + (+level >= 8);
+
+export const FAME_TRACKS = [['league', 'League'], ['contest', 'Contest'], ['public', 'Public']];
+const FAME_TIERS = [[10, 0, 'Unknown'], [25, 1, 'Local Trainer'], [50, 2, 'Rising Talent'],
+  [75, 3, 'Regional Name'], [90, 4, 'Celebrity Trainer'], [100, 5, 'Living Legend']];
+export function fameTier(score) {
+  const s = Math.max(0, Math.min(100, +score || 0));
+  const [, tier, title] = FAME_TIERS.find(([max]) => s <= max);
+  return { tier, title };
+}
+
+export const RIBBONS_FOR_FESTIVAL = 5;
+
+/**
+ * Checks an archetype's Pre-reqs against the trainer. Returns { ok: true|false|null, notes [] }:
+ * null when part of it can't be checked by the app (the table decides).
+ */
+export function checkArchetype(prereq, t, team = []) {
+  const p = String(prereq || '').trim();
+  if (!p || /^none$/i.test(p)) return { ok: true, notes: [] };
+  const notes = [];
+  let ok = true, unknown = false;
+  for (const part of p.split(/,\s*/)) {
+    let m;
+    if ((m = part.match(/(\d+)\s+Contest Ribbons?/i))) {
+      const have = (t.ribbons || []).length;
+      if (have < +m[1]) { ok = false; notes.push(`needs ${m[1]} Contest Ribbons (has ${have})`); }
+    } else if ((m = part.match(/(?:at least\s+)?(\d+)\s+Gym Badges?/i))) {
+      const have = (t.badges || []).length;
+      if (have < +m[1]) { ok = false; notes.push(`needs ${m[1]} Gym Badges (has ${have})`); }
+    } else if ((m = part.match(/^Rank\s+(\d+)$/i))) {
+      // ⚠️ archetype "Rank N" read as Trainer Level N (archetypes are gained at levels 4 and 8)
+      if ((+t.level || 0) < +m[1]) { ok = false; notes.push(`needs Trainer Level ${m[1]} (is ${+t.level || 0})`); }
+    } else if ((m = part.match(/at least\s+(\d+)\s+pokemon of (?:one|that) type in your active team/i))) {
+      const counts = {};
+      for (const pk of team) for (const ty of pk.types || []) counts[ty] = (counts[ty] || 0) + 1;
+      const best = Math.max(0, ...Object.values(counts));
+      if (best < +m[1]) { ok = false; notes.push(`needs ${m[1]} team Pokemon of one type (best is ${best})`); }
+    } else if (/Tasmere/i.test(part)) {
+      // a setting requirement: the caller passes the campaign's setting in t._setting
+      if (t._setting && t._setting !== 'tasmere') { ok = false; notes.push('Tasmere games only'); }
+    } else {
+      unknown = true; notes.push(`check by hand: ${part}`);
+    }
+  }
+  return { ok: ok ? (unknown ? null : true) : false, notes };
+}
+
+// ------------------------------------------------------------------ Pokemon (Rules/03, 04, 05)
+export const POKE_STATS = [
+  ['hp', 'HP'], ['atk', 'Attack'], ['def', 'Defense'], ['spa', 'Sp. Atk'], ['spd', 'Sp. Def'], ['spe', 'Speed'],
+];
+export const TYPES = ['Normal', 'Fire', 'Water', 'Electric', 'Grass', 'Ice', 'Fighting', 'Poison', 'Ground',
+  'Flying', 'Psychic', 'Bug', 'Rock', 'Ghost', 'Dragon', 'Dark', 'Steel', 'Fairy'];
+export const TERA_TYPES = [...TYPES, 'Stellar'];
+
+// Natures (Rules/03): first d6 raises that stat one size, second d6 lowers one
+const NATURE_ORDER = ['hp', 'atk', 'def', 'spa', 'spd', 'spe'];
+const NATURE_TABLE = [
+  ['Playful', 'Tactful', 'Generous', 'Optimistic', 'Pragmatic', 'Resilient'],
+  ['Assertive', 'Hardy', 'Lonely', 'Adamant', 'Naughty', 'Brave'],
+  ['Meticulous', 'Bold', 'Docile', 'Impish', 'Lax', 'Relaxed'],
+  ['Analytical', 'Modest', 'Mild', 'Bashful', 'Rash', 'Quiet'],
+  ['Vibrant', 'Calm', 'Gentle', 'Careful', 'Quirky', 'Sassy'],
+  ['Energetic', 'Timid', 'Hasty', 'Jolly', 'Naive', 'Serious'],
+];
+export const NATURES = Object.fromEntries(NATURE_TABLE.flatMap((row, i) =>
+  row.map((name, j) => [name, { up: NATURE_ORDER[i], down: NATURE_ORDER[j], roll: [i + 1, j + 1] }])));
+export const natureFromRoll = (a, b) => NATURE_TABLE[a - 1][b - 1];
+export const VITAMIN_MAX = 5;
+
+/** Stat dice after Nature and Vitamins. A neutral nature (same stat up and down) changes nothing. */
+export function pokemonDice(p) {
+  const out = {};
+  for (const [k] of POKE_STATS) out[k] = p.base?.[k] || '';
+  const n = NATURES[p.nature];
+  if (n && n.up !== n.down) {
+    if (out[n.up]) out[n.up] = stepDie(out[n.up], 1);
+    if (out[n.down]) out[n.down] = stepDie(out[n.down], -1);
+  }
+  for (const v of (p.vitamins || []).slice(0, VITAMIN_MAX)) if (out[v]) out[v] = stepDie(out[v], 1);
+  return out;
+}
+export const pokemonMaxHealth = p => 5 + dieMax(pokemonDice(p).hp) + (+p.rank || 1);
+export const pokemonDeathAt = p => -Math.floor(dieMax(pokemonDice(p).hp) / 2);
+/** Damage bonus on top of a move's Base Damage: STAB (+1) and half Rank, rounded down. */
+export const damageBonus = (p, stab) => (stab ? 1 : 0) + Math.floor((+p.rank || 1) / 2);
+
+export const GROWTH = {
+  Slow: [0, 8, 24, 48, 80, 120, 168, 224, 288, 360],
+  Standard: [0, 7, 21, 42, 70, 105, 147, 196, 252, 315],
+  Fast: [0, 6, 18, 36, 60, 90, 126, 168, 216, 270],
+};
+/** Maps a dex "Leveling Rate" (game curve names) to a growth table. */
+export function growthFor(rate) {
+  const r = String(rate || '').toLowerCase();
+  if (/slow|fluctuat/.test(r) && !/medium/.test(r)) return 'Slow';
+  if (/fast|erratic/.test(r) && !/medium/.test(r)) return 'Fast';
+  return 'Standard';
+}
+/** EXP progress: the Rank its EXP reaches, the EXP for the next Rank, and whether it can Rank up. */
+export function expInfo(p) {
+  const table = GROWTH[p.growth] || GROWTH.Standard;
+  const exp = +p.exp || 0, rank = +p.rank || 1;
+  let reached = 1;
+  for (let i = 0; i < table.length; i++) if (exp >= table[i]) reached = i + 1;
+  const next = rank < 10 ? table[rank] : null;
+  return { reached, next, canRankUp: rank < 10 && exp >= table[rank] };
+}
+
+export const COMPANION = { friendship: 9, rage: 9, fear: 7 };
+export const STARTING_FRIENDSHIP = { starter: 5, roleplay: 2, unfriendly: 0 };
+
+export const RANDOM_SKILLS = ['Athletics', 'Bluff', 'Empathy', 'Flair', 'Intimidate', 'Observe', 'Stealth', 'Tracking', 'Geography', 'Subtlety'];
+export const SIZES = [[10, 'Pygmy'], [20, 'Below Average'], [80, 'Average'], [90, 'Above Average'], [99, 'Alpha'], [100, 'King']];
+
+/** Reads a dex row (TM Dex or Standard Pokedex) into the fields a Pokemon sheet needs. */
+export function speciesInfo(row) {
+  if (!row) return null;
+  const g = k => row[k] ?? '';
+  const t1 = g('Type1') || g('Type One'), t2 = g('Type2') || g('Type Two');
+  const dice = {
+    hp: g('HP'), atk: g('Attack'), def: g('Defense'),
+    spa: g('Special Attack') || g('Sp. Atk'), spd: g('Special Defense') || g('Sp. Def'), spe: g('Speed'),
+  };
+  for (const k in dice) if (!/^d\d+$/i.test(dice[k])) dice[k] = '';
+  return {
+    name: g('Pokemon Name'),
+    types: [t1, t2].map(x => x.trim()).filter(x => x && x !== '-' && x.toLowerCase() !== 'none'),
+    base: dice,
+    abilities: [g('Ability 1'), g('Ability 2'), g('Hidden Ability')].map(x => x.trim()).filter(x => x && x !== '-'),
+    hidden: g('Hidden Ability').trim(),
+    speciesSkill: g('Species Skill').trim(),
+    growth: growthFor(g('Leveling Rate')),
+    gender: g('Gender') || g('Gender Ratio'),
+    evolution: g('Evolution Rank') || g('Evolution Prerequisite'),
+    catchDie: g('Catch Die') || g('Capture Die'),
+    rarity: g('Rarity') || g('Rarity (Lore)'),
+  };
+}
+
+/** The female share (0-100) from a gender ratio such as "50/50", "87% / 13%" or "Genderless". */
+function femaleShare(ratio) {
+  const r = String(ratio || '');
+  if (/genderless|none|unknown/i.test(r) || !r.trim()) return null;
+  if (/female only|all female|100% female/i.test(r)) return 100;
+  if (/male only|all male|100% male/i.test(r)) return 0;
+  const nums = r.match(/\d+(\.\d+)?/g);
+  if (nums && nums.length >= 2) return +nums[1];   // "male / female"
+  return 50;
+}
+
+/**
+ * Rolls the generation steps of Rules/04 for a species. `d` is a die roller d(sides, what) → number.
+ * Returns the fields and a readable list of what was rolled, for the roll log.
+ */
+export function rollNewPokemon(info, d) {
+  const log = [], out = {};
+  const shiny = d(100, 'shiny'); out.shiny = shiny === 100; log.push(`Shiny: d100 ${shiny}${out.shiny ? ' (shiny!)' : ''}`);
+  const sz = d(100, 'size'); out.size = SIZES.find(([max]) => sz <= max)[1]; log.push(`Size: d100 ${sz} (${out.size})`);
+  const a = d(6, 'nature, raised stat'), b = d(6, 'nature, lowered stat'); out.nature = natureFromRoll(a, b); log.push(`Nature: 2d6 ${a}, ${b} (${out.nature})`);
+  const ab = d(10, 'ability');
+  const pick = ab <= 4 ? 0 : ab <= 8 ? 1 : 2;
+  const abilities = [info.abilities[0], info.abilities.length > 2 ? info.abilities[1] : '', info.hidden];
+  out.ability = abilities[pick] || info.abilities[0] || '';
+  log.push(`Ability: d10 ${ab} (${out.ability || 'none listed'})`);
+  const share = femaleShare(info.gender);
+  if (share === null) { out.gender = 'Genderless'; log.push('Gender: genderless'); }
+  else { const g = d(100, 'gender'); out.gender = g <= share ? 'Female' : 'Male'; log.push(`Gender: d100 ${g} (${out.gender}, ${share}% female)`); }
+  let s, tries = 0;
+  do { s = d(10, 'random skill'); tries++; } while (RANDOM_SKILLS[s - 1] === info.speciesSkill && tries < 20);
+  out.randomSkill = RANDOM_SKILLS[s - 1]; log.push(`Random skill: d10 ${s} (${out.randomSkill})`);
+  const t = d(10, 'Tera Type');
+  if (t <= 9) {
+    out.teraType = info.types.length > 1 ? info.types[d(2, 'Tera Type, which natural type') - 1] : info.types[0] || '';
+    log.push(`Tera Type: d10 ${t} (${out.teraType})`);
+  } else {
+    const u = d(18, 'unusual Tera Type'); out.teraType = TYPES[u - 1]; log.push(`Tera Type: d10 ${t}, unusual d18 ${u} (${out.teraType})`);
+  }
+  return { fields: out, log };
+}
+
+// ------------------------------------------------------------------ inventory ledger (feature 2)
+export const REASONS = ['bought', 'found', 'used', 'sold', 'traded', 'gifted', 'reward', 'crafted', 'starting', 'other'];
+
+/** Entries that have been reversed (undone), as a Set of their ids. */
+export function reversedIds(entries) {
+  return new Set(entries.filter(e => e.reverses).map(e => e.reverses));
+}
+
+/** What a holder has: { money, items: Map(name → qty) }. Items at 0 are left out. */
+export function holdings(entries, holder) {
+  let money = 0;
+  const items = new Map();
+  for (const e of entries) {
+    if (e.holder !== holder) continue;
+    money += +e.money || 0;
+    if (e.item) items.set(e.item, (items.get(e.item) || 0) + (+e.qty || 0));
+  }
+  for (const [k, v] of items) if (!v) items.delete(k);
+  return { money, items: new Map([...items].sort((a, b) => a[0].localeCompare(b[0]))) };
+}
+
+/** A reversing entry for an undo. */
+export function reversal(e, by) {
+  return {
+    holder: e.holder, item: e.item || '', qty: -(+e.qty || 0), money: -(+e.money || 0),
+    reason: 'undo', note: `Undid: ${describeEntry(e)}`, gameDate: e.gameDate, reverses: e.id, by,
+  };
+}
+
+export function describeEntry(e) {
+  const parts = [];
+  if (e.item) parts.push(`${e.qty > 0 ? '+' : ''}${e.qty} ${e.item}`);
+  if (+e.money) parts.push(`${e.money > 0 ? '+' : '−'}P${Math.abs(e.money).toLocaleString()}`);
+  return parts.join(', ') + (e.reason ? ` (${e.reason})` : '');
+}
+
+/** Item price from an items row: the first of Cost / Price, as a number, or null. */
+export function itemPrice(row) {
+  const v = row?.Cost ?? row?.Price ?? row?.['TM Price'];
+  const n = +String(v ?? '').replace(/[^\d.]/g, '');
+  return n ? n : null;
+}
+
+/** The campaign's in-game date (ISO), from the calendar settings. */
+export const gameDate = camp => camp?.record.config?.calendar?.current || camp?.record.config?.calendar?.start || '';
+
+// Status conditions (Rules/13). Fainted is shown from Health, not picked.
+export const STATUSES = ['Asleep', 'Blinded', 'Bound', 'Burned', 'Confused', 'Flinched', 'Frozen',
+  'Infatuation', 'Paralyzed', 'Poisoned', 'Poisoned (Badly)'];
+export const TRAINER_STATUS_MAX = 3;   // 🏠 Rules/13: a trainer has up to three conditions at once

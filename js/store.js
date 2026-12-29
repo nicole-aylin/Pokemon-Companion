@@ -14,11 +14,14 @@ import { newId } from './backend.js';
 
 // Shared with every member of the campaign
 // rules: the rules data (dex, moves, items...), loaded by the owner; players can read it, not change it
-export const SHARED = ['rolls', 'history', 'notes', 'rules', 'regions', 'biomes', 'locations', 'swarms', 'meta'];
+// trainers, pokemon: character sheets (each carries an `owner` email; only that player and the
+// campaign owner may change it). ledger: the inventory ledger, append-only.
+export const SHARED = ['rolls', 'history', 'notes', 'rules', 'regions', 'biomes', 'locations', 'swarms', 'meta',
+  'trainers', 'pokemon', 'ledger'];
 // Owner only: hidden places, GM notes on places, and the history of changes to those
 export const GM_ONLY = ['gm_history', 'gm_locations', 'gm_notes'];
 export const COLLECTIONS = [...SHARED, ...GM_ONLY];
-const UNTRACKED = new Set(['rolls', 'history', 'gm_history', 'rules']);   // not recorded change by change
+const UNTRACKED = new Set(['rolls', 'history', 'gm_history', 'rules', 'ledger']);   // not recorded change by change
 // What "Copy setup" copies into a new campaign: the world, not the play
 export const SETUP_COLLECTIONS = ['rules', 'regions', 'biomes', 'locations', 'meta', 'gm_locations', 'gm_notes'];
 export const historyCollFor = coll => (coll.startsWith('gm_') ? 'gm_history' : 'history');

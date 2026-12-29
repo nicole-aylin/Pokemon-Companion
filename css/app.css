@@ -234,3 +234,59 @@ table.wild.editable .marks { position: absolute; right: .7rem; top: 50%; transfo
 .warn-text { color: var(--warn); }
 @media (prefers-color-scheme: dark) { .warn-text { color: #f0b04a; } }
 label.file-pick { display: block; margin-top: .6rem; font-weight: 500; }
+
+/* Team: trainer and Pokemon sheets, bag, progress */
+.tab-body .two, .sheet-body .two { display: grid; grid-template-columns: 1fr 1fr; gap: 0 .8rem; }
+.tab-body .three, .sheet-body .three { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0 .8rem; align-items: end; }
+@media (max-width: 480px) { .tab-body .two, .sheet-body .two { grid-template-columns: 1fr; } .tab-body .three, .sheet-body .three { grid-template-columns: 1fr 1fr; } }
+.tab-body label, .sheet-body label { display: block; margin-bottom: .6rem; font-weight: 500; }
+.tab-body label.inline, .sheet-body label.inline { display: inline-flex; align-items: center; gap: .4rem; margin: 0; }
+.tab-body label.check, .sheet-body label.check { display: flex; align-items: center; gap: .4rem; font-weight: 400; }
+.tab-body input:not([type=checkbox]), .tab-body select, .tab-body textarea,
+.sheet-body input:not([type=checkbox]), .sheet-body select, .sheet-body textarea { width: 100%; }
+.tab-body .row input:not([type=checkbox]), .tab-body .row select, .sheet-body .row select { width: auto; }
+input.pts { width: 4.5rem !important; }
+input:disabled, select:disabled, textarea:disabled { opacity: .85; background: transparent; }
+.stat-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr)); gap: .4rem .8rem; }
+.stat-grid .row { gap: .3rem; flex-wrap: nowrap; }
+.stat-grid select { flex: 1; }
+.roll-btn { padding: .2rem .55rem; min-height: 0; }
+.roll-btn.small, button.small { font-size: .82rem; padding: .2rem .5rem; min-height: 32px; }
+table.skills, table.stats, table.items, table.arch-table { width: 100%; border-collapse: collapse; }
+table.skills td, table.stats td, table.items td, table.arch-table td,
+table.skills th, table.stats th, table.items th, table.arch-table th { padding: .3rem .4rem; border-bottom: 1px solid var(--line); text-align: left; vertical-align: middle; }
+table.skills td:last-child { white-space: normal; }
+table.skills td:last-child .roll-btn { margin: .1rem 0; }
+.hbar { display: inline-block; width: 6rem; height: .55rem; border-radius: 1rem; background: var(--line); overflow: hidden; vertical-align: middle; }
+.hbar > span { display: block; height: 100%; background: var(--ok); }
+.hbar.low > span { background: var(--warn); }
+.hbar.out > span { background: var(--danger); }
+.health-row { gap: .6rem; align-items: center; }
+.badge.type { background: var(--accent-soft); color: var(--accent); }
+.badge.status { background: #f6e2e0; color: var(--danger); }
+.badge .icon, .status-row .icon { min-width: 0; min-height: 0; padding: 0 .2rem; border: 0; background: none; font-size: 1rem; line-height: 1; color: inherit; }
+.status-row { gap: .4rem; margin: .4rem 0 .6rem; align-items: center; }
+.status-row .add-status { width: 12rem !important; }
+.trainer-list .row-btn, .pk-row .row-btn { display: flex; flex-direction: column; align-items: flex-start; gap: .25rem; width: 100%; text-align: left; }
+.trainer-list .name, .pk-row .name { font-weight: 600; font-size: 1.05rem; }
+.mini-team { display: flex; flex-wrap: wrap; gap: .3rem; }
+.money { font-size: 1.6rem; font-weight: 700; margin: .4rem 0; }
+ul.ledger li { display: flex; flex-wrap: wrap; align-items: center; gap: .2rem .6rem; padding: .45rem 0; border-bottom: 1px solid var(--line); }
+ul.ledger li > span:first-child { flex: 1 1 14rem; }
+ul.ledger li.struck > span:first-child { text-decoration: line-through; opacity: .7; }
+ul.prog li { display: flex; align-items: center; gap: .5rem; padding: .3rem 0; border-bottom: 1px solid var(--line); }
+ul.prog li .icon { margin-left: auto; }
+.fame-row { gap: .5rem; align-items: center; margin-bottom: .5rem; }
+.move { padding: .4rem 0; border-bottom: 1px solid var(--line); }
+.move-info { margin: .3rem 0 0; }
+details.arch { margin: -.2rem 0 .7rem; }
+details summary { cursor: pointer; }
+.add-prog, .add-dex, .add-wish { gap: .4rem; margin-top: .5rem; }
+.add-prog input, .add-prog select, .add-dex input, .add-wish input { flex: 1 1 9rem; width: auto !important; }
+@media (prefers-color-scheme: dark) { .badge.status { background: #3d2422; } }
+@media (max-width: 480px) {
+  table.stats td, table.stats th { padding: .3rem .15rem; }
+  table.stats .stepper { gap: .1rem; }
+  table.stats .stepper button { min-width: 28px; min-height: 32px; }
+  table.stats select { min-width: 4.2rem; padding-left: .3rem; padding-right: 1.2rem; }
+}

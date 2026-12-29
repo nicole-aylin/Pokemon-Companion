@@ -13,7 +13,9 @@ rules_version = '2';
 //   and gm_history, the history of changes to those).
 // - Collections named private_<email> belong to that person. The owner can read them too.
 // - rules (the dex, moves, items...) can be read by every member and changed only by the owner.
-// - rolls and history are append-only: nobody can change or delete an entry, except the owner
+// - trainers and pokemon (character sheets) carry an `owner` email: every member can read them,
+//   and only that player or the campaign owner can create, change or delete one.
+// - rolls, history and ledger (the inventory ledger) are append-only: nobody can change or delete an entry, except the owner
 //   deleting the whole campaign.
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -45,14 +47,18 @@ service cloud.firestore {
         function isPrivate() { return coll.matches('private_.*'); }
         function mine() { return coll == 'private_' + myEmail(); }
         function playerMay() { return isMember() && !gmOnly() && (!isPrivate() || mine()); }
-        function appendOnly() { return coll in ['rolls', 'history', 'gm_history']; }
+        function appendOnly() { return coll in ['rolls', 'history', 'gm_history', 'ledger']; }
         function ownerWrites() { return coll in ['rules']; }
         function playerWrite() { return playerMay() && !ownerWrites(); }
+        function sheets() { return coll in ['trainers', 'pokemon']; }
+        function ownsNew() { return request.resource.data.get('owner', '') == myEmail(); }
+        function ownsOld() { return resource.data.get('owner', '') == myEmail(); }
 
         allow read: if isOwner() || playerMay();
-        allow create: if isOwner() || playerWrite();
-        allow update: if !appendOnly() && (isOwner() || playerWrite());
-        allow delete: if (appendOnly() && isOwner()) || (!appendOnly() && (isOwner() || playerWrite()));
+        allow create: if isOwner() || (playerWrite() && (!sheets() || ownsNew()));
+        allow update: if !appendOnly() && (isOwner() || (playerWrite() && (!sheets() || (ownsOld() && ownsNew()))));
+        allow delete: if (appendOnly() && isOwner())
+          || (!appendOnly() && (isOwner() || (playerWrite() && (!sheets() || ownsOld()))));
       }
     }
   }

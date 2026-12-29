@@ -146,20 +146,39 @@ async function firebaseBackend() {
   const app = A.initializeApp(FIREBASE_CONFIG);
   const auth = Au.getAuth(app);
   await Au.setPersistence(auth, Au.browserLocalPersistence).catch(() => {});
-  try { await Au.getRedirectResult(auth); } catch (e) { console.error(e); }
+
+  // Sign-in uses a pop-up window only. The full-page redirect doesn't work when the app is hosted
+  // somewhere other than the Firebase authDomain (such as GitHub Pages): browsers that block
+  // cross-site storage lose the result on the way back. Every problem is shown on the sign-in screen.
+  const SIGNIN_ERRORS = {
+    'auth/popup-blocked': 'Your browser blocked the sign-in window. Allow pop-ups for this site (look for a notice in the address bar), then press the button again.',
+    'auth/popup-closed-by-user': 'The sign-in window closed before sign-in finished. Press the button to try again.',
+    'auth/cancelled-popup-request': 'The sign-in window closed before sign-in finished. Press the button to try again.',
+    'auth/unauthorized-domain': `This address (${location.hostname}) isn't allowed to sign in yet. In the Firebase console, add it under Authentication → Settings → Authorized domains.`,
+    'auth/network-request-failed': "Couldn't reach Google. Check the internet connection and try again.",
+    'auth/operation-not-allowed': 'Google sign-in is turned off for this Firebase project. Turn it on under Authentication → Sign-in method.',
+    'auth/internal-error': 'Sign-in hit a problem inside Firebase. Try again; if it keeps happening, try another browser.',
+  };
+  const signinError = e => SIGNIN_ERRORS[e?.code] || `Sign-in failed: ${e?.message || e}${e?.code ? ` (${e.code})` : ''}`;
+  // a redirect started by an older version of the app may still come back here
+  let redirectError = null;
+  try { await Au.getRedirectResult(auth); } catch (e) { console.error(e); redirectError = e; }
 
   const user = await new Promise(resolve => {
     Au.onAuthStateChanged(auth, u => {
       if (u) { resolve(u); return; }
-      const el = gate('Sign in with your Google account to open your campaigns.');
+      const el = redirectError
+        ? gate(signinError(redirectError), { error: true })
+        : gate('Sign in with your Google account to open your campaigns.');
       el.querySelector('.signin-btn').onclick = async () => {
+        const btn = el.querySelector('.signin-btn');
+        btn.disabled = true;
+        gate('Finish signing in in the Google window. If no window appeared, your browser may have blocked it.');
         const provider = new Au.GoogleAuthProvider();
         provider.setCustomParameters({ prompt: 'select_account' });
         try { await Au.signInWithPopup(auth, provider); }
-        catch (e) {
-          if (['auth/popup-blocked', 'auth/operation-not-supported-in-this-environment'].includes(e?.code)) await Au.signInWithRedirect(auth, provider);
-          else if (!['auth/popup-closed-by-user', 'auth/cancelled-popup-request'].includes(e?.code)) gate('Sign-in failed: ' + (e?.message || e), { error: true });
-        }
+        catch (e) { console.error(e); gate(signinError(e), { error: true }); }
+        finally { btn.disabled = false; }
       };
     });
   });

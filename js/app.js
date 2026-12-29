@@ -1,0 +1,142 @@
+// App shell: connects storage, keeps the campaign list, opens the current campaign and shows
+// one view at a time. The view is the URL hash (#campaigns, #dice, #lookup, #history).
+//
+// Each view module exports mount(root, ctx) and returns { update(coll), unmount() }.
+// update() is called when the open campaign's data changes, so a view can redraw only what it
+// needs (and leave a field the person is typing in alone).
+import { connect, firebaseEnabled } from './backend.js';
+import { Campaign } from './store.js';
+import { esc } from './ui.js';
+import * as campaignsView from './views/campaigns.js';
+import * as diceView from './views/dice-view.js';
+import * as lookupView from './views/lookup.js';
+import * as historyView from './views/history.js';
+import * as setupView from './views/setup.js';
+import * as regionView from './views/region-view.js';
+import { toast } from './ui.js';
+
+const VIEWS = {
+  campaigns: { label: 'Campaigns', icon: '◫', mod: campaignsView, needsCampaign: false },
+  region: { label: 'Region', icon: '⌖', mod: regionView, needsCampaign: true },
+  dice: { label: 'Dice', icon: '⚄', mod: diceView, needsCampaign: true },
+  lookup: { label: 'Rules', icon: '❖', mod: lookupView, needsCampaign: false },
+  history: { label: 'History', icon: '↺', mod: historyView, needsCampaign: true },
+  setup: { label: 'New campaign', mod: setupView, needsCampaign: false, hidden: true },
+};
+const CURRENT = 'utt:current';
+
+const ctx = {
+  backend: null,
+  campaigns: [],
+  campaign: null,      // the open Campaign, or null
+  go,
+  openCampaign,
+  closeCampaign,
+};
+let mounted = null;   // { name, view }
+
+async function start() {
+  ctx.backend = await connect();
+  document.body.classList.toggle('local-mode', !firebaseEnabled);
+  let first = true;
+  ctx.backend.watchCampaigns(list => {
+    ctx.campaigns = list.sort((a, b) => (b.created || 0) - (a.created || 0));
+    // keep the open campaign's record up to date (name, members, owner)
+    if (ctx.campaign) {
+      const rec = list.find(c => c.id === ctx.campaign.id);
+      if (rec) ctx.campaign.record = rec; else closeCampaign();
+    } else if (first) {
+      const saved = localStorage.getItem(CURRENT);
+      if (saved && list.some(c => c.id === saved)) openCampaign(saved, { quiet: true });
+    }
+    first = false;
+    renderHeader();
+    mounted?.view.update?.('campaigns');
+  });
+  window.addEventListener('hashchange', route);
+  route();
+}
+
+function openCampaign(id, { quiet = false, view = 'dice' } = {}) {
+  const rec = ctx.campaigns.find(c => c.id === id);
+  if (!rec) return;
+  ctx.campaign?.close();
+  ctx.campaign = new Campaign(ctx.backend, rec).open();
+  ctx.campaign.onChange(coll => mounted?.view.update?.(coll));
+  localStorage.setItem(CURRENT, id);
+  renderHeader();
+  if (!quiet) go(view); else route();
+}
+
+function closeCampaign() {
+  ctx.campaign?.close();
+  ctx.campaign = null;
+  localStorage.removeItem(CURRENT);
+  renderHeader();
+  route();
+}
+
+function go(name) {
+  if (location.hash !== '#' + name) location.hash = name; else route();
+}
+
+// #join/<campaign id>/<invite code>: add yourself to a campaign from an invite link
+async function join(cid, code) {
+  history.replaceState(null, '', '#campaigns');
+  if (ctx.campaigns.some(c => c.id === cid)) { openCampaign(cid); return; }
+  try {
+    await ctx.backend.joinCampaign(cid, code);
+    toast('You joined the campaign.');
+    const wait = setInterval(() => { if (ctx.campaigns.some(c => c.id === cid)) { clearInterval(wait); openCampaign(cid); } }, 150);
+    setTimeout(() => clearInterval(wait), 8000);
+  } catch (e) {
+    console.error(e);
+    toast(e.code === 'permission-denied' ? 'That invite link has been turned off or replaced. Ask the campaign owner for a new one.' : (e.message || String(e)), { error: true });
+  }
+  route();
+}
+
+function route() {
+  const [head, ...rest] = location.hash.slice(1).split('/');
+  if (head === 'join') { join(rest[0], rest[1]); return; }
+  let name = head || (ctx.campaign ? 'dice' : 'campaigns');
+  const param = rest.join('/');
+  if (!VIEWS[name]) name = 'campaigns';
+  if (VIEWS[name].needsCampaign && !ctx.campaign) name = 'campaigns';
+  mounted?.view.unmount?.();
+  document.querySelectorAll('.modal-wrap').forEach(m => m.remove()); // a dialog belongs to the view it came from
+  // each view gets a fresh element, so event listeners from the last view go with it
+  const holder = document.getElementById('view');
+  const root = document.createElement('div');
+  root.className = 'view-root';
+  holder.replaceChildren(root);
+  holder.dataset.view = name;
+  mounted = { name, view: VIEWS[name].mod.mount(root, ctx, param) || {} };
+  renderNav(name);
+  window.scrollTo(0, 0);
+}
+
+function renderHeader() {
+  const c = ctx.campaign;
+  const status = { local: 'This browser only', synced: 'Synced', offline: 'Offline' }[ctx.backend.status] || '';
+  document.getElementById('top').innerHTML = `
+    <a class="brand" href="#campaigns">Tasmere Companion</a>
+    <span class="current">${c ? esc(c.record.name) + (c.isOwner ? ' <span class="badge">Owner</span>' : '') : '<span class="muted">No campaign open</span>'}</span>
+    <span class="spacer"></span>
+    <span class="sync ${ctx.backend.status}" title="Where your changes are saved">${status}</span>
+    ${ctx.backend.signOut ? `<button class="link signout" title="${esc(ctx.backend.me.email)}">Sign out</button>` : ''}`;
+  document.querySelector('#top .signout')?.addEventListener('click', () => ctx.backend.signOut());
+}
+
+function renderNav(active) {
+  document.getElementById('nav').innerHTML = Object.entries(VIEWS).filter(([, v]) => !v.hidden).map(([k, v]) => {
+    const off = v.needsCampaign && !ctx.campaign;
+    return `<a href="#${k}" class="${k === active ? 'on' : ''} ${off ? 'off' : ''}" ${off ? 'aria-disabled="true" title="Open a campaign first"' : ''}>
+      <span class="ico" aria-hidden="true">${v.icon}</span><span>${v.label}</span></a>`;
+  }).join('');
+}
+
+start().catch(e => {
+  console.error(e);
+  document.getElementById('view').innerHTML = `<div class="card neg"><h2>The app couldn't start</h2><p>${esc(e.message || e)}</p></div>`;
+});

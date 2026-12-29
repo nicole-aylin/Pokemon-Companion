@@ -1,0 +1,532 @@
+// Region builder (feature 18): towns, places, routes, railways, ferries, regions and biomes,
+// and the wild Pokemon on each route.
+//
+// Everyone in the campaign can look things up and edit what they can see. Only the owner sees
+// hidden places and GM notes, hides or reveals places, and deletes things.
+import { esc, md, modal, confirmBox, toast } from '../ui.js';
+import { newId } from '../backend.js';
+import {
+  KINDS, GROUPS, COLUMNS, emptyLists, loadDex, checkSlot, effectiveLists, findPlace, placeName,
+} from '../region.js';
+
+export function mount(root, ctx) {
+  const camp = ctx.campaign;
+  const owner = camp.isOwner;
+  const setting = camp.record.config?.dex || (camp.record.setting === 'standard' ? 'standard' : 'tasmere');
+  const state = { group: 'towns', q: '', region: '', showHidden: true };
+  let dex = new Map();
+  let openSheet = null;   // { kind: 'place'|'biome'|'region', id, el, close, edit }
+
+  // ---------------------------------------------------------------- data helpers
+  const regions = () => camp.all('regions').sort((a, b) => (a.order ?? 0) - (b.order ?? 0) || a.name.localeCompare(b.name));
+  const biomes = () => camp.all('biomes');
+  const swarms = () => camp.all('swarms');
+  const restricted = () => camp.get('meta', 'restricted')?.list || [];
+  const isHidden = id => !camp.data.get('locations').has(id) && camp.data.get('gm_locations')?.has(id);
+  const collOf = id => (isHidden(id) ? 'gm_locations' : 'locations');
+  const places = () => {
+    const list = camp.all('locations').map(p => ({ ...p, _hidden: false }));
+    if (owner && state.showHidden) list.push(...camp.all('gm_locations').map(p => ({ ...p, _hidden: true })));
+    return list;
+  };
+  const regionName = id => camp.get('regions', id)?.name || '';
+  const biomeName = id => camp.get('biomes', id)?.name || '';
+  // routes by number, everything else by name
+  const sortPlaces = (a, b) => (a.kind === 'route' && b.kind === 'route' && (a.number ?? 9999) - (b.number ?? 9999)) || a.name.localeCompare(b.name);
+
+  // ---------------------------------------------------------------- list screen
+  function render() {
+    const regs = regions();
+    root.innerHTML = `
+      <section class="card">
+        <header class="row wrap"><h1>${esc(camp.record.region || 'Region')}</h1><span class="spacer"></span>
+          <button class="primary add">Add…</button></header>
+        <div class="chips" role="tablist" aria-label="What to show">
+          ${GROUPS.map(([k, label]) => `<button class="chip ${state.group === k ? 'on' : ''}" data-g="${k}" role="tab" aria-selected="${state.group === k}">${label}</button>`).join('')}
+        </div>
+        <div class="row wrap filters">
+          <input type="search" class="q" placeholder="Search names" aria-label="Search names" value="${esc(state.q)}">
+          <select class="reg" aria-label="Region"><option value="">All regions</option>
+            ${regs.map(r => `<option value="${esc(r.id)}" ${state.region === r.id ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select>
+          ${owner ? `<label class="check"><input type="checkbox" class="show-hidden" ${state.showHidden ? 'checked' : ''}> Show hidden places</label>` : ''}
+        </div>
+      </section>
+      <section class="results"></section>`;
+    renderResults();
+  }
+
+  function renderResults() {
+    const q = state.q.trim().toLowerCase();
+    const box = root.querySelector('.results');
+    if (!box) return;
+    if (state.group === 'biomes') {
+      const regs = regions().filter(r => !state.region || r.id === state.region);
+      const bs = biomes().filter(b => !q || b.name.toLowerCase().includes(q));
+      const noRegion = bs.filter(b => !camp.get('regions', b.regionId));
+      box.innerHTML = regs.map(r => {
+        const list = bs.filter(b => b.regionId === r.id);
+        if (q && !list.length) return '';
+        return `<div class="card region-block"><header class="row"><h2>${esc(r.name)}</h2><span class="spacer"></span>
+          <button class="link edit-region" data-id="${esc(r.id)}">Edit region</button></header>
+          ${r.description ? `<p class="muted small">${esc(r.description)}</p>` : ''}
+          <ul class="plain place-list">${list.map(biomeRow).join('') || '<li class="muted small">No biomes yet.</li>'}</ul></div>`;
+      }).join('') + (noRegion.length && !state.region ? `<div class="card"><h2>No region</h2><ul class="plain place-list">${noRegion.map(biomeRow).join('')}</ul></div>` : '')
+        || '<p class="card muted">No regions or biomes yet. Use <strong>Add…</strong> to make one, or import a region when setting up a campaign.</p>';
+      return;
+    }
+    const list = places()
+      .filter(p => KINDS[p.kind]?.group === state.group)
+      .filter(p => !state.region || p.regionId === state.region)
+      .filter(p => !q || p.name.toLowerCase().includes(q))
+      .sort(sortPlaces);
+    box.innerHTML = list.length ? `<ul class="plain place-list card">${list.map(placeRow).join('')}</ul>`
+      : `<p class="card muted">${q || state.region ? 'Nothing matches.' : 'Nothing here yet. Use <strong>Add…</strong> to make one.'}</p>`;
+  }
+
+  function placeRow(p) {
+    const badges = [];
+    if (p._hidden) badges.push('<span class="badge warn">🔒 Hidden</span>');
+    if (p.services?.gym) badges.push(`<span class="badge">${esc(p.services.gym.type)} Gym</span>`);
+    if (p.services?.contestHall) badges.push(`<span class="badge">${esc(p.services.contestHall)}</span>`);
+    if (p.kind === 'route' && p.route) badges.push(`<span class="badge ${p.route.safe ? 'safe' : 'unsafe'}">${p.route.safe ? 'Safe' : 'Unsafe'}</span>`);
+    if (p.kind === 'route' && swarms().some(s => s.routeId === p.id && s.active)) badges.push('<span class="badge warn">Swarm</span>');
+    if (p.kind === 'route' && !p.lists && !p.biomeId) badges.push('<span class="badge muted">No Pokemon yet</span>');
+    const sub = [KINDS[p.kind]?.label, regionName(p.regionId), p.kind === 'route' && p.route ? p.route.ends.map(id => placeName(camp, id)).join(' – ') : ''].filter(Boolean).join(' · ');
+    return `<li><button class="row-btn open-place" data-id="${esc(p.id)}">
+      <span class="name">${esc(p.name)}</span> ${badges.join(' ')}
+      <span class="muted small sub">${esc(sub)}</span></button></li>`;
+  }
+
+  function biomeRow(b) {
+    const used = places().filter(p => p.kind === 'route' && p.biomeId === b.id && !p.lists).length;
+    const blanks = COLUMNS.reduce((n, [c]) => n + (b.lists?.[c] || []).filter(x => !x).length, 0);
+    return `<li><button class="row-btn open-biome" data-id="${esc(b.id)}"><span class="name">${esc(b.name)}</span>
+      ${blanks ? `<span class="badge muted">${blanks} empty</span>` : ''}
+      <span class="muted small sub">${esc(b.habitats || '')}${used ? ` · used by ${used} route${used > 1 ? 's' : ''}` : ''}</span></button></li>`;
+  }
+
+  // ---------------------------------------------------------------- wild Pokemon table
+  function listTable(lists, { editable, biomeId, owner: ownerKey }) {
+    const L = lists || emptyLists();
+    return `<div class="wild-wrap"><table class="wild ${editable ? 'editable' : ''}" data-owner="${esc(ownerKey || '')}" data-biome="${esc(biomeId || '')}">
+      <thead><tr><th scope="col">d6</th>${COLUMNS.map(([, label]) => `<th scope="col">${label}</th>`).join('')}</tr></thead>
+      <tbody>${[0, 1, 2, 3, 4, 5].map(i => `<tr><th scope="row">${i + 1}</th>${COLUMNS.map(([c]) => {
+        const slot = L[c]?.[i];
+        if (!editable) return `<td>${slot ? `${esc(slot.species)}${slot.marks ? ` <span class="marks">${esc(slot.marks)}</span>` : ''}` : '<span class="muted">—</span>'}</td>`;
+        return `<td><input class="slot" list="dex-names" data-col="${c}" data-i="${i}" value="${esc(slot?.species || '')}" aria-label="${c} ${i + 1}" placeholder="—" autocomplete="off">
+          <span class="marks">${esc(slot?.marks || '')}</span></td>`;
+      }).join('')}</tr>`).join('')}</tbody></table></div>
+      <p class="muted small">† not its usual rarity here · 📍 restricted to certain places · ★ Ultra Rare or Pseudo-legendary · an empty slot is rerolled.</p>`;
+  }
+
+  async function saveSlot(input) {
+    const table = input.closest('table.wild');
+    const [kind, id] = table.dataset.owner.split(':');
+    const col = input.dataset.col, i = +input.dataset.i;
+    const doc = kind === 'biome' ? camp.get('biomes', id) : findPlace(camp, id);
+    if (!doc) return;
+    const biomeId = kind === 'biome' ? id : doc.biomeId;
+    const res = checkSlot(dex, restricted(), input.value, col, biomeId);
+    const msg = table.closest('.sheet-body').querySelector('.slot-msg');
+    const lists = JSON.parse(JSON.stringify(doc.lists || emptyLists()));
+    if (!res.ok) {
+      msg.textContent = res.error; msg.className = 'slot-msg neg';
+      input.value = lists[col][i]?.species || '';
+      input.focus();
+      return;
+    }
+    msg.textContent = res.warning || ''; msg.className = 'slot-msg muted small';
+    lists[col][i] = res.slot;
+    input.value = res.slot?.species || '';
+    input.nextElementSibling.textContent = res.slot?.marks || '';
+    await camp.put(kind === 'biome' ? 'biomes' : collOf(id), { ...doc, lists }, `Wild Pokemon: ${doc.name}`);
+  }
+
+  // ---------------------------------------------------------------- detail sheets
+  function sheet(kind, id, edit = false) {
+    const title = kind === 'biome' ? biomeName(id) : kind === 'region' ? regionName(id) : findPlace(camp, id)?.name;
+    openSheet?.close();
+    const m = modal(title || 'New', '<div class="sheet-body"></div>', { onClose: () => { if (openSheet?.el === m.el) openSheet = null; } });
+    m.el.querySelector('.modal').classList.add('wide');
+    openSheet = { kind, id, el: m.el, close: m.close, edit };
+    fillSheet();
+    bindSheet(m.el);
+  }
+
+  /** Redraws the open sheet. remote = a change from elsewhere, which waits while someone is typing here. */
+  function fillSheet({ remote = false } = {}) {
+    if (!openSheet) return;
+    const { kind, id, edit, el } = openSheet;
+    const body = el.querySelector('.sheet-body');
+    if (remote && (edit || (body.contains(document.activeElement) && document.activeElement.matches('input, textarea, select')))) return;
+    if (kind === 'region') { body.innerHTML = regionForm(id); return; }
+    if (kind === 'biome') {
+      const b = camp.get('biomes', id);
+      if (!b && id) { openSheet.close(); return; }
+      body.innerHTML = edit || !b ? biomeForm(b) : biomeView(b);
+      el.querySelector('header h2').textContent = b?.name || 'New biome';
+      return;
+    }
+    const p = id ? findPlace(camp, id) : null;
+    if (!p && id) { openSheet.close(); return; }
+    body.innerHTML = edit || !p ? placeForm(p, openSheet.newKind) : placeView(p);
+    el.querySelector('header h2').textContent = p?.name || `New ${KINDS[openSheet.newKind]?.label.toLowerCase() || 'place'}`;
+  }
+
+  function placeView(p) {
+    const hidden = isHidden(p.id);
+    const gm = owner ? camp.get('gm_notes', p.id) : null;
+    const f = [];
+    const add = (k, v) => { if (v !== undefined && v !== null && v !== '') f.push(`<dt>${k}</dt><dd>${v}</dd>`); };
+    add('Kind', esc(KINDS[p.kind]?.label || p.kind));
+    add('Region', esc(regionName(p.regionId)));
+    add('Area', esc(p.area));
+    if (p.theme) add('Theme', `<em>${esc(p.theme)}</em>`);
+    add('Description', md(p.description || ''));
+    add('Local type', esc(p.localType));
+    if (p.services) {
+      const s = p.services;
+      const list = [s.pokemart && 'Pokemart', s.pokemonCenter && 'Pokemon Center', s.gym && `${esc(s.gym.type)} Gym${s.gym.leader ? ` (Leader: ${esc(s.gym.leader)})` : ''}`, s.contestHall && esc(s.contestHall)].filter(Boolean);
+      add('Services', list.join(', ') || 'None');
+    }
+    if (p.route) {
+      add('Between', p.route.ends.map(e => e ? `<button class="link goto" data-id="${esc(e)}">${esc(placeName(camp, e))}</button>` : '?').join(' – '));
+      if (p.kind === 'route') add('Safety', p.route.safe ? 'Safe Route: patrolled and kept clear' : 'Unsafe Route');
+      add('Travel time', p.route.travelDays ? `${p.route.travelDays} day${p.route.travelDays == 1 ? '' : 's'}` : '');
+      add('Terrain', esc(p.route.terrain));
+      add('Encounter DC', p.route.dc ?? '');
+    }
+    if (p.rail) add('Stops', p.rail.stops.map(e => `<button class="link goto" data-id="${esc(e)}">${esc(placeName(camp, e))}</button>`).join(' – '));
+    if (p.biomeId) add('Biome', `<button class="link goto-biome" data-id="${esc(p.biomeId)}">${esc(biomeName(p.biomeId))}</button>`);
+    const near = p.nearby || {};
+    if (near.towns?.length) add('Nearby towns', esc(near.towns.join(', ')));
+    if (near.places?.length) add('Nearby places', esc(near.places.join('; ')));
+    add('Notes', md(p.notes || ''));
+
+    // routes served by this town
+    let served = '';
+    if (p.kind === 'city' || p.kind === 'town' || p.kind === 'poi') {
+      const links = places().filter(r => (r.route?.ends || []).includes(p.id) || (r.rail?.stops || []).includes(p.id)).sort(sortPlaces);
+      if (links.length) served = `<h3>Routes and links</h3><p>${links.map(r => `<button class="link goto" data-id="${esc(r.id)}">${esc(r.name)}</button>`).join(', ')}</p>`;
+    }
+
+    let wild = '';
+    if (p.kind === 'route' || p.kind === 'poi') {
+      const eff = effectiveLists(p, biomes(), swarms());
+      const swarm = eff.swarm;
+      wild = `<h3>Wild Pokemon</h3>
+        ${swarm ? `<div class="note warn-note"><strong>Swarm: ${esc(swarm.species)}.</strong> ${esc(swarm.note || '')} Started ${esc(swarm.started || 'recently')}; lasts about a week.
+          <button class="end-swarm" data-id="${esc(swarm.id)}">End the swarm</button></div>` : ''}
+        ${eff.source === 'none' ? `<p class="muted">No biome picked yet, so this ${p.kind === 'route' ? 'route' : 'place'} has no wild Pokemon. Edit it to pick a biome, or give it its own lists.</p>
+            <button class="own-lists">Give it its own lists</button>`
+          : `<p class="muted small">${eff.source === 'route' ? `This ${p.kind === 'route' ? 'route' : 'place'} has its own lists.` : `Using the ${esc(biomeName(p.biomeId))} biome's lists.`}</p>
+            ${listTable(eff.lists, { editable: eff.source === 'route', owner: `place:${p.id}`, biomeId: p.biomeId })}<p class="slot-msg" role="status"></p>
+            <div class="row wrap">${eff.source === 'route' ? `<button class="biome-lists" ${p.biomeId ? '' : 'disabled'}>Use the biome's lists again</button>` : `<button class="own-lists">Change the lists for this ${p.kind === 'route' ? 'route' : 'place'} only</button>`}
+            ${!swarm && p.kind === 'route' ? '<button class="start-swarm">Start a swarm</button>' : ''}</div>`}`;
+    }
+
+    const gmBlock = owner ? `<section class="gm-block"><h3>GM only <span class="badge">Players can't see this</span></h3>
+      ${gm?.text ? `<div class="gm-text">${md(gm.text)}</div>` : '<p class="muted small">No GM notes.</p>'}
+      ${gm?.localPlaces?.length ? `<h4>Local places</h4><ul>${gm.localPlaces.map(lp => `<li>${lp.hidden ? '🔒 ' : ''}<strong>${esc(lp.name)}</strong>: ${md(lp.text)}</li>`).join('')}</ul>` : ''}
+      ${gm?.nearby ? `<h4>Everything nearby (including hidden)</h4><p class="small">${esc([...(gm.nearby.towns || []), ...(gm.nearby.places || [])].join('; '))}</p>` : ''}
+      </section>` : '';
+
+    return `${hidden ? '<p class="note warn-note">🔒 Hidden from players. Reveal it when they find it or hear of it.</p>' : ''}
+      <dl class="fields">${f.join('')}</dl>${served}${wild}${gmBlock}
+      <div class="row wrap end">
+        ${owner ? `<button class="toggle-hidden">${hidden ? 'Reveal to players' : 'Hide from players'}</button>` : ''}
+        ${owner ? '<button class="danger delete-place">Delete…</button>' : ''}
+        <button class="primary edit">Edit</button></div>`;
+  }
+
+  // ---------------------------------------------------------------- forms
+  const opt = (v, label, sel) => `<option value="${esc(v)}" ${sel ? 'selected' : ''}>${esc(label)}</option>`;
+  const regionSelect = sel => `<select name="regionId"><option value="">No region</option>${regions().map(r => opt(r.id, r.name, r.id === sel)).join('')}</select>`;
+  const biomeSelect = (sel, name = 'biomeId') => `<select name="${name}"><option value="">No biome</option>${regions().map(r => {
+    const bs = biomes().filter(b => b.regionId === r.id);
+    return bs.length ? `<optgroup label="${esc(r.name)}">${bs.map(b => opt(b.id, b.name, b.id === sel)).join('')}</optgroup>` : '';
+  }).join('')}${biomes().filter(b => !camp.get('regions', b.regionId)).map(b => opt(b.id, b.name, b.id === sel)).join('')}</select>`;
+  const endPlaces = () => places().filter(p => ['city', 'town', 'poi', 'daycare'].includes(p.kind)).sort((a, b) => a.name.localeCompare(b.name));
+  const placeSelect = (name, sel) => `<select name="${name}"><option value="">—</option>${endPlaces().map(p => opt(p.id, p.name + (p._hidden ? ' (hidden)' : ''), p.id === sel)).join('')}</select>`;
+
+  function placeForm(p, newKind) {
+    const kind = p?.kind || newKind || 'town';
+    const isTown = kind === 'city' || kind === 'town';
+    const gm = owner && p ? camp.get('gm_notes', p.id) : null;
+    const s = p?.services || {};
+    return `<form class="form place-form">
+      <label>Name <input name="name" required maxlength="100" value="${esc(p?.name || '')}"></label>
+      <div class="two">
+        <label>Kind <select name="kind">${Object.entries(KINDS).map(([k, v]) => opt(k, v.label, k === kind)).join('')}</select></label>
+        <label>Number <input name="number" type="number" min="0" value="${esc(p?.number ?? '')}" placeholder="Optional"></label>
+      </div>
+      <div class="two"><label>Region ${regionSelect(p?.regionId)}</label><label>Biome ${biomeSelect(p?.biomeId)}</label></div>
+      <label>Area <input name="area" maxlength="80" value="${esc(p?.area || '')}" placeholder="Optional, e.g. Western Seaboard"></label>
+      ${isTown ? `<label>Theme <input name="theme" maxlength="80" value="${esc(p?.theme || '')}"></label>
+        <label>Local type <input name="localType" maxlength="60" value="${esc(p?.localType || '')}" placeholder="e.g. Fairy / Water"></label>` : ''}
+      <label>Description <textarea name="description" rows="3">${esc(p?.description || '')}</textarea></label>
+      ${isTown ? `<fieldset class="choices inline"><legend>Services</legend>
+          <label class="check"><input type="checkbox" name="pokemart" ${s.pokemart !== false ? 'checked' : ''}> Pokemart</label>
+          <label class="check"><input type="checkbox" name="pokemonCenter" ${s.pokemonCenter !== false ? 'checked' : ''}> Pokemon Center</label></fieldset>
+        <div class="two"><label>Gym type <input name="gymType" maxlength="20" value="${esc(s.gym?.type || '')}" placeholder="None"></label>
+          <label>Gym leader <input name="gymLeader" maxlength="60" value="${esc(s.gym?.leader || '')}"></label></div>
+        <label>Contest hall <input name="contestHall" maxlength="60" value="${esc(s.contestHall || '')}" placeholder="None, or e.g. Contest Hall"></label>
+        <p class="muted small">Mart tweaks for this town are set here once Pokemarts are built.</p>` : ''}
+      ${kind === 'route' || kind === 'ferry' ? `<div class="two"><label>From ${placeSelect('end0', p?.route?.ends?.[0])}</label><label>To ${placeSelect('end1', p?.route?.ends?.[1])}</label></div>
+        <div class="two">
+          ${kind === 'route' ? `<label>Safety <select name="safe">${opt('1', 'Safe Route', p?.route?.safe)}${opt('0', 'Unsafe Route', p && !p.route?.safe)}</select></label>` : ''}
+          <label>Travel time (days) <input name="travelDays" type="number" min="0" step="0.5" value="${esc(p?.route?.travelDays ?? '')}"></label></div>
+        <div class="two"><label>Terrain <input name="terrain" maxlength="60" value="${esc(p?.route?.terrain || '')}"></label>
+          <label>Encounter DC <input name="dc" type="number" min="0" value="${esc(p?.route?.dc ?? '')}"></label></div>` : ''}
+      ${kind === 'rail' ? `<label>Stops, one per line <textarea name="stops" rows="4">${esc((p?.rail?.stops || []).map(id => placeName(camp, id)).join('\n'))}</textarea></label>` : ''}
+      <label>Nearby towns, one per line <textarea name="nearTowns" rows="3">${esc((p?.nearby?.towns || []).join('\n'))}</textarea></label>
+      <label>Nearby places, one per line <textarea name="nearPlaces" rows="2">${esc((p?.nearby?.places || []).join('\n'))}</textarea></label>
+      <label>Notes (everyone can see these) <textarea name="notes" rows="3">${esc(p?.notes || '')}</textarea></label>
+      ${owner ? `<label>GM notes (only you can see these) <textarea name="gmText" rows="5">${esc(gm?.text || '')}</textarea></label>
+        ${p ? '' : '<label class="check"><input type="checkbox" name="hidden"> Hidden from players</label>'}` : ''}
+      <p class="neg err" role="alert"></p>
+      <div class="row end"><button type="button" class="cancel-edit">Cancel</button><button class="primary">Save</button></div>
+    </form>`;
+  }
+
+  async function savePlace(form) {
+    const f = new FormData(form);
+    const v = k => (f.get(k) ?? '').toString().trim();
+    const err = t => { form.querySelector('.err').textContent = t; };
+    const id = openSheet.id;
+    const old = id ? findPlace(camp, id) : null;
+    const kind = v('kind');
+    const num = v('number');
+    const p = {
+      ...(old || {}), id: id || newId(), kind, name: v('name'), number: num === '' ? null : +num,
+      regionId: v('regionId'), biomeId: v('biomeId'), area: v('area'), description: v('description'), notes: v('notes'),
+      nearby: { towns: v('nearTowns').split('\n').map(x => x.trim()).filter(Boolean), places: v('nearPlaces').split('\n').map(x => x.trim()).filter(Boolean) },
+    };
+    if (!p.name) return err('Give it a name.');
+    if (kind === 'city' || kind === 'town') {
+      p.theme = v('theme'); p.localType = v('localType');
+      p.services = { pokemart: f.has('pokemart'), pokemonCenter: f.has('pokemonCenter'),
+        gym: v('gymType') ? { type: v('gymType'), leader: v('gymLeader') } : null, contestHall: v('contestHall') };
+    }
+    if (kind === 'route' || kind === 'ferry') {
+      const ends = [v('end0'), v('end1')];
+      if (ends[0] && ends[0] === ends[1]) return err('A route needs two different ends.');
+      p.route = { ...(old?.route || {}), ends, safe: kind === 'route' ? v('safe') === '1' : null,
+        travelDays: v('travelDays') === '' ? null : +v('travelDays'), terrain: v('terrain'), dc: v('dc') === '' ? null : +v('dc') };
+    } else delete p.route;
+    if (kind === 'rail') {
+      const names = v('stops').split('\n').map(x => x.trim()).filter(Boolean);
+      const all = places();
+      const ids = names.map(n => all.find(x => x.name.toLowerCase() === n.toLowerCase())?.id);
+      const missing = names.filter((n, i) => !ids[i]);
+      if (missing.length) return err(`No place called ${missing.join(', ')}.`);
+      p.rail = { stops: ids };
+    } else delete p.rail;
+    const coll = id ? collOf(id) : (owner && f.has('hidden') ? 'gm_locations' : 'locations');
+    await camp.put(coll, p, id ? `Edited ${p.name}` : `Added ${p.name}`);
+    if (owner) {
+      const gm = camp.get('gm_notes', p.id);
+      const text = v('gmText');
+      if (text !== (gm?.text || '')) await camp.put('gm_notes', { ...(gm || {}), id: p.id, text }, `GM notes: ${p.name}`);
+    }
+    openSheet.id = p.id; openSheet.edit = false;
+    fillSheet(); renderResults();
+    toast('Saved.');
+  }
+
+  function biomeView(b) {
+    const using = places().filter(p => p.biomeId === b.id).sort(sortPlaces);
+    return `<dl class="fields">
+        <dt>Region</dt><dd>${esc(regionName(b.regionId) || '—')}</dd>
+        ${b.where ? `<dt>Where</dt><dd>${esc(b.where)}</dd>` : ''}
+        ${b.habitats ? `<dt>Dex habitats</dt><dd>${esc(b.habitats)}</dd>` : ''}
+        ${b.notes ? `<dt>Notes</dt><dd>${md(b.notes)}</dd>` : ''}
+      </dl>
+      <h3>Wild Pokemon</h3>
+      ${listTable(b.lists, { editable: true, owner: `biome:${b.id}`, biomeId: b.id })}<p class="slot-msg" role="status"></p>
+      ${using.length ? `<h3>Used by</h3><p>${using.map(p => `<button class="link goto" data-id="${esc(p.id)}">${esc(p.name)}</button>${p.lists ? ' (own lists)' : ''}`).join(', ')}</p>` : ''}
+      <div class="row end">${owner ? '<button class="danger delete-biome">Delete…</button>' : ''}<button class="primary edit">Edit</button></div>`;
+  }
+
+  function biomeForm(b) {
+    return `<form class="form biome-form">
+      <label>Name <input name="name" required maxlength="80" value="${esc(b?.name || '')}"></label>
+      <label>Region ${regionSelect(b?.regionId)}</label>
+      <label>Where <textarea name="where" rows="2">${esc(b?.where || '')}</textarea></label>
+      <label>Dex habitats <input name="habitats" maxlength="120" value="${esc(b?.habitats || '')}"></label>
+      <label>Notes <textarea name="notes" rows="3">${esc(b?.notes || '')}</textarea></label>
+      <p class="neg err" role="alert"></p>
+      <div class="row end"><button type="button" class="cancel-edit">Cancel</button><button class="primary">Save</button></div></form>`;
+  }
+
+  function regionForm(id) {
+    const r = id ? camp.get('regions', id) : null;
+    return `<form class="form region-form">
+      <label>Name <input name="name" required maxlength="80" value="${esc(r?.name || '')}"></label>
+      <label>Description <textarea name="description" rows="3">${esc(r?.description || '')}</textarea></label>
+      <label>Order in lists <input name="order" type="number" value="${esc(r?.order ?? regions().length + 1)}"></label>
+      <p class="neg err" role="alert"></p>
+      <div class="row end">${owner && r ? '<button type="button" class="danger delete-region">Delete…</button>' : ''}<button class="primary">Save</button></div></form>`;
+  }
+
+  // ---------------------------------------------------------------- sheet actions
+  function bindSheet(el) {
+    el.addEventListener('submit', async e => {
+      e.preventDefault();
+      const form = e.target;
+      try {
+        if (form.classList.contains('place-form')) await savePlace(form);
+        else if (form.classList.contains('biome-form')) {
+          const f = new FormData(form);
+          const old = openSheet.id ? camp.get('biomes', openSheet.id) : null;
+          const b = { ...(old || { lists: emptyLists() }), id: openSheet.id || newId(), name: f.get('name').trim(), regionId: f.get('regionId'),
+            where: f.get('where').trim(), habitats: f.get('habitats').trim(), notes: f.get('notes').trim() };
+          if (!b.name) { form.querySelector('.err').textContent = 'Give it a name.'; return; }
+          await camp.put('biomes', b, old ? `Edited ${b.name}` : `Added biome ${b.name}`);
+          openSheet.id = b.id; openSheet.edit = false; fillSheet(); renderResults();
+        } else if (form.classList.contains('region-form')) {
+          const f = new FormData(form);
+          const old = openSheet.id ? camp.get('regions', openSheet.id) : null;
+          const r = { ...(old || {}), id: openSheet.id || newId(), name: f.get('name').trim(), description: f.get('description').trim(), order: +f.get('order') || 0 };
+          if (!r.name) { form.querySelector('.err').textContent = 'Give it a name.'; return; }
+          await camp.put('regions', r, old ? `Edited region ${r.name}` : `Added region ${r.name}`);
+          openSheet.close(); render();
+        }
+      } catch (err) { console.error(err); toast(err.message || String(err), { error: true }); }
+    });
+
+    el.addEventListener('change', e => {
+      if (e.target.classList.contains('slot')) saveSlot(e.target);
+      // the form's fields depend on the kind
+      if (e.target.name === 'kind' && e.target.form?.classList.contains('place-form') && !openSheet.id) {
+        openSheet.newKind = e.target.value; const name = e.target.form.name.value;
+        fillSheet(); el.querySelector('input[name=name]').value = name;
+      }
+    });
+
+    el.addEventListener('click', async e => {
+      const b = e.target.closest('button');
+      if (!b || !openSheet) return;
+      const p = openSheet.kind === 'place' && openSheet.id ? findPlace(camp, openSheet.id) : null;
+      try {
+        if (b.classList.contains('edit')) { openSheet.edit = true; fillSheet(); el.querySelector('input')?.focus(); }
+        else if (b.classList.contains('cancel-edit')) { if (!openSheet.id) openSheet.close(); else { openSheet.edit = false; fillSheet(); } }
+        else if (b.classList.contains('goto')) sheet('place', b.dataset.id);
+        else if (b.classList.contains('goto-biome')) sheet('biome', b.dataset.id);
+        else if (b.classList.contains('own-lists') && p) {
+          const base = effectiveLists(p, biomes(), swarms()).lists;
+          await camp.put(collOf(p.id), { ...p, lists: JSON.parse(JSON.stringify(base || emptyLists())) }, `Own wild Pokemon lists: ${p.name}`);
+          fillSheet();
+        } else if (b.classList.contains('biome-lists') && p) {
+          if (!await confirmBox('Use the biome\'s lists', `Drop ${p.name}'s own lists and use the ${biomeName(p.biomeId)} biome's lists again?`, { yes: 'Use the biome\'s lists' })) return;
+          const { lists, ...rest } = p;
+          await camp.put(collOf(p.id), rest, `Biome lists again: ${p.name}`);
+          fillSheet();
+        } else if (b.classList.contains('start-swarm') && p) startSwarm(p);
+        else if (b.classList.contains('end-swarm')) {
+          const sw = camp.get('swarms', b.dataset.id);
+          await camp.put('swarms', { ...sw, active: false }, `Swarm ended: ${sw.species} on ${p?.name || ''}`);
+          fillSheet(); renderResults();
+        } else if (b.classList.contains('toggle-hidden') && p) {
+          const hidden = isHidden(p.id);
+          await camp.move(hidden ? 'gm_locations' : 'locations', hidden ? 'locations' : 'gm_locations', p.id, `${hidden ? 'Revealed' : 'Hid'} ${p.name}`);
+          toast(hidden ? `${p.name} is now visible to players.` : `${p.name} is hidden from players.`);
+          fillSheet(); renderResults();
+        } else if (b.classList.contains('delete-place') && p) {
+          const links = places().filter(r => (r.route?.ends || []).includes(p.id) || (r.rail?.stops || []).includes(p.id));
+          const extra = links.length ? ` ${links.length} route${links.length > 1 ? 's' : ''} or line${links.length > 1 ? 's' : ''} end here and will show "unknown place".` : '';
+          if (!await confirmBox(`Delete ${p.name}`, `Delete ${p.name}? You can undo this from the History screen.${extra}`, { yes: 'Delete', danger: true })) return;
+          await camp.del(collOf(p.id), p.id, `Deleted ${p.name}`);
+          if (camp.get('gm_notes', p.id)) await camp.del('gm_notes', p.id, `Deleted GM notes: ${p.name}`);
+          openSheet.close(); renderResults();
+        } else if (b.classList.contains('delete-biome')) {
+          const bm = camp.get('biomes', openSheet.id);
+          const n = places().filter(x => x.biomeId === bm.id).length;
+          if (!await confirmBox(`Delete ${bm.name}`, `Delete the ${bm.name} biome?${n ? ` ${n} place${n > 1 ? 's use' : ' uses'} it and will have no biome.` : ''} You can undo this from the History screen.`, { yes: 'Delete', danger: true })) return;
+          await camp.del('biomes', bm.id, `Deleted biome ${bm.name}`);
+          openSheet.close(); renderResults();
+        } else if (b.classList.contains('delete-region')) {
+          const r = camp.get('regions', openSheet.id);
+          const n = biomes().filter(x => x.regionId === r.id).length;
+          if (!await confirmBox(`Delete ${r.name}`, `Delete the ${r.name} region?${n ? ` Its ${n} biomes are kept, with no region.` : ''}`, { yes: 'Delete', danger: true })) return;
+          await camp.del('regions', r.id, `Deleted region ${r.name}`);
+          openSheet.close(); render();
+        }
+      } catch (err) { console.error(err); toast(err.message || String(err), { error: true }); }
+    });
+  }
+
+  function startSwarm(p) {
+    const m = modal(`Swarm on ${p.name}`, `<form class="form">
+      <label>Pokemon <input name="species" list="dex-names" required autocomplete="off"></label>
+      <label>When it started <input name="started" placeholder="In-game date, e.g. Sat 7 Sep 1996"></label>
+      <label>Note <input name="note" maxlength="160" placeholder="Optional"></label>
+      <p class="muted small">A swarm lasts about a week (Rules/12). While it's on, encounters on this route are the swarming Pokemon.</p>
+      <p class="neg err" role="alert"></p>
+      <div class="row end"><button class="primary">Start swarm</button></div></form>`);
+    m.el.querySelector('form').onsubmit = async e => {
+      e.preventDefault();
+      const f = new FormData(e.target);
+      const name = f.get('species').trim();
+      const entry = dex.get(name) || [...dex.values()].find(d => d.name.toLowerCase() === name.toLowerCase());
+      if (!entry) { e.target.querySelector('.err').textContent = `${name} isn't in this campaign's dex.`; return; }
+      await camp.put('swarms', { id: newId(), routeId: p.id, species: entry.name, started: f.get('started').trim(), note: f.get('note').trim(), active: true }, `Swarm: ${entry.name} on ${p.name}`);
+      m.close(); fillSheet(); renderResults();
+    };
+  }
+
+  function addMenu() {
+    const m = modal('Add', `<div class="add-grid">
+      ${[['city', 'City'], ['town', 'Town'], ['poi', 'Point of interest'], ['daycare', 'Day care'], ['hideout', 'Villain hideout'], ['route', 'Route'], ['rail', 'Railway'], ['ferry', 'Ferry lane']]
+        .map(([k, l]) => `<button data-k="${k}">${l}</button>`).join('')}
+      <button data-k="biome">Biome</button><button data-k="region">Region</button></div>`);
+    m.el.addEventListener('click', e => {
+      const k = e.target.closest('button[data-k]')?.dataset.k;
+      if (!k) return;
+      m.close();
+      if (k === 'region') sheet('region', null);
+      else if (k === 'biome') sheet('biome', null, true);
+      else { sheet('place', null, true); openSheet.newKind = k; fillSheet(); }
+    });
+  }
+
+  // ---------------------------------------------------------------- list events
+  root.addEventListener('click', e => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    if (b.dataset.g) { state.group = b.dataset.g; render(); }
+    else if (b.classList.contains('open-place')) sheet('place', b.dataset.id);
+    else if (b.classList.contains('open-biome')) sheet('biome', b.dataset.id);
+    else if (b.classList.contains('edit-region')) sheet('region', b.dataset.id);
+    else if (b.classList.contains('add')) addMenu();
+  });
+  let timer;
+  root.addEventListener('input', e => {
+    if (e.target.classList.contains('q')) { clearTimeout(timer); timer = setTimeout(() => { state.q = e.target.value; renderResults(); }, 120); }
+  });
+  root.addEventListener('change', e => {
+    if (e.target.classList.contains('reg')) { state.region = e.target.value; renderResults(); }
+    if (e.target.classList.contains('show-hidden')) { state.showHidden = e.target.checked; renderResults(); }
+  });
+
+  // the dex for the species boxes
+  const loadNames = () => loadDex(camp, setting).then(d => {
+    dex = d;
+    let dl = document.getElementById('dex-names');
+    if (!dl) { dl = document.createElement('datalist'); dl.id = 'dex-names'; document.body.append(dl); }
+    dl.innerHTML = [...d.keys()].sort().map(n => `<option value="${esc(n)}">`).join('');
+  }).catch(err => toast(`Couldn't load the dex: ${err.message}`, { error: true }));
+  loadNames();
+
+  render();
+  const watched = new Set(['regions', 'biomes', 'locations', 'gm_locations', 'gm_notes', 'swarms', 'meta']);
+  return {
+    update(coll) {
+      if (coll === 'rules') { loadNames(); return; }
+      if (!watched.has(coll)) return;
+      if (coll === 'regions') render(); else renderResults();
+      fillSheet({ remote: true });
+    },
+    unmount() { openSheet?.close(); },
+  };
+}

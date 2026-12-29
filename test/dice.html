@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Dice tests</title>
+<style>body{font:14px system-ui;padding:1rem} .ok{color:#2f7a3d} .bad{color:#a3302a;font-weight:700}</style></head>
+<body><h1>Dice tests</h1><ol id="out"></ol><p id="sum"></p>
+<script type="module">
+import { parse, roll, rerollDie, formatExpr, formatResult, DiceError } from '../js/dice.js';
+const out = document.getElementById('out');
+let pass = 0, fail = 0;
+const t = (name, fn) => { try { fn(); pass++; out.insertAdjacentHTML('beforeend', `<li class="ok">${name}</li>`); }
+  catch (e) { fail++; out.insertAdjacentHTML('beforeend', `<li class="bad">${name}: ${e.message}</li>`); } };
+const eq = (a, b, m = '') => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${m} expected ${JSON.stringify(b)}, got ${JSON.stringify(a)}`); };
+// rng that returns a fixed sequence of faces for a die of `sides`
+const faces = (sides, list) => { let i = 0; return () => (list[i++] - 1 + 0.5) / sides; };
+
+t('parses a stat die with bonus and advantage', () => {
+  const p = parse('d8! + 2 + adv');
+  eq(p.map(x => x.kind), ['die', 'flat', 'adv']);
+  eq(p[0].explode, true); eq(p[0].sides, 8); eq(p[1].value, 2);
+});
+t('dis is always subtracted', () => { eq(parse('d6 + dis')[1].sign, -1); eq(parse('d6 - dis')[1].sign, -1); });
+t('counts on dice, adv and dis', () => { const p = parse('2d6 + 3adv - 2dis'); eq(p[0].count, 2); eq(p[1].count, 3); eq(p[2].count, 2); });
+t('the unicode minus sign works', () => eq(parse('d20 − 1')[1].sign, -1));
+t('rejects junk with a readable error', () => {
+  let err; try { parse('d8 + banana'); } catch (e) { err = e; }
+  if (!(err instanceof DiceError)) throw new Error('no DiceError');
+});
+t('rejects d1 and empty input', () => {
+  for (const s of ['d1', '', '0d6']) { let ok = false; try { parse(s); } catch (e) { ok = e instanceof DiceError; } if (!ok) throw new Error(s); }
+});
+t('an exploding die keeps rolling on its maximum', () => {
+  const r = roll('d6!', faces(6, [6, 6, 2]));
+  eq(r.terms[0].dice[0].chain, [6, 6, 2]); eq(r.total, 14);
+});
+t('a plain die does not explode', () => {
+  const r = roll('d6', faces(6, [6, 6]));
+  eq(r.terms[0].dice[0].chain, [6]); eq(r.total, 6);
+});
+t('advantage is an exploding d4 that adds', () => {
+  // d8! rolls 3, adv rolls 4 then 1
+  const seq = [3 / 8 - 0.01, 4 / 4 - 0.01, 1 / 4 - 0.01]; let i = 0;
+  const r = roll('d8! + adv', () => seq[i++]);
+  eq(r.terms[1].dice[0].chain, [4, 1]); eq(r.total, 3 + 5);
+});
+t('disadvantage subtracts, and both are rolled', () => {
+  const seq = [5 / 8 - 0.01, 2 / 4 - 0.01, 3 / 4 - 0.01]; let i = 0;
+  const r = roll('d8! + adv + dis', () => seq[i++]);
+  eq(r.total, 5 + 2 - 3);
+});
+t('flat bonus and negative terms add up', () => { const r = roll('d4 + 3 - 1', faces(4, [2])); eq(r.total, 4); });
+t('explosions stop at the safety cap', () => { const r = roll('d6!', () => 0.99); eq(r.terms[0].dice[0].chain.length, 101); });
+t('honour reroll replaces one die and the total', () => {
+  const r = roll('2d6 + 1', faces(6, [1, 4]));
+  const n = rerollDie(r, 0, 0, faces(6, [5]));
+  eq(n.terms[0].dice[0].chain, [5]); eq(n.terms[0].dice[0].rerolled, true); eq(n.total, 5 + 4 + 1);
+  eq(r.total, 1 + 4 + 1, 'original untouched:');
+});
+t('advantage dice cannot be rerolled', () => {
+  const r = roll('d8 + adv', () => 0.3);
+  let ok = false; try { rerollDie(r, 1, 0); } catch (e) { ok = e instanceof DiceError; }
+  if (!ok) throw new Error('rerolled an advantage die');
+});
+t('formats the expression back', () => eq(formatExpr(parse('d8!+2+2adv-dis')), 'd8! + 2 + 2adv − dis'));
+t('formats a result', () => eq(formatResult(roll('d6! + 1', faces(6, [6, 3]))), 'd6! [6→3] + 1 = 10'));
+t('d20 averages about 10.5 over many rolls', () => {
+  let s = 0; const n = 20000; for (let i = 0; i < n; i++) s += roll('d20').total;
+  const avg = s / n; if (avg < 10.2 || avg > 10.8) throw new Error('average ' + avg);
+});
+document.getElementById('sum').innerHTML = `<strong class="${fail ? 'bad' : 'ok'}">${pass} passed, ${fail} failed</strong>`;
+document.title = fail ? `FAIL ${fail}` : `PASS ${pass}`;
+</script></body></html>

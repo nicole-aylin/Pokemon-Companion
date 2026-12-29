@@ -1,0 +1,230 @@
+// Storage back ends. Both give the same interface, so the rest of the app doesn't care which runs:
+//
+//   me                                   { email, name }
+//   watchCampaigns(cb) -> unsubscribe    cb(list of campaign records the user can open)
+//   createCampaign(meta) -> id
+//   updateCampaign(id, patch)
+//   deleteCampaign(id, collections)      deletes the record and every document in those collections
+//   watch(cid, coll, cb) -> unsubscribe  cb(Map id -> value)
+//   set(cid, coll, id, value)
+//   setMany(cid, coll, values)           values each carry their own id; written together
+//   remove(cid, coll, id)
+//   joinCampaign(cid, code)              adds the signed-in person to a campaign by its invite code
+//   status                               'local' | 'synced' | 'offline'
+//   signOut()                            (Firebase only)
+//
+// A campaign record holds: id, name, region, setting, game, ownerEmail, members (lower-case emails,
+// owner included), archived, created. Inside a campaign every document is stored as one JSON
+// string (Firestore can't hold arrays of arrays), with `by` and `updated` beside it.
+import { FIREBASE_CONFIG } from './firebase-config.js';
+
+// On this computer (localhost), adding ?local to the address runs this-browser-only mode even when
+// Firebase is set up: for testing without signing in. It does nothing on the hosted app.
+const forceLocal = ['localhost', '127.0.0.1'].includes(location.hostname) && new URLSearchParams(location.search).has('local');
+export const firebaseEnabled = !!FIREBASE_CONFIG.apiKey && !forceLocal;
+
+export const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+const clone = v => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
+
+// ---------------------------------------------------------------- this browser only
+// Most collections live in localStorage. localStorage holds only about 5 MB per site, so the
+// big ones (the rules data, about 2 MB a campaign) live in IndexedDB instead.
+const BIG = new Set(['rules']);
+const idb = (() => {
+  let dbp;
+  const db = () => (dbp ||= new Promise((resolve, reject) => {
+    const r = indexedDB.open('utt', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('kv');
+    r.onsuccess = () => resolve(r.result);
+    r.onerror = () => reject(r.error);
+  }));
+  const run = (mode, fn) => db().then(d => new Promise((resolve, reject) => {
+    const tx = d.transaction('kv', mode);
+    const req = fn(tx.objectStore('kv'));
+    tx.oncomplete = () => resolve(req?.result);
+    tx.onerror = () => reject(tx.error);
+  }));
+  return {
+    get: k => run('readonly', st => st.get(k)),
+    put: (k, v) => run('readwrite', st => st.put(v, k)),
+    del: k => run('readwrite', st => st.delete(k)),
+  };
+})();
+
+function localBackend() {
+  const KEY = 'utt:campaigns';
+  const ckey = (cid, coll) => `utt:c:${cid}:${coll}`;
+  const read = k => { try { return JSON.parse(localStorage.getItem(k) || '{}'); } catch { return {}; } };
+  const write = (k, v) => localStorage.setItem(k, JSON.stringify(v));
+  const listeners = new Map(); // key -> Set(cb)
+  const emit = k => (listeners.get(k) || []).forEach(cb => cb());
+  const on = (k, cb) => {
+    if (!listeners.has(k)) listeners.set(k, new Set());
+    listeners.get(k).add(cb);
+    return () => listeners.get(k).delete(cb);
+  };
+  // other tabs of the same browser
+  window.addEventListener('storage', e => { if (e.key) emit(e.key); });
+
+  const me = { email: 'you@this-browser', name: 'You' };
+  return {
+    kind: 'local', status: 'local', me,
+    watchCampaigns(cb) {
+      const fire = () => cb(Object.values(read(KEY)));
+      fire();
+      return on(KEY, fire);
+    },
+    async createCampaign(meta) {
+      const all = read(KEY); const id = newId();
+      all[id] = { ...clone(meta), id, created: Date.now() };
+      write(KEY, all); emit(KEY); return id;
+    },
+    async updateCampaign(id, patch) {
+      const all = read(KEY); if (!all[id]) return;
+      all[id] = { ...all[id], ...clone(patch) }; write(KEY, all); emit(KEY);
+    },
+    async deleteCampaign(id, collections) {
+      for (const c of collections) {
+        if (BIG.has(c)) await idb.del(ckey(id, c)); else localStorage.removeItem(ckey(id, c));
+        emit(ckey(id, c));
+      }
+      const all = read(KEY); delete all[id]; write(KEY, all); emit(KEY);
+    },
+    watch(cid, coll, cb) {
+      const k = ckey(cid, coll);
+      const fire = BIG.has(coll)
+        ? () => idb.get(k).then(v => cb(new Map(Object.entries(v || {}))))
+        : () => cb(new Map(Object.entries(read(k))));
+      fire();
+      return on(k, fire);
+    },
+    async set(cid, coll, id, value) { return this.setMany(cid, coll, [{ ...value, id }]); },
+    async setMany(cid, coll, values) {
+      const k = ckey(cid, coll);
+      const all = BIG.has(coll) ? (await idb.get(k)) || {} : read(k);
+      for (const v of values) all[v.id] = clone(v);
+      if (BIG.has(coll)) await idb.put(k, all); else write(k, all);
+      emit(k);
+    },
+    async remove(cid, coll, id) {
+      const k = ckey(cid, coll);
+      const all = BIG.has(coll) ? (await idb.get(k)) || {} : read(k);
+      delete all[id];
+      if (BIG.has(coll)) await idb.put(k, all); else write(k, all);
+      emit(k);
+    },
+    async joinCampaign() {
+      throw new Error('Invite links work once Firebase is set up. In this-browser-only mode there is no one else to join.');
+    },
+  };
+}
+
+// ---------------------------------------------------------------- Firebase (Spark plan)
+const V = '10.14.1';
+const CDN = `https://www.gstatic.com/firebasejs/${V}/`;
+
+function gate(message, { button = true, error = false } = {}) {
+  let el = document.getElementById('signin-gate');
+  if (!el) {
+    el = document.createElement('div'); el.id = 'signin-gate'; el.className = 'signin-gate';
+    el.innerHTML = `<div class="signin-box"><h1>Tasmere Companion</h1>
+      <p class="signin-msg"></p><button class="primary signin-btn">Sign in with Google</button></div>`;
+    document.body.append(el);
+  }
+  el.querySelector('.signin-msg').textContent = message;
+  el.querySelector('.signin-msg').classList.toggle('neg', error);
+  el.querySelector('.signin-btn').hidden = !button;
+  el.hidden = false;
+  return el;
+}
+
+async function firebaseBackend() {
+  gate('Connecting…', { button: false });
+  const [A, Au, Fs] = await Promise.all([
+    import(CDN + 'firebase-app.js'), import(CDN + 'firebase-auth.js'), import(CDN + 'firebase-firestore.js'),
+  ]);
+  const app = A.initializeApp(FIREBASE_CONFIG);
+  const auth = Au.getAuth(app);
+  await Au.setPersistence(auth, Au.browserLocalPersistence).catch(() => {});
+  try { await Au.getRedirectResult(auth); } catch (e) { console.error(e); }
+
+  const user = await new Promise(resolve => {
+    Au.onAuthStateChanged(auth, u => {
+      if (u) { resolve(u); return; }
+      const el = gate('Sign in with your Google account to open your campaigns.');
+      el.querySelector('.signin-btn').onclick = async () => {
+        const provider = new Au.GoogleAuthProvider();
+        provider.setCustomParameters({ prompt: 'select_account' });
+        try { await Au.signInWithPopup(auth, provider); }
+        catch (e) {
+          if (['auth/popup-blocked', 'auth/operation-not-supported-in-this-environment'].includes(e?.code)) await Au.signInWithRedirect(auth, provider);
+          else if (!['auth/popup-closed-by-user', 'auth/cancelled-popup-request'].includes(e?.code)) gate('Sign-in failed: ' + (e?.message || e), { error: true });
+        }
+      };
+    });
+  });
+  document.getElementById('signin-gate').hidden = true;
+
+  let fs;
+  try { fs = Fs.initializeFirestore(app, { localCache: Fs.persistentLocalCache({ tabManager: Fs.persistentMultipleTabManager() }) }); }
+  catch { fs = Fs.getFirestore(app); }
+
+  const email = user.email.toLowerCase();
+  const me = { email, name: user.displayName || email };
+  const pack = (v) => ({ json: JSON.stringify(v), updated: Date.now(), by: email });
+  const unpack = d => { const x = d.data(); try { return typeof x?.json === 'string' ? JSON.parse(x.json) : x; } catch { return null; } };
+  const cdoc = id => Fs.doc(fs, 'campaigns', id);
+  const ccol = (cid, coll) => Fs.collection(fs, 'campaigns', cid, coll);
+
+  const backend = {
+    kind: 'firebase', status: 'synced', me,
+    signOut: async () => { await Au.signOut(auth); location.reload(); },
+    watchCampaigns(cb) {
+      const q = Fs.query(Fs.collection(fs, 'campaigns'), Fs.where('members', 'array-contains', email));
+      return Fs.onSnapshot(q, { includeMetadataChanges: true }, snap => {
+        backend.status = snap.metadata.fromCache ? 'offline' : 'synced';
+        cb(snap.docs.map(d => ({ ...d.data(), id: d.id })));
+      }, err => { console.error(err); cb([]); });
+    },
+    async createCampaign(meta) {
+      const ref = Fs.doc(Fs.collection(fs, 'campaigns'));
+      await Fs.setDoc(ref, { ...clone(meta), created: Date.now() });
+      return ref.id;
+    },
+    updateCampaign: (id, patch) => Fs.updateDoc(cdoc(id), clone(patch)),
+    async deleteCampaign(id, collections) {
+      for (const c of collections) {
+        const snap = await Fs.getDocs(ccol(id, c));
+        for (let i = 0; i < snap.docs.length; i += 400) {
+          const b = Fs.writeBatch(fs);
+          snap.docs.slice(i, i + 400).forEach(d => b.delete(d.ref));
+          await b.commit();
+        }
+      }
+      await Fs.deleteDoc(cdoc(id));
+    },
+    watch(cid, coll, cb) {
+      return Fs.onSnapshot(ccol(cid, coll), snap => {
+        cb(new Map(snap.docs.map(d => [d.id, unpack(d)])));
+      }, err => { console.warn(coll, err.code); cb(new Map()); });
+    },
+    set: (cid, coll, id, value) => Fs.setDoc(Fs.doc(fs, 'campaigns', cid, coll, id), pack(value)),
+    async setMany(cid, coll, values) {
+      for (let i = 0; i < values.length; i += 400) {
+        const b = Fs.writeBatch(fs);
+        values.slice(i, i + 400).forEach(v => b.set(Fs.doc(fs, 'campaigns', cid, coll, v.id), pack(v)));
+        await b.commit();
+      }
+    },
+    // The rules let anyone signed in add themselves (and only themselves) to `members`, if the
+    // code they send matches the campaign's invite code. They can't read the campaign first.
+    joinCampaign: (cid, code) => Fs.updateDoc(cdoc(cid), { members: Fs.arrayUnion(email), joinCode: code }),
+    remove: (cid, coll, id) => Fs.deleteDoc(Fs.doc(fs, 'campaigns', cid, coll, id)),
+  };
+  return backend;
+}
+
+export async function connect() {
+  if (!firebaseEnabled) return localBackend();
+  return firebaseBackend();
+}

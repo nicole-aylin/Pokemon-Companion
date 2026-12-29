@@ -1,0 +1,59 @@
+rules_version = '2';
+// Paste this into Firebase console → Firestore Database → Rules, then Publish.
+//
+// campaigns/{cid}               the campaign record: name, setting, ownerEmail, members (lower-case emails)
+// campaigns/{cid}/{coll}/{id}   the campaign's data, one collection per kind of thing
+//
+// Who can do what:
+// - Anyone signed in can make a campaign, with themselves as the owner.
+// - Only people in `members` can open a campaign. Only the owner can change its record
+//   (name, people, archive, handing over ownership) or delete it.
+// - Anyone with the campaign's invite link can add themselves to `members` (and nothing else).
+// - Collections named gm_<something> are owner-only (GM notes, hidden places, unheard rumors,
+//   and gm_history, the history of changes to those).
+// - Collections named private_<email> belong to that person. The owner can read them too.
+// - rules (the dex, moves, items...) can be read by every member and changed only by the owner.
+// - rolls and history are append-only: nobody can change or delete an entry, except the owner
+//   deleting the whole campaign.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null && request.auth.token.email_verified == true; }
+    function myEmail() { return request.auth.token.email.lower(); }
+
+    match /campaigns/{cid} {
+      allow read: if signedIn() && myEmail() in resource.data.members;
+      allow create: if signedIn()
+        && request.resource.data.ownerEmail == myEmail()
+        && myEmail() in request.resource.data.members;
+      allow update: if signedIn() && resource.data.ownerEmail == myEmail()
+        && request.resource.data.ownerEmail in request.resource.data.members;
+      // Joining by invite link: someone not yet in the campaign adds their own email, and nothing
+      // else, by sending the campaign's invite code. The owner can turn the code off (set it to "").
+      allow update: if signedIn()
+        && !(myEmail() in resource.data.members)
+        && resource.data.get('inviteCode', '') != ''
+        && request.resource.data.get('joinCode', '') == resource.data.inviteCode
+        && request.resource.data.members == resource.data.members.concat([myEmail()])
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members', 'joinCode']);
+      allow delete: if signedIn() && resource.data.ownerEmail == myEmail();
+
+      match /{coll}/{id} {
+        function camp() { return get(/databases/$(database)/documents/campaigns/$(cid)).data; }
+        function isOwner() { return signedIn() && camp().ownerEmail == myEmail(); }
+        function isMember() { return signedIn() && myEmail() in camp().members; }
+        function gmOnly() { return coll.matches('gm_.*'); }
+        function isPrivate() { return coll.matches('private_.*'); }
+        function mine() { return coll == 'private_' + myEmail(); }
+        function playerMay() { return isMember() && !gmOnly() && (!isPrivate() || mine()); }
+        function appendOnly() { return coll in ['rolls', 'history', 'gm_history']; }
+        function ownerWrites() { return coll in ['rules']; }
+        function playerWrite() { return playerMay() && !ownerWrites(); }
+
+        allow read: if isOwner() || playerMay();
+        allow create: if isOwner() || playerWrite();
+        allow update: if !appendOnly() && (isOwner() || playerWrite());
+        allow delete: if (appendOnly() && isOwner()) || (!appendOnly() && (isOwner() || playerWrite()));
+      }
+    }
+  }
+}

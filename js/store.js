@@ -1,0 +1,258 @@
+// The open campaign: a live cache of its collections, plus writes that record history.
+//
+// Every change made through put() or del() adds an entry to the `history` collection:
+//   { id, coll, docId, before, after, by, at, label, undoOf? }
+// Quick edits to the same document by the same person within HISTORY_MERGE_MS are merged into
+// one entry, so typing in a field doesn't make dozens. History and rolls are append-only (the
+// Firestore rules refuse updates), so nothing in them is ever rewritten after it's saved.
+//
+// Undo writes the entry's `before` value back as a new change, so the undo is in the history too.
+//
+// Collections named gm_<something> are owner-only (firestore.rules). Players never load them, and
+// changes to them are recorded in gm_history, so a GM note never shows up in the shared history.
+import { newId } from './backend.js';
+
+// Shared with every member of the campaign
+// rules: the rules data (dex, moves, items...), loaded by the owner; players can read it, not change it
+export const SHARED = ['rolls', 'history', 'notes', 'rules', 'regions', 'biomes', 'locations', 'swarms', 'meta'];
+// Owner only: hidden places, GM notes on places, and the history of changes to those
+export const GM_ONLY = ['gm_history', 'gm_locations', 'gm_notes'];
+export const COLLECTIONS = [...SHARED, ...GM_ONLY];
+const UNTRACKED = new Set(['rolls', 'history', 'gm_history', 'rules']);   // not recorded change by change
+// What "Copy setup" copies into a new campaign: the world, not the play
+export const SETUP_COLLECTIONS = ['rules', 'regions', 'biomes', 'locations', 'meta', 'gm_locations', 'gm_notes'];
+export const historyCollFor = coll => (coll.startsWith('gm_') ? 'gm_history' : 'history');
+const HISTORY_MERGE_MS = 10000;
+
+// a time that always goes up, so entries made in the same millisecond still sort in order
+let lastAt = 0;
+const stamp = () => (lastAt = Math.max(Date.now(), lastAt + 1));
+
+const clone = v => (v === undefined || v === null ? v ?? null : JSON.parse(JSON.stringify(v)));
+const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+
+export class Campaign {
+  constructor(backend, record) {
+    this.backend = backend;
+    this.record = record;
+    this.id = record.id;
+    this.data = new Map(COLLECTIONS.map(c => [c, new Map()]));
+    this.listeners = new Set();
+    this.unsubs = [];
+    this.pendingHistory = new Map(); // `${coll}/${docId}` -> { entry, timer }
+    this.loaded = new Set();
+  }
+
+  get me() { return this.backend.me; }
+  get isOwner() { return this.record.ownerEmail === this.me.email; }
+
+  /** The collections this person can read: players don't load the owner-only ones. */
+  get readable() { return this.isOwner ? COLLECTIONS : SHARED; }
+
+  open() {
+    for (const c of this.readable) {
+      this.unsubs.push(this.backend.watch(this.id, c, map => {
+        // history entries still in their merge window aren't saved yet: keep them on screen
+        for (const p of this.pendingHistory.values()) if (historyCollFor(p.entry.coll) === c) map.set(p.entry.id, p.entry);
+        this.data.set(c, map); this.loaded.add(c); this.emit(c);
+      }));
+    }
+    this._flushOnLeave = () => this.flushHistory();
+    window.addEventListener('pagehide', this._flushOnLeave);
+    return this;
+  }
+
+  /** Resolves (with this campaign) once every collection has arrived at least once. */
+  whenLoaded() {
+    return new Promise(resolve => {
+      const check = () => { if (this.readable.every(c => this.loaded.has(c))) { off(); resolve(this); } };
+      const off = this.onChange(check);
+      check();
+    });
+  }
+
+  close() {
+    this.flushHistory();
+    this.unsubs.forEach(u => u && u());
+    this.unsubs = [];
+    window.removeEventListener('pagehide', this._flushOnLeave);
+  }
+
+  onChange(cb) { this.listeners.add(cb); return () => this.listeners.delete(cb); }
+  emit(coll) { this.listeners.forEach(cb => cb(coll)); }
+
+  all(coll) { return [...(this.data.get(coll) || new Map()).values()]; }
+  get(coll, id) { return clone(this.data.get(coll)?.get(id)); }
+
+  // ------------------------------------------------------------ writes with history
+  async put(coll, obj, label = '') {
+    if (!obj.id) obj.id = newId();
+    const before = this.get(coll, obj.id) ?? null;
+    const after = clone({ ...obj, updated: Date.now() });
+    this.data.get(coll)?.set(obj.id, after);
+    this.emit(coll);
+    if (!UNTRACKED.has(coll) && !same(stripMeta(before), stripMeta(after))) this.recordHistory(coll, obj.id, before, after, label);
+    await this.backend.set(this.id, coll, obj.id, after);
+    return obj.id;
+  }
+
+  async del(coll, id, label = '') {
+    const before = this.get(coll, id);
+    if (before === null || before === undefined) return;
+    this.data.get(coll)?.delete(id);
+    this.emit(coll);
+    if (!UNTRACKED.has(coll)) this.recordHistory(coll, id, before, null, label || 'Deleted');
+    await this.backend.remove(this.id, coll, id);
+  }
+
+  recordHistory(coll, docId, before, after, label, extra = {}) {
+    const key = `${coll}/${docId}`;
+    const p = this.pendingHistory.get(key);
+    // merge quick edits of the same kind (typing in a field); a different action gets its own entry
+    if (p && !extra.undoOf && !p.entry.undoOf && (p.entry.label || '') === (label || '') && Date.now() - p.entry.at < HISTORY_MERGE_MS) {
+      p.entry.after = clone(after);
+      clearTimeout(p.timer);
+      p.timer = setTimeout(() => this.flushHistory(key), HISTORY_MERGE_MS);
+      return;
+    }
+    if (p) this.flushHistory(key);
+    const entry = { id: newId(), coll, docId, before: clone(before), after: clone(after), by: this.me.email, at: stamp(), label, ...extra };
+    // show it at once; it is saved when the merge window closes
+    const hc = historyCollFor(coll);
+    this.data.get(hc).set(entry.id, entry);
+    this.emit(hc);
+    const timer = setTimeout(() => this.flushHistory(key), extra.undoOf ? 0 : HISTORY_MERGE_MS);
+    this.pendingHistory.set(key, { entry, timer });
+  }
+
+  flushHistory(key) {
+    const keys = key ? [key] : [...this.pendingHistory.keys()];
+    for (const k of keys) {
+      const p = this.pendingHistory.get(k);
+      if (!p) continue;
+      clearTimeout(p.timer);
+      this.pendingHistory.delete(k);
+      this.backend.set(this.id, historyCollFor(p.entry.coll), p.entry.id, p.entry).catch(e => console.error('history', e));
+    }
+  }
+
+  /**
+   * Writes many documents at once (an import or a copied setup), with one history entry for the
+   * lot instead of one each. A bulk entry can't be undone from the history screen.
+   */
+  async putMany(coll, docs, label) {
+    const list = docs.map(d => clone({ ...d, id: d.id || newId(), updated: Date.now() }));
+    for (const d of list) this.data.get(coll)?.set(d.id, d);
+    this.emit(coll);
+    await this.backend.setMany(this.id, coll, list);
+    if (label && (!UNTRACKED.has(coll) || coll === 'rules')) {
+      const entry = { id: newId(), coll, docId: null, before: null, after: null, bulk: list.length,
+        by: this.me.email, at: stamp(), label };
+      const hc = historyCollFor(coll);
+      this.data.get(hc).set(entry.id, entry);
+      this.emit(hc);
+      await this.backend.set(this.id, hc, entry.id, entry);
+    }
+    return list.map(d => d.id);
+  }
+
+  /** Deletes many documents at once, with one history entry for the lot (or none, without a label). */
+  async delMany(coll, ids, label) {
+    for (const id of ids) this.data.get(coll)?.delete(id);
+    this.emit(coll);
+    for (const id of ids) await this.backend.remove(this.id, coll, id);
+    if (label && !UNTRACKED.has(coll)) {
+      const entry = { id: newId(), coll, docId: null, before: null, after: null, bulk: ids.length, by: this.me.email, at: stamp(), label };
+      const hc = historyCollFor(coll);
+      this.data.get(hc).set(entry.id, entry); this.emit(hc);
+      await this.backend.set(this.id, hc, entry.id, entry);
+    }
+  }
+
+  /** Moves a document to another collection, keeping its id (used to hide and reveal places). */
+  async move(fromColl, toColl, id, label) {
+    const doc = this.get(fromColl, id);
+    if (!doc) return;
+    await this.put(toColl, doc, label);
+    await this.del(fromColl, id, label);
+  }
+
+  /** Every history entry this person can see, newest first. */
+  historyEntries() {
+    const all = this.all('history');
+    if (this.isOwner) all.push(...this.all('gm_history'));
+    return all.sort((a, b) => b.at - a.at);
+  }
+
+  // ------------------------------------------------------------ undo
+  canUndo(entry) { return !entry.bulk && (this.isOwner || entry.by === this.me.email); }
+
+  /**
+   * Returns 'done'; 'nothing' if the document is already as it was before this entry; or
+   * 'conflict' if it changed again since, in which case nothing is done (pass force to go ahead).
+   */
+  async undo(entry, { force = false } = {}) {
+    if (!this.canUndo(entry)) throw new Error("Only the campaign owner can undo someone else's change.");
+    const current = this.get(entry.coll, entry.docId) ?? null;
+    if (same(stripMeta(current), stripMeta(entry.before))) return 'nothing';
+    if (!force &&!same(stripMeta(current), stripMeta(entry.after))) return 'conflict';
+    this.flushHistory(`${entry.coll}/${entry.docId}`);
+    const label = `Undo: ${entry.label || describe(entry)}`;
+    if (entry.before === null) {
+      this.data.get(entry.coll)?.delete(entry.docId);
+      this.recordHistory(entry.coll, entry.docId, current, null, label, { undoOf: entry.id });
+      await this.backend.remove(this.id, entry.coll, entry.docId);
+    } else {
+      const restored = clone({ ...entry.before, updated: Date.now() });
+      this.data.get(entry.coll)?.set(entry.docId, restored);
+      this.recordHistory(entry.coll, entry.docId, current, restored, label, { undoOf: entry.id });
+      await this.backend.set(this.id, entry.coll, entry.docId, restored);
+    }
+    this.emit(entry.coll);
+    return 'done';
+  }
+
+  // ------------------------------------------------------------ rolls (append-only)
+  async addRoll(roll) {
+    const r = { ...clone(roll), id: newId(), by: this.me.email, byName: this.me.name, at: stamp() };
+    this.data.get('rolls').set(r.id, r);
+    this.emit('rolls');
+    await this.backend.set(this.id, 'rolls', r.id, r);
+    return r;
+  }
+
+  // ------------------------------------------------------------ backup
+  exportJSON() {
+    this.flushHistory();
+    const collections = {};
+    for (const c of this.readable) collections[c] = this.all(c);
+    const { id, ...record } = this.record;
+    return { app: 'tasmere-companion', version: 1, exported: new Date().toISOString(), campaign: record, collections };
+  }
+}
+
+function stripMeta(v) {
+  if (!v || typeof v !== 'object') return v;
+  const { updated, ...rest } = v;
+  return rest;
+}
+
+export function describe(entry) {
+  const what = entry.coll.replace(/s$/, '');
+  if (entry.before === null) return `Added ${what}`;
+  if (entry.after === null) return `Deleted ${what}`;
+  return `Changed ${what}`;
+}
+
+/** Writes a backup's collections into an (empty) campaign. */
+export async function importCollections(backend, cid, backup, onProgress) {
+  const cols = backup.collections || {};
+  const total = Object.values(cols).reduce((n, list) => n + list.length, 0);
+  let done = 0;
+  for (const [c, list] of Object.entries(cols)) {
+    if (!COLLECTIONS.includes(c)) continue;
+    await backend.setMany(cid, c, list.map(d => ({ ...d, id: d.id || newId() })));
+    done += list.length;
+    onProgress?.(done, total);
+  }
+}

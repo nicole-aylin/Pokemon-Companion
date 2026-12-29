@@ -1,0 +1,88 @@
+# Tasmere Companion: setup
+
+The app is plain HTML and JavaScript, with no build step. It runs in two modes:
+
+- **This browser only.** This is the mode until Firebase is set up. Campaigns are saved in the browser's local storage, so nobody else can see them. It's good for solo play and for trying the app out.
+- **Shared.** Once `js/firebase-config.js` has your Firebase settings, players sign in with Google and see each campaign in real time. Everything fits in Firebase's free **Spark** plan: sign-in and Firestore only, with no file storage and no Cloud Functions.
+
+## Run it on this computer
+
+```powershell
+python app/tools/serve.py
+```
+
+Then open http://127.0.0.1:8765. Once Firebase is set up, the app asks you to sign in. To test without signing in, open http://localhost:8765/?local instead: on this computer only, `?local` runs the app in this-browser-only mode. Use this script, not `python -m http.server`: on many Windows PCs Python's built-in server sends `.js` files as plain text, and the browser won't run them.
+
+## The rules data
+
+The app's website carries no rules data, not even the names. The dex, moves, abilities, items, archetypes and apps are kept inside each campaign, where only its members can read them and only the owner can change them.
+
+To make the file, run:
+
+```powershell
+python app/tools/build_data.py
+```
+
+This reads every table in `Rules/Data/` and writes `App-Import/rules-data.json` (about 2 MB). The script checks every table first and writes nothing if a table is broken. It tells you the file, section and row to fix. Sections whose heading says "GM-only" are left out, because every member of a campaign can read the data.
+
+To load it into a campaign, pick the file on the **Setting** step of **New campaign**, or use **Load rules data…** on the campaign's card, or use the Rules screen of a campaign that has none yet. Each campaign card shows when its rules data was built. After you change a rules file, run the script again and load the new file into each campaign that should have the change. **Copy setup** copies the rules data too.
+
+`App-Import/` is outside `app/`, so neither file in it is ever published with the app.
+
+## Build the Tasmere region import
+
+The first Tasmere campaign imports its towns, routes, places and biomes from one file:
+
+```powershell
+python app/tools/build_region.py
+```
+
+This reads `Setting/Region-Gazetteer.md`, `Setting/Biome-Encounters.md`, `Setting/Nearby-Locations.md` and the route, railway and ferry lists in `Setting/build_region_map.py`. It writes `App-Import/tasmere-region.json`. Rerun it after you change any of those files.
+
+The file holds GM-only material (real-world bases, hooks, hideouts, hidden places), so it's written outside `app/` and never published. In the app, pick it on the **Region** step of **New campaign**. Places the player map hides, and all villain hideouts, start hidden from players. Each place's "Based on" note, hooks and GM notes go to the owner-only GM notes.
+
+The Huonwood–Laurelbourne ferry that `build_region_map.py` draws is left out, because this campaign has no Huonwood ferry.
+
+## Turn on sharing (Firebase, free Spark plan)
+
+1. Go to https://console.firebase.google.com and click **Add project**. You can leave Google Analytics off.
+2. In **Build → Authentication → Sign-in method**, turn on **Google**.
+3. In **Build → Firestore Database**, click **Create database**. Choose a location near you and start in **production mode**.
+4. In **Firestore → Rules**, paste the whole of `app/firestore.rules` and click **Publish**. Do this again whenever `firestore.rules` changes.
+5. In **Project settings → Your apps**, add a **Web app**. You don't need Firebase Hosting. Copy the `firebaseConfig` values into `app/js/firebase-config.js`. Paste only the values between the braces, and keep the file's `export const FIREBASE_CONFIG =` line: the app can't read the console's `const firebaseConfig =` form.
+6. In **Authentication → Settings → Authorized domains**, add the domain the app will be hosted on (for example `yourname.github.io`). `localhost` is already listed.
+
+The config values aren't secret: anyone can see them in a web page. Access is controlled by sign-in and the rules:
+
+- Only people in a campaign's **People** list can open it, and only the owner can change that list.
+- Collections whose names start with `gm_` are owner-only.
+- `private_<email>` collections belong to that player, and the owner can read them too.
+- Rolls and history can't be edited or deleted.
+
+Local-mode campaigns don't move to Firebase on their own. To bring one across, download a backup in local mode, then use **Restore from backup** after signing in.
+
+## Hosting
+
+Node isn't installed on this PC, so the Firebase CLI isn't available. GitHub Pages works well, as it does for the Traveller app: publish the `app/` folder as a static site. Hosting hasn't been set up yet.
+
+## Backups
+
+**Download backup** on a campaign card saves everything in it as one JSON file. **Restore from backup** always makes a new campaign and never overwrites one. Download a backup about once a week.
+
+## Files
+
+| Path | What it is |
+| --- | --- |
+| `index.html`, `css/app.css` | Page and styles (phone first; bottom tabs under 720px wide) |
+| `js/app.js` | Shell: sign-in, campaign list, routing between views |
+| `js/backend.js` | Storage: this-browser-only and Firebase, with the same interface |
+| `js/store.js` | The open campaign: live data, history, undo, backup |
+| `js/dice.js` | Dice rules: exploding dice, Advantage and Disadvantage, Honour rerolls |
+| `js/rules.js` | Loads the rules data into a campaign, and searches it |
+| `js/region.js` | Region builder rules: the campaign's dex, wild Pokemon markers and checks, region import |
+| `js/views/*.js` | One file per screen |
+| `tools/build_data.py` | Turns `Rules/Data/*.md` tables into `App-Import/rules-data.json` |
+| `tools/build_region.py` | Builds the Tasmere region import (`App-Import/tasmere-region.json`) |
+| `tools/serve.py` | Local test server |
+| `test/dice.html` | Dice tests: open http://127.0.0.1:8765/test/dice.html |
+| `firestore.rules` | Firestore security rules to paste into the console |

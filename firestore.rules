@@ -18,6 +18,7 @@ rules_version = '2';
 //   hand their own Pokemon to another player's trainer (a trade): the change may set a new owner.
 // - marts, stock and trades (feature 5 and 36) are shared like the region: any member can write.
 //   So are threads, npcs and countdowns (features 15, 16, 30); their hidden ones are in gm_ collections.
+//   So is encounters (features 7 and 13). These need no rule of their own.
 //   gm_stock (hidden towns' marts) is owner-only, as every gm_ collection is.
 // - rolls, history and ledger (the inventory ledger) are append-only: nobody can change or delete an entry, except the owner
 //   deleting the whole campaign.

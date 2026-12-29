@@ -1,5 +1,5 @@
 // App shell: connects storage, keeps the campaign list, opens the current campaign and shows
-// one view at a time. The view is the URL hash (#campaigns, #team, #calendar, #notes, #dice, #oracle, #story, #marts, #trades, #lookup, #history…).
+// one view at a time. The view is the URL hash (#campaigns, #team, #calendar, #notes, #dice, #oracle, #story, #encounters, #marts, #trades, #lookup, #history…).
 //
 // Each view module exports mount(root, ctx) and returns { update(coll), unmount() }.
 // update() is called when the open campaign's data changes, so a view can redraw only what it
@@ -20,7 +20,9 @@ import * as martsView from './views/marts.js';
 import * as tradesView from './views/trades.js';
 import * as oracleView from './views/oracle.js';
 import * as storyView from './views/story.js';
+import * as encountersView from './views/encounters.js';
 import { settleMine } from './trades.js';
+import { secureLists } from './region.js';
 import { toast } from './ui.js';
 
 const VIEWS = {
@@ -30,6 +32,7 @@ const VIEWS = {
   dice: { label: 'Dice', icon: '⚄', mod: diceView, needsCampaign: true },
   oracle: { label: 'Oracle', icon: '◎', mod: oracleView, needsCampaign: true },
   story: { label: 'Story', icon: '⚑', mod: storyView, needsCampaign: true },
+  encounters: { label: 'Wild', icon: '❦', mod: encountersView, needsCampaign: true },
   calendar: { label: 'Calendar', icon: '▦', mod: calendarView, needsCampaign: true },
   notes: { label: 'Notes', icon: '✎', mod: notesView, needsCampaign: true },
   region: { label: 'Region', icon: '⌖', mod: regionView, needsCampaign: true },
@@ -85,6 +88,23 @@ function openCampaign(id, { quiet = false, view = 'team' } = {}) {
     const settle = () => { if (ctx.campaign === camp) settleMine(camp).catch(e => console.error('trade', e)); };
     settle();
     camp.onChange(coll => { if (coll === 'trades') settle(); });
+    // wild Pokemon lists are the GM's: move any still on players' records into gm_lists
+    if (camp.isOwner) {
+      let busy = false, again = false, t;
+      const secure = async () => {
+        if (busy) { again = true; return; }
+        busy = true;
+        try {
+          const n = await secureLists(camp);
+          if (n) toast(`${n} wild Pokemon list${n > 1 ? 's are' : ' is'} now hidden from players. Reveal Pokemon one by one on the Region screen.`);
+        } catch (e) { console.error('lists', e); }
+        busy = false;
+        if (again) { again = false; secure(); }
+      };
+      secure();
+      // an undo or a copied setup can put a full list back on a shared record
+      camp.onChange(coll => { if (['biomes', 'locations', 'gm_locations', 'history'].includes(coll)) { clearTimeout(t); t = setTimeout(secure, 400); } });
+    }
   });
   localStorage.setItem(CURRENT, id);
   renderHeader();

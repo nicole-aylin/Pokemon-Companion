@@ -2,7 +2,8 @@
 
     python app/tools/build_data.py          (from the PokemonTTRPG folder, or anywhere)
 
-Reads every table in Rules/Data/*.md and writes App-Import/rules-data.json. Rules files are the
+Reads every table in Rules/Data/*.md, plus the RPG Sage roll tables in RPG-Sage-Macros/Encounters.md
+and Item-Tables.md (the encounter and loot generators), and writes App-Import/rules-data.json. Rules files are the
 source of truth: this script never edits them.
 
 The rules data is NOT published with the app: the website carries no rules tables, not even the
@@ -49,6 +50,15 @@ FILES = {
     "TM-Dex.md": "pokemon-tasmere",
 }
 SKIP_SECTION = re.compile(r"GM[- ]only", re.I)
+
+# RPG Sage roll tables (the encounter generator and loot, features 7 and 19). Each list macro,
+# such as  dice="[1-5 A local common pokemon\n6-7 ...]", becomes one table with the columns
+# Result, Roll and Table, so the lookup screen finds a result by its name. Macros that are a
+# formula rather than a list (encounterCheck, swarm, PokemonGeneration...) are left out: the app
+# does those itself.
+SAGE = ROOT / "RPG-Sage-Macros"
+SAGE_FILES = ["Encounters.md", "Item-Tables.md"]
+SAGE_STEM, SAGE_KIND = "sage-tables", "table"
 
 
 class TableError(Exception):
@@ -128,6 +138,48 @@ def parse_file(path: Path) -> dict:
     return {"source": str(path.relative_to(ROOT)).replace("\\", "/"), "title": title, "tables": tables}
 
 
+MACRO = re.compile(r'sage! macro set name="([^"]+)"[^\n]*?dice="\[(.*?)\]"\s*-y', re.S)
+SAGE_ROW = re.compile(r"^(\d+)(?:-(\d+))?\s+(.+)$")
+
+
+def parse_sage(paths: list[Path]) -> dict:
+    """Reads the list macros of RPG Sage files into tables. Raises TableError on a broken table:
+    a line that isn't "N text" or "N-M text", or numbers that skip or overlap."""
+    tables, sources, names = [], [], {}
+    for path in paths:
+        rel = str(path.relative_to(ROOT)).replace("\\", "/")
+        sources.append(rel)
+        text = path.read_text(encoding="utf-8")
+        for m in MACRO.finditer(text):
+            name, body = m.group(1), m.group(2)
+            lines = [ln.strip() for ln in body.split("\n") if ln.strip()]
+            # a formula macro: "[xl 1d100 ...]", "[1d4 = 4]", several bracket groups, or `labels`
+            if not lines or "][" in body or "`" in body or not SAGE_ROW.match(lines[0]):
+                continue
+            line_no = text[: m.start()].count("\n") + 1
+            if name.lower() in names:
+                raise TableError(f"{rel} line {line_no}: the table {name} is also in {names[name.lower()]}.")
+            names[name.lower()] = rel
+            rows, expect = [], 1
+            for ln in lines:
+                r = SAGE_ROW.match(ln)
+                if not r:
+                    raise TableError(f"{rel}, table {name} (line {line_no}): \"{ln[:80]}\" isn't \"N result\" or \"N-M result\".")
+                lo, hi = int(r.group(1)), int(r.group(2) or r.group(1))
+                if lo != expect or hi < lo:
+                    raise TableError(f"{rel}, table {name} (line {line_no}): \"{ln[:80]}\" should start at {expect}.")
+                expect = hi + 1
+                rows.append({"Result": r.group(3).strip(), "Roll": f"{lo}" if lo == hi else f"{lo}-{hi}", "Table": name})
+            tables.append({"section": name, "columns": ["Result", "Roll", "Table"], "rows": rows})
+    # every "roll X" must name a table that exists
+    for t in tables:
+        for row in t["rows"]:
+            ref = re.search(r"roll (\w+)\s*$", row["Result"])
+            if ref and ref.group(1).lower() not in names:
+                raise TableError(f"Table {t['section']}: \"{row['Result']}\" names a table that isn't in {', '.join(sources)}.")
+    return {"source": ", ".join(sources), "title": "Roll tables (RPG Sage)", "tables": tables}
+
+
 def check(name: str, data: dict) -> list[str]:
     """Checks beyond the table shape. Returns a list of problems."""
     problems = []
@@ -161,6 +213,14 @@ def main() -> int:
             continue
         problems += check(name, data)
         built[name] = data
+    missing = [f for f in SAGE_FILES if not (SAGE / f).exists()]
+    if missing:
+        problems += [f"Missing file: RPG-Sage-Macros/{f}" for f in missing]
+    else:
+        try:
+            built[SAGE_STEM] = parse_sage([SAGE / f for f in SAGE_FILES])
+        except TableError as e:
+            problems.append(str(e))
     if problems:
         print("Nothing was written. Fix these first:\n")
         for p in problems:
@@ -171,7 +231,7 @@ def main() -> int:
     built_on = date.today().isoformat()
     files, parts = [], []
     for name, data in built.items():
-        kind, stem = FILES[name], Path(name).stem.lower()
+        kind, stem = (SAGE_KIND, SAGE_STEM) if name == SAGE_STEM else (FILES[name], Path(name).stem.lower())
         rows = sum(len(t["rows"]) for t in data["tables"])
         meta = {"file": stem, "kind": kind, "title": data["title"], "source": data["source"]}
         # split into parts by size, a table's rows at a time

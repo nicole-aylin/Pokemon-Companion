@@ -1,4 +1,4 @@
-// Rules reference data: the dex, moves, abilities, items, archetypes and apps.
+// Rules reference data: the dex, moves, abilities, items, archetypes, apps and the Sage roll tables.
 //
 // None of it is published with the app. tools/build_data.py turns Rules/Data/*.md into
 // App-Import/rules-data.json, and the campaign owner loads that file into each campaign
@@ -17,10 +17,11 @@ export const KINDS = {
   archetype: { label: 'Archetype' },
   app: { label: 'App' },
   definition: { label: 'Definition' },
+  table: { label: 'Table' },   // the RPG Sage roll tables (encounters and loot), one row per result
 };
 
 // Filter chips on the lookup screen, by label
-export const FILTERS = ['Pokemon', 'Move', 'Ability', 'Item', 'Archetype', 'App', 'Definition'];
+export const FILTERS = ['Pokemon', 'Move', 'Ability', 'Item', 'Archetype', 'App', 'Definition', 'Table'];
 
 export class NoRulesError extends Error {
   constructor() { super("This campaign has no rules data yet."); }

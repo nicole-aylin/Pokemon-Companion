@@ -9,9 +9,15 @@
 //   gm_notes/{id}      the GM-only part of a place, under the same id as the place
 //   swarms/{id}        { routeId, species, started, ends, note, active }
 //   meta/restricted    { list: [{ species, foundOnly, why, biomeIds, placedByGM }] }
+//   gm_lists/{id}      { lists } the full wild list of the biome or place with the same id
 //
 // A wild Pokemon list is { common: [6 slots], uncommon: [6], rare: [6] }, one slot per d6 row.
-// A slot is null (empty: the generator rerolls it) or { species, marks }.
+// A slot is null (empty: the generator rerolls it) or { species, marks, visible }.
+//
+// Wild lists are the GM's: the full list is in gm_lists, which players can't read, and only the
+// owner changes it. The biome or place keeps a players' copy in its own `lists` (publicLists):
+// a slot the GM has made visible shows its species, and any other filled slot is { hidden: true }
+// ("a Pokemon lives here"). Every filled slot starts hidden.
 import { load as loadRules } from './rules.js';
 import { newId } from './backend.js';
 
@@ -77,12 +83,93 @@ export function checkSlot(dex, restricted, species, column, biomeId) {
   return { ok: true, slot: { species: entry.name, marks }, warning };
 }
 
-/** The lists a route actually uses: an active swarm, else its own lists, else its biome's. */
-export function effectiveLists(route, biomes, swarms) {
+/**
+ * The lists a route actually uses: an active swarm, else its own lists, else its biome's.
+ * `full(id)` gives the GM's full list of a biome or place (fullOf), else the players' copy is used.
+ */
+export function effectiveLists(route, biomes, swarms, full = () => null) {
   const swarm = swarms.find(s => s.routeId === route.id && s.active);
-  if (route.lists) return { lists: route.lists, source: 'route', swarm };
+  if (route.lists) return { lists: full(route.id) || route.lists, source: 'route', swarm };
   const biome = biomes.find(b => b.id === route.biomeId);
-  return { lists: biome?.lists || null, source: biome ? 'biome' : 'none', biome, swarm };
+  return { lists: biome ? full(biome.id) || biome.lists || null : null, source: biome ? 'biome' : 'none', biome, swarm };
+}
+
+// ------------------------------------------------------------------ GM-only lists
+/** The players' copy of a full list: visible slots by name, other filled slots { hidden: true }. */
+export function publicLists(full) {
+  if (!full) return null;
+  return Object.fromEntries(COLUMNS.map(([c]) => [c, Array.from({ length: 6 }, (_, i) => {
+    const s = full[c]?.[i];
+    if (!s || (!s.species && !s.hidden)) return null;
+    return s.visible && s.species ? { species: s.species, marks: s.marks || '', visible: true } : { hidden: true };
+  })]));
+}
+
+/** A function id → the full list of that biome or place, for the owner; null for players. */
+export const fullOf = camp => id => (camp.isOwner ? camp.get('gm_lists', id)?.lists || null : null);
+
+/** How many filled slots a list has, and how many of them players can see. */
+export function listCounts(lists) {
+  const slots = COLUMNS.flatMap(([c]) => lists?.[c] || []).filter(s => s && (s.species || s.hidden));
+  return { filled: slots.length, visible: slots.filter(s => s.visible).length };
+}
+
+/**
+ * Saves a biome's or place's full list (owner only): the full list in gm_lists, the players' copy
+ * on the record itself. `coll` is where the record lives (biomes, locations or gm_locations).
+ * `label` goes in the owner's history and may name hidden Pokemon; the shared history gets
+ * `publicLabel`, which must not.
+ */
+export async function saveLists(camp, coll, doc, lists, label, publicLabel = `Wild Pokemon: ${doc.name}`) {
+  await camp.put('gm_lists', { id: doc.id, lists }, label);
+  await camp.put(coll, { ...doc, lists: publicLists(lists) }, coll === 'gm_locations' ? label : publicLabel);
+}
+
+/** Drops a place's own list (it goes back to its biome's). */
+export async function dropLists(camp, coll, doc, label) {
+  const { lists, ...rest } = doc;
+  await camp.put(coll, rest, label);
+  if (camp.get('gm_lists', doc.id)) await camp.del('gm_lists', doc.id, label);
+}
+
+/** True if a list on a record names a Pokemon players aren't meant to see. */
+export const leaks = lists => !!lists && COLUMNS.some(([c]) => (lists[c] || []).some(s => s?.species && !s.visible));
+
+const LIST_COLLS = ['biomes', 'locations', 'gm_locations'];
+
+/**
+ * Moves wild lists that name hidden Pokemon on the record itself (campaigns from before 29 Dec
+ * 2026, a copied setup, an undo from the History screen) into gm_lists, keeping what was visible,
+ * and leaves the players' copy on the record. Shared history entries that hold such lists move to
+ * the owner's gm_history. Owner only; runs when the owner opens the campaign and after changes to
+ * places and biomes. Returns how many lists moved.
+ */
+export async function secureLists(camp) {
+  if (!camp.isOwner) return 0;
+  // old history entries with full lists: players can read `history`, so they go to gm_history
+  const shared = camp.all('history').filter(h => ['biomes', 'locations'].includes(h.coll) && (leaks(h.before?.lists) || leaks(h.after?.lists)));
+  if (shared.length) {
+    camp.flushHistory?.();
+    for (const h of shared) { await camp.put('gm_history', h); await camp.del('history', h.id); }
+  }
+  const gm = [], byColl = { biomes: [], locations: [], gm_locations: [] };
+  for (const coll of LIST_COLLS) {
+    for (const doc of camp.all(coll)) {
+      // a hidden place's record is owner-only, but its list still belongs in gm_lists
+      if (!doc.lists || !(leaks(doc.lists) || (coll === 'gm_locations' && !camp.get('gm_lists', doc.id)))) continue;
+      if (!COLUMNS.some(([c]) => (doc.lists[c] || []).some(s => s?.species))) continue;
+      const full = Object.fromEntries(COLUMNS.map(([c]) => [c, Array.from({ length: 6 }, (_, i) => {
+        const s = doc.lists[c]?.[i];
+        return s?.species ? { species: s.species, marks: s.marks || '', visible: !!s.visible } : null;
+      })]));
+      gm.push({ id: doc.id, lists: full });
+      byColl[coll].push({ ...doc, lists: publicLists(full) });
+    }
+  }
+  if (!gm.length) return 0;
+  await camp.putMany('gm_lists', gm, `Wild Pokemon lists hidden from players: ${gm.length}`);
+  for (const [coll, docs] of Object.entries(byColl)) if (docs.length) await camp.putMany(coll, docs);
+  return gm.length;
 }
 
 // ------------------------------------------------------------------ import file -> records
@@ -148,12 +235,18 @@ function gmText(gm) {
 /** Saves imported records into a campaign, a collection at a time. */
 export async function saveImport(camp, recs, label) {
   if (recs.regions.length) await camp.putMany('regions', recs.regions, `${label}: ${recs.regions.length} regions`);
+  // every wild list goes to gm_lists, all hidden; the biome keeps only the players' copy
+  const full = recs.biomes.filter(b => b.lists).map(b => ({ id: b.id, lists: hideAll(b.lists) }));
+  if (full.length) await camp.putMany('gm_lists', full, `${label}: wild Pokemon lists (hidden)`);
+  recs.biomes = recs.biomes.map(b => (b.lists ? { ...b, lists: publicLists(hideAll(b.lists)) } : b));
   if (recs.biomes.length) await camp.putMany('biomes', recs.biomes, `${label}: ${recs.biomes.length} biomes`);
   if (recs.locations.length) await camp.putMany('locations', recs.locations, `${label}: ${recs.locations.length} places`);
   if (recs.gmLocations.length) await camp.putMany('gm_locations', recs.gmLocations, `${label}: ${recs.gmLocations.length} hidden places`);
   if (recs.gmNotes.length) await camp.putMany('gm_notes', recs.gmNotes, `${label}: GM notes`);
   if (recs.restricted.length) await camp.putMany('meta', [{ id: 'restricted', list: recs.restricted }], `${label}: restricted Pokemon`);
 }
+
+const hideAll = lists => Object.fromEntries(COLUMNS.map(([c]) => [c, (lists[c] || Array(6).fill(null)).map(s => (s?.species ? { species: s.species, marks: s.marks || '', visible: false } : null))]));
 
 /** Copies the setup collections of one campaign into another (feature 26, "copy setup"). */
 export async function copySetup(fromCamp, toCamp, collections) {

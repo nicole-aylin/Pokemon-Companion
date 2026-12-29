@@ -282,8 +282,8 @@ ul.prog li .icon { margin-left: auto; }
 .move-info { margin: .3rem 0 0; }
 details.arch { margin: -.2rem 0 .7rem; }
 details summary { cursor: pointer; }
-.add-prog, .add-dex, .add-wish { gap: .4rem; margin-top: .5rem; }
-.add-prog input, .add-prog select, .add-dex input, .add-wish input { flex: 1 1 9rem; width: auto !important; }
+.add-prog, .add-dex { gap: .4rem; margin-top: .5rem; }
+.add-prog input, .add-prog select, .add-dex input { flex: 1 1 9rem; width: auto !important; }
 @media (prefers-color-scheme: dark) { .badge.status { background: #3d2422; } }
 @media (max-width: 480px) {
   table.stats td, table.stats th { padding: .3rem .15rem; }
@@ -410,3 +410,20 @@ table.mart-list input:disabled, table.tweaks input:disabled { opacity: .35; }
 .link-row select { width: auto; }
 .countdown .stepper output { min-width: 2rem; text-align: center; }
 .faction h2 a { color: inherit; }
+
+/* ---------------------------------------------------------------- encounters (features 7, 13, 19) */
+.enc-steps { margin: .4rem 0; }
+.enc-step { display: flex; align-items: center; gap: .5rem; padding: .3rem 0; border-top: 1px solid var(--line, #e3e3e3); flex-wrap: wrap; }
+.enc-step:first-child { border-top: 0; }
+.enc-step .tname { min-width: 7.5rem; font-weight: 500; }
+.enc-step .txt { flex: 1 1 12rem; }
+.wild-list > li.wild { padding: .6rem 0; border-top: 1px solid var(--line, #e3e3e3); display: grid; gap: .35rem; }
+.wild-list > li.wild:first-child { border-top: 0; }
+.wild-list > li.wild.done { opacity: .75; }
+.wild .health-row input.pts { width: 4.5rem; }
+.mode-row { align-items: center; gap: .5rem; }
+.loot-list > li { gap: .4rem; padding: .35rem 0; border-top: 1px solid var(--line, #e3e3e3); align-items: center; }
+.loot-list > li:first-child { border-top: 0; }
+.loot-list .loot-name { flex: 1 1 10rem; }
+.throw-form .odds { min-height: 2.5em; }
+.chip.on .badge.muted { color: inherit; border-color: currentColor; }

@@ -23,7 +23,7 @@ To make the file, run:
 python app/tools/build_data.py
 ```
 
-This reads every table in `Rules/Data/` and writes `App-Import/rules-data.json` (about 2 MB). The script checks every table first and writes nothing if a table is broken. It tells you the file, section and row to fix. Sections whose heading says "GM-only" are left out, because every member of a campaign can read the data.
+This reads every table in `Rules/Data/`, plus the RPG Sage roll tables in `RPG-Sage-Macros/Encounters.md` and `Item-Tables.md` (Who, What, Where, Why, Reaction, Interesting Item and the item tables it names, Pickup), and writes `App-Import/rules-data.json` (about 2 MB). A Sage table is broken if its numbers skip or overlap, or a result says "roll X" for a table that doesn't exist. The script checks every table first and writes nothing if a table is broken. It tells you the file, section and row to fix. Sections whose heading says "GM-only" are left out, because every member of a campaign can read the data.
 
 To load it into a campaign, pick the file on the **Setting** step of **New campaign**, or use **Load rules data…** on the campaign's card, or use the Rules screen of a campaign that has none yet. Each campaign card shows when its rules data was built. After you change a rules file, run the script again and load the new file into each campaign that should have the change. **Copy setup** copies the rules data too.
 
@@ -98,14 +98,16 @@ GitHub Pages tells browsers to keep each file for 10 minutes, so after a push a 
 | `js/legendkeeper.js` | LegendKeeper calendar sync: finds the calendar, reads and moves Today, adds and removes day events |
 | `js/marts.js` | Pokemarts: the regional list and its default, town changes, rolling a week's stock, the restock |
 | `js/trades.js` | Trading: offers, checks, the ledger entries, moving Pokemon, trade evolution flags |
+| `js/encounters.js` | Encounters, catching and loot: the Sage roll tables, Who columns, difficulty bands, wild picks, ball dice, catch modifiers and odds, prize money |
 | `js/views/*.js` | One file per screen |
-| `tools/build_data.py` | Turns `Rules/Data/*.md` tables into `App-Import/rules-data.json` |
+| `tools/build_data.py` | Turns `Rules/Data/*.md` tables and the Sage roll tables into `App-Import/rules-data.json` |
 | `tools/build_region.py` | Builds the Tasmere region import (`App-Import/tasmere-region.json`) |
 | `tools/serve.py` | Local test server |
 | `tools/stamp.py` | Stamps `index.html` with each file's fingerprint, so updates show straight away |
 | `tools/hooks/pre-commit` | Runs `tools/stamp.py` on every commit |
 | `test/dice.html` | Dice tests: open http://127.0.0.1:8765/test/dice.html |
 | `test/marts.html` | Mart and trade tests: open http://127.0.0.1:8765/test/marts.html |
+| `test/encounters.html` | Encounter, catch and loot tests: open http://127.0.0.1:8765/test/encounters.html |
 | `firestore.rules` | Firestore security rules to paste into the console |
 
 ## The calendar and ending a day
@@ -149,5 +151,17 @@ The **Marts** screen lists every town with a Pokemart (a town or city whose Poke
 - **With an NPC**, the player's confirm makes the trade. Pokemon given to the NPC leave the campaign (the History screen can bring a sheet back). Pokemon from the NPC get new sheets with the Rules/04 rolls, logged.
 - 🏠 Companion Points after a trade (Rules/03): a Pokemon with Rage or Fear keeps all of it. Any other has 1 Friendship, including a Pokemon from an NPC.
 - ⚠️ **Trade evolutions:** the dex writes these as "Evolution Rock/Machine", which no rule or item list defines. When a Pokemon with one changes hands, the trade is flagged, and the table decides whether the trade counts.
+
+## Encounters, catching and loot
+
+The **Wild** screen (`#encounters`). It needs rules data built on or after 29 Dec 2026, which has the roll tables: rebuild it and load it into each campaign again.
+
+- **Roll** (owner only): pick a route or biome and the party, then **Roll an encounter**: the DC check (the route's DC, else the campaign's, 15 by default), Who (d12), What, Where, Why and Reaction (d10 each), the Interesting Item (d100, rolling the table it names), the Tasmere 2d6 difficulty and, when Who is a Pokemon, which one (a d6 row of the Common, Uncommon or Rare column; blank rows reroll; an active swarm replaces the list) and its sheet (Rules/04 rolls plus egg moves). **Wild Pokemon only** uses the rarity d6 instead of Who. Every step can be rerolled, and every roll goes to the roll log. A roll on a hidden place says only "a hidden place" there.
+- **What difficulty sets:** Rank (one Pokemon, Ranks moved from the party's average) or Number (more Pokemon at the average). Species whose dex text mentions packs, herds, swarms and the like default to Number; otherwise a d2 decides. ⚠️ The steps and counts are a first draft: the owner changes them in **Settings**.
+- **Only the GM rolls.** Players see the Open and Loot tabs. The roll uses the place's own list (or its biome's): that's the only weighting.
+- **Hidden wild lists:** every wild list is owner-only (`gm_lists`). The biome or place keeps a players' copy: a Pokemon the GM has revealed shows its name, and the rest show as "?". On the Region screen, the owner taps 🔒/👁 beside a Pokemon to show or hide it, or uses **Show all to players** and **Hide all**. A new Pokemon in a slot starts hidden. Lists from before 29 Dec 2026 move into `gm_lists`, all hidden, the first time the owner opens the campaign.
+- **Save encounter** shares it in the **Open** tab and marks its Pokemon seen for the party trainers you can edit. There, track each wild Pokemon's Health, status and Boss, mark it Defeated or Fled, or **Throw a ball**.
+- **Throwing:** the thrower's ball die + Trainer Level against the Catch Die + Rank + modifiers (Health, status, Boss, more conscious enemies), with the chance shown first. Above 75% Health it can't be caught. A specialist ball's condition, the Heavy Ball's weight step and the Timer Ball's rounds are picked in the dialog. A ball from the bag is taken out with a ledger entry. On a catch, the Pokemon joins the trainer's team (or box) with 2 Friendship (0 for an aggressive catch, plus the Friend or Luxury Ball's bonus), and is marked caught.
+- **Loot:** prize money for trainer wins (⚠️ (2d4 + Trainer Level) × 200, the Trainer Battles funds of Rules/08, as the rules give none for a single battle), item drops from any Sage table into a Bag, and the Social Media Sticker.
 
 **Firestore rules:** trading needs the updated `firestore.rules`, which lets a player hand their own Pokemon to another player's trainer. Paste it into the console and publish again (step 4 above).

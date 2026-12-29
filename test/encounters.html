@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Encounter, catch and loot tests</title>
+<style>body{font:14px system-ui;padding:1rem} .ok{color:#2f7a3d} .bad{color:#a3302a;font-weight:700}</style></head>
+<body><h1>Encounter, catch and loot tests</h1><ol id="out"></ol><p id="sum"></p>
+<script type="module">
+import * as E from '../js/encounters.js';
+import * as G from '../js/region.js';
+const out = document.getElementById('out');
+let pass = 0, fail = 0;
+const t = (name, fn) => { try { fn(); pass++; out.insertAdjacentHTML('beforeend', `<li class="ok">${name}</li>`); }
+  catch (e) { fail++; out.insertAdjacentHTML('beforeend', `<li class="bad">${name}: ${e.message}</li>`); } };
+const eq = (a, b, m = '') => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${m} expected ${JSON.stringify(b)}, got ${JSON.stringify(a)}`); };
+// a die roller that hands out these results in order, whatever the sides
+const seq = list => { let i = 0; return () => list[i++ % list.length]; };
+
+// ---------------------------------------------------------------- tables
+const entry = (table, roll, result) => ({ kind: 'table', row: { Table: table, Roll: roll, Result: result } });
+const entries = [
+  entry('InterestingItem', '1-11', 'Trainer item: roll TrainerItems'), entry('InterestingItem', '12-100', 'A plot device'),
+  entry('TrainerItems', '1-2', 'Dire Hit'), entry('TrainerItems', '3-528', 'Potion'),
+  entry('FoodItems', '1', 'Ember Figs (Spicy)'), entry('FoodItems', '2', 'Firethorn Bulbs (Spicy) - Needs Processing'),
+  { kind: 'move', row: { Name: 'Tackle' } },
+];
+const tables = E.tablesFrom(entries);
+t('tables are read from the rules data, with their die size', () => {
+  eq([...tables.keys()], ['interestingitem', 'traineritems', 'fooditems']);
+  eq(tables.get('interestingitem').sides, 100);
+  eq(tables.get('traineritems').sides, 528);
+  eq(tables.get('interestingitem').rows[0].next, 'TrainerItems');
+});
+t('a result that names a table rolls it', () => {
+  const chain = E.rollTable(tables, 'InterestingItem', seq([5, 2]));
+  eq(chain.map(c => [c.table, c.roll, c.text]), [['InterestingItem', 5, 'Trainer item: roll TrainerItems'], ['TrainerItems', 2, 'Dire Hit']]);
+  eq(E.rollTable(tables, 'interestingitem', seq([50])).length, 1);
+});
+t('a missing table says so', () => {
+  try { E.rollTable(tables, 'Mints', seq([1])); throw new Error('no error'); } catch (e) { if (!/isn't in this campaign/.test(e.message)) throw e; }
+});
+t('results become item names and notes', () => {
+  eq(E.resultItem('Firethorn Bulbs (Spicy) - Needs Processing'), { name: 'Firethorn Bulbs (Spicy)', note: 'Needs Processing' });
+  eq(E.resultItem('Potion'), { name: 'Potion', note: '' });
+  eq(E.isPrompt('A plot device'), true);
+  eq(E.isPrompt('Gold Nugget/Balm Mushroom/Pearl or other valuable item'), true);
+  eq(E.isPrompt('Blue and Red Apricorn'), false);
+  eq(E.isPrompt('Gourmet Pokefood (Fire/Dragon)'), false);
+});
+
+// ---------------------------------------------------------------- steps
+t('Who: the d12 columns', () => {
+  eq([1, 5, 6, 7, 8, 9, 10, 11, 12].map(n => E.whoFor(n).key), ['common', 'common', 'uncommon', 'uncommon', 'rare', 'villain', 'rival', 'civilian', 'league']);
+  eq(E.whoFor(8).column, 'rare'); eq(E.whoFor(9).pokemon, false);
+});
+t('the encounter check is 1d20 against the DC', () => {
+  eq(E.checkPasses(15, 15), true); eq(E.checkPasses(14, 15), false);
+});
+t('the Tasmere rarity d6', () => {
+  eq([1, 3, 4, 5, 6].map(E.rarityFor), ['common', 'common', 'uncommon', 'uncommon', 'rare']);
+});
+t('difficulty bands on 2d6', () => {
+  eq([2, 4, 5, 8, 9, 11, 12].map(n => E.bandFor(n).label), ['Easy', 'Easy', 'Average', 'Average', 'Hard', 'Hard', 'Very Hard']);
+  eq(E.bandFor(12).exp, 'Difficult'); eq(E.bandFor(3).exp, 'Easy');
+});
+t('party average Rank of the team Pokemon', () => {
+  eq(E.partyAverage([{ rank: 3 }, { rank: 4 }]), 4);   // 3.5 rounds up
+  eq(E.partyAverage([{ rank: 2 }, { rank: 2 }, { rank: 3 }]), 2);
+  eq(E.partyAverage([]), null);
+});
+t('what difficulty sets: Rank or Number', () => {
+  const [easy, avg, hard, vhard] = E.DEFAULTS.bands;
+  eq(E.plan(easy, 'rank', 2), { count: 1, rank: 1 });     // minimum Rank 1
+  eq(E.plan(easy, 'rank', 5), { count: 1, rank: 3 });
+  eq(E.plan(avg, 'number', 4), { count: 1, rank: 4 });
+  eq(E.plan(hard, 'rank', 4), { count: 1, rank: 6 });
+  eq(E.plan(hard, 'number', 4), { count: 2, rank: 4 });
+  eq(E.plan(vhard, 'rank', 9), { count: 1, rank: 10 });   // Rank 10 at most
+  eq(E.plan(vhard, 'number', null), { count: 3, rank: 1 });
+});
+t('campaign settings override the defaults', () => {
+  const camp = { get: () => ({ dc: 12, bands: [{ key: 'hard', count: 4 }], prize: { times: 100 } }) };
+  const s = E.settingsOf(camp);
+  eq(s.dc, 12); eq(s.bands[2].count, 4); eq(s.bands[2].rank, 2); eq(s.prize, { dice: '2d4', times: 100 });
+});
+t('pack and swarm species are spotted from the dex text', () => {
+  eq(E.livesInGroups({ Pokedex: 'Rockruff packs roam the islands.' }), true);
+  eq(E.livesInGroups({ Pokedex: 'A solitary hunter.', Environment: 'Forest' }), false);
+});
+
+// ---------------------------------------------------------------- wild picks
+const S = n => ({ species: n, marks: '' });
+const lists = { common: [S('A'), null, S('B'), S('C'), null, S('D')], uncommon: Array(6).fill(null), rare: [S('R'), S('W'), null, null, null, null] };
+t('a d6 row picks from the column', () => {
+  eq(E.pickWild(lists, 'common', seq([3])).species, 'B');
+});
+t('a blank slot rerolls on the same column', () => {
+  const p = E.pickWild(lists, 'common', seq([2, 5, 6]));
+  eq(p.species, 'D'); eq(p.rolls, [2, 5, 6]);
+});
+t('an empty column or missing list is an error, not a loop', () => {
+  eq(E.pickWild(lists, 'uncommon', seq([1])).species, null);
+  eq(!!E.pickWild(null, 'common', seq([1])).error, true);
+});
+t('a hidden players-copy slot counts as blank (only the GM list has names)', () => {
+  const pub = { common: [{ hidden: true }, null, null, null, null, null] };
+  eq(E.pickWild(pub, 'common', seq([1])).species, null);
+});
+
+// ---------------------------------------------------------------- GM-only lists
+const fullList = { common: [{ species: 'A', marks: '', visible: true }, { species: 'B', marks: '†', visible: false }, null, null, null, null],
+  uncommon: Array(6).fill(null), rare: [{ species: 'R', marks: '★' }, null, null, null, null, null] };
+t('players see visible Pokemon by name and the rest as hidden', () => {
+  const pub = G.publicLists(fullList);
+  eq(pub.common.slice(0, 3), [{ species: 'A', marks: '', visible: true }, { hidden: true }, null]);
+  eq(pub.rare[0], { hidden: true });
+  eq(JSON.stringify(pub).includes('"B"') || JSON.stringify(pub).includes('"R"') || JSON.stringify(pub).includes('★'), false);
+  eq(G.publicLists(null), null);
+});
+t('list counts', () => {
+  eq(G.listCounts(fullList), { filled: 3, visible: 1 });
+  eq(G.listCounts(G.publicLists(fullList)), { filled: 3, visible: 1 });
+});
+t('the GM\'s full list is used for owners, the players\' copy for players', () => {
+  const route = { id: 'r1', biomeId: 'b1' };
+  const biomes = [{ id: 'b1', lists: G.publicLists(fullList) }];
+  eq(G.effectiveLists(route, biomes, [], id => (id === 'b1' ? fullList : null)).lists, fullList);
+  eq(G.effectiveLists(route, biomes, []).lists.common[1], { hidden: true });
+  const own = { id: 'r2', lists: G.publicLists(fullList) };
+  eq(G.effectiveLists(own, biomes, [], id => (id === 'r2' ? fullList : null)).source, 'route');
+  eq(G.effectiveLists(own, biomes, [], id => (id === 'r2' ? fullList : null)).lists, fullList);
+});
+
+const fakeCamp = (owner = true, data = {}) => {
+  const store = Object.fromEntries(Object.entries(data).map(([c, list]) => [c, new Map(list.map(d => [d.id, d]))]));
+  const get = c => store[c] || (store[c] = new Map());
+  return { isOwner: owner, store, all: c => [...get(c).values()], get: (c, id) => get(c).get(id) ?? null,
+    putMany: async (c, docs) => docs.forEach(d => get(c).set(d.id, d)), put: async (c, d) => get(c).set(d.id, d), del: async (c, id) => get(c).delete(id) };
+};
+const lt = async (name, fn) => { try { await fn(); pass++; out.insertAdjacentHTML('beforeend', `<li class="ok">${name}</li>`); }
+  catch (e) { fail++; out.insertAdjacentHTML('beforeend', `<li class="bad">${name}: ${e.message}</li>`); } };
+await lt('a region import keeps its wild lists GM-only, all hidden', async () => {
+  const camp = fakeCamp();
+  await G.saveImport(camp, { regions: [], biomes: [{ id: 'b1', name: 'Coast', lists: { common: [{ species: 'Wingull', marks: '' }, null, null, null, null, null], uncommon: Array(6).fill(null), rare: Array(6).fill(null) } }], locations: [], gmLocations: [], gmNotes: [], restricted: [] }, 'Import');
+  eq(camp.get('gm_lists', 'b1').lists.common[0], { species: 'Wingull', marks: '', visible: false });
+  eq(camp.get('biomes', 'b1').lists.common[0], { hidden: true });
+});
+await lt('older lists move to gm_lists once, for the owner only', async () => {
+  const data = () => ({ biomes: [{ id: 'b1', name: 'Coast', lists: { common: [{ species: 'Wingull', marks: '†' }, null, null, null, null, null], uncommon: Array(6).fill(null), rare: Array(6).fill(null) } }] });
+  eq(await G.secureLists(fakeCamp(false, data())), 0);
+  const camp = fakeCamp(true, data());
+  eq(await G.secureLists(camp), 1);
+  eq(camp.get('gm_lists', 'b1').lists.common[0].species, 'Wingull');
+  eq(camp.get('biomes', 'b1').lists.common[0], { hidden: true });
+  eq(await G.secureLists(camp), 0);   // already moved
+});
+
+// ---------------------------------------------------------------- generation
+const row = { 'Pokemon Name': 'Wingull', Type1: 'Water', Type2: 'Flying', HP: 'd6', Attack: 'd6', Defense: 'd6', 'Special Attack': 'd8', 'Special Defense': 'd6', Speed: 'd8',
+  'Ability 1': 'Keen Eye', 'Ability 2': 'Hydration', 'Hidden Ability': 'Rain Dish', 'Species Skill': 'Observe', 'Leveling Rate': 'Medium Fast', Gender: '50/50', 'Catch Die': 'd6' };
+t('a wild Pokemon is rolled with its sheet and egg moves', () => {
+  // shiny d100, size d100, nature 2d6, ability d10, gender d100, random skill d10, then egg moves
+  const { wild, log } = E.generate(row, 3, seq([1, 50, 1, 1, 9, 10, 1, 95, 92, 10]));
+  eq(wild.species, 'Wingull'); eq(wild.rank, 3); eq(wild.ability, 'Rain Dish'); eq(wild.gender, 'Female');
+  eq(wild.nature, 'Playful'); eq(wild.eggMoves, 2); eq(wild.catchDie, 'd6');
+  eq(wild.maxHealth, 5 + 6 + 3); eq(wild.health, wild.maxHealth);
+  if (!log.some(l => /Egg moves: 2/.test(l))) throw new Error('egg move log');
+});
+
+// ---------------------------------------------------------------- catching
+t('ball dice are read from the item list text', () => {
+  eq(E.ballInfo('d6').base, 'd6');
+  const dive = E.ballInfo('d4, or d10 if used on a Water-dwelling Pokemon');
+  eq([dive.base, dive.cond, dive.condText], ['d4', 'd10', 'used on a Water-dwelling Pokemon']);
+  eq(E.ballInfo('Automatic catch').auto, true);
+  const heavy = E.ballInfo('d4 if the Pokemon weighs 220 lbs or less, d6 if 221–440 lbs, d8 if 441–661 lbs, d10 if more than 661 lbs ⚠️');
+  eq(heavy.steps.map(s => s[0]), ['d4', 'd6', 'd8', 'd10']);
+  const timer = E.ballInfo('d4, increasing one die size for every 3 rounds that have passed in Battle, to a maximum of d10 ⚠️');
+  eq([0, 2, 3, 6, 9, 30].map(r => E.timerDie(timer, r)), ['d4', 'd4', 'd6', 'd8', 'd10', 'd10']);
+  eq(E.ballDieText({ 'Pokeball Name': 'Great Ball', 'Ball Die 🏠': 'd6' }), 'd6');
+});
+t('ball Friendship and healing come from the Effect', () => {
+  eq(E.ballFriendship({ Effect: 'This Pokemon gains an additional Friendship Point when caught with this ball.' }), 1);
+  eq(E.ballFriendship({ Effect: 'This Pokemon gains an additional 2 Friendship Points when caught with this ball.' }), 2);
+  eq(E.ballFriendship({ Effect: '' }), 0);
+  eq(E.ballHeals({ Effect: 'Fully restores a caught Pokemon.' }), true);
+});
+t('the Health Modifier (Rules/04)', () => {
+  eq(E.healthMod(16, 16).cannot, true);
+  eq(E.healthMod(13, 16).cannot, true);    // 81%
+  eq(E.healthMod(12, 16).mod, 2);          // 75%
+  eq(E.healthMod(8, 16).mod, 2);           // 50%: the higher modifier
+  eq(E.healthMod(7, 16).mod, 1);
+  eq(E.healthMod(4, 16).mod, 1);           // 25%
+  eq(E.healthMod(3, 16).mod, 0);
+  eq(E.healthMod(-2, 16).mod, 0);
+});
+t('every catch modifier adds up', () => {
+  const m = E.catchMods({ health: 6, maxHealth: 16, status: ['Asleep'], boss: true }, { extra: 2, other: -1 });
+  eq(m.total, 1 - 1 + 2 + 2 - 1); eq(m.cannot, false);
+  eq(E.catchMods({ health: 0, maxHealth: 16, status: [] }).total, -1);   // unconscious counts as a status
+});
+t('catch odds match the Rules/04 table', () => {
+  // Trainer Level 0 vs a Rank 1 Pokemon, +0 Health: d6 Catch Die
+  eq(Math.round(E.catchChance('d4 + 0', 'd6 + 1') * 100), 25);
+  eq(Math.round(E.catchChance('d8 + 0', 'd6 + 1') * 100), 56);
+  eq(Math.round(E.catchChance('d10 + 0', 'd12 + 1') * 100), 38);
+  eq(Math.round(E.catchChance('d10 + 0', `${E.catchDieExpr('d20 + 5')} + 1`) * 100), 5);
+  eq(Math.abs(E.catchChance('d6 + 0', 'd20 + 1') - 0.125) < 1e-9, true);   // the table's 13% is 12.5% rounded
+});
+t('a caught Pokemon becomes a sheet for its trainer', () => {
+  const { wild } = E.generate(row, 2, seq([1, 50, 1, 1, 1, 10, 1, 10]));
+  wild.health = 3; wild.status = ['Burned']; wild.outcome = 'caught';
+  const pk = E.toSheet(wild, { id: 't1', owner: 'a@b' }, { friendship: 3 });
+  eq([pk.trainerId, pk.owner, pk.place, pk.health, pk.status, pk.companion], ['t1', 'a@b', 'team', 3, ['Burned'], { kind: 'friendship', points: 3 }]);
+  eq('wid' in pk || 'maxHealth' in pk || 'outcome' in pk || 'catchDie' in pk, false);
+  eq(pk.exp, 7);   // Standard growth, Rank 2
+  const healed = E.toSheet(wild, { id: 't1', owner: 'a@b' }, { heal: true, place: 'box' });
+  eq([healed.health, healed.status, healed.place], [wild.maxHealth, [], 'box']);
+});
+
+// ---------------------------------------------------------------- loot
+t('prize money uses (dice + Trainer Level) × times', () => {
+  eq(E.prizeExpr(E.DEFAULTS, 3), '2d4 + 3');
+  eq(E.prizeLabel(E.DEFAULTS), '(2d4 + Trainer Level) × 200');
+});
+
+document.getElementById('sum').innerHTML = `<strong class="${fail ? 'bad' : 'ok'}">${pass} passed, ${fail} failed</strong>`;
+</script></body></html>

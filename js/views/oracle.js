@@ -72,7 +72,7 @@ export function mount(root, ctx) {
       case 'thread-forward': case 'thread-back': case 'thread-close':
         return p ? `Thread: <a href="#story/thread/${esc(p.id)}">${esc(p.name)}</a>${p.hidden ? ' <span class="badge warn">🔒 Hidden</span>' : ''}.` : 'No open threads. Add them on the Story screen.';
       case 'trainer': return p ? `Who: <a href="#team/${esc(p.id)}">${esc(p.name)}</a>.` : '';
-      case 'encounter': return 'The encounter generator comes in a later build. Use a route\'s Pokemon list on the Region screen for now.';
+      case 'encounter': return camp.isOwner ? '<a href="#encounters">Roll the encounter</a> on the Wild screen.' : 'The GM rolls it on the Wild screen, and it shows in its Open tab.';
       case 'rumor': return 'The rumor generator comes in a later build. Make one up, and follow it as a thread if it matters.';
       case 'villain': return ev.villain || '';
       default: return '';

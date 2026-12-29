@@ -23,17 +23,18 @@ import { newId } from './backend.js';
 // days, activities: the calendar's days and what each trainer spent them on (features 4 and 31)
 // marts: the regional mart list; stock: each mart's weekly stock (feature 5). trades (feature 36)
 // threads, npcs, countdowns: quest threads, NPCs and factions, faction countdowns (features 15, 16, 30; story.js)
+// encounters: rolled encounters and their wild Pokemon, caught or not (features 7 and 13; encounters.js)
 export const SHARED = ['rolls', 'history', 'notes', 'rules', 'regions', 'biomes', 'locations', 'swarms', 'meta',
-  'trainers', 'pokemon', 'ledger', 'days', 'activities', 'marts', 'stock', 'trades', 'threads', 'npcs', 'countdowns'];
+  'trainers', 'pokemon', 'ledger', 'days', 'activities', 'marts', 'stock', 'trades', 'threads', 'npcs', 'countdowns', 'encounters'];
 // Owner only: hidden places, GM notes on places, hidden towns' mart stock, hidden threads, unmet NPCs,
-// unrevealed countdowns, and the history of changes to those
-export const GM_ONLY = ['gm_history', 'gm_locations', 'gm_notes', 'gm_stock', 'gm_threads', 'gm_npcs', 'gm_countdowns'];
+// unrevealed countdowns, every wild Pokemon list in full (gm_lists, region.js), and the history of changes to those
+export const GM_ONLY = ['gm_history', 'gm_locations', 'gm_notes', 'gm_stock', 'gm_threads', 'gm_npcs', 'gm_countdowns', 'gm_lists'];
 export const COLLECTIONS = [...SHARED, ...GM_ONLY];
 // not recorded change by change. Mart stock is recorded by the roll log (restocks) and the ledger
 // (purchases), and undoing a purchase in the Bag puts it back on the shelf.
 const UNTRACKED = new Set(['rolls', 'history', 'gm_history', 'rules', 'ledger', 'stock', 'gm_stock']);
 // What "Copy setup" copies into a new campaign: the world, not the play
-export const SETUP_COLLECTIONS = ['rules', 'regions', 'biomes', 'locations', 'meta', 'gm_locations', 'gm_notes', 'marts'];
+export const SETUP_COLLECTIONS = ['rules', 'regions', 'biomes', 'locations', 'meta', 'gm_locations', 'gm_notes', 'gm_lists', 'marts'];
 export const privateColl = email => `private_${String(email || '').toLowerCase()}`;
 export const isPrivateColl = coll => coll.startsWith('private_');
 export const historyCollFor = coll => (coll.startsWith('gm_') ? 'gm_history' : isPrivateColl(coll) ? coll : 'history');

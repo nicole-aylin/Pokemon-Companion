@@ -3,10 +3,14 @@
 //
 // Everyone in the campaign can look things up and edit what they can see. Only the owner sees
 // hidden places and GM notes, hides or reveals places, and deletes things.
+//
+// Wild Pokemon lists are the GM's (region.js): only the owner sees them in full and changes them.
+// Players see the Pokemon the GM has made visible, and "?" for the rest.
 import { esc, md, modal, confirmBox, toast } from '../ui.js';
 import { newId } from '../backend.js';
 import {
   KINDS, GROUPS, COLUMNS, emptyLists, loadDex, checkSlot, effectiveLists, findPlace, placeName,
+  fullOf, listCounts, saveLists, dropLists,
 } from '../region.js';
 
 export function mount(root, ctx, param = '') {
@@ -22,6 +26,9 @@ export function mount(root, ctx, param = '') {
   const biomes = () => camp.all('biomes');
   const swarms = () => camp.all('swarms');
   const restricted = () => camp.get('meta', 'restricted')?.list || [];
+  const full = fullOf(camp);   // id → the GM's full list (owner only)
+  const listsOf = doc => (doc ? full(doc.id) || doc.lists || null : null);
+  const clone = v => JSON.parse(JSON.stringify(v));
   const isHidden = id => !camp.data.get('locations').has(id) && camp.data.get('gm_locations')?.has(id);
   const collOf = id => (isHidden(id) ? 'gm_locations' : 'locations');
   const places = () => {
@@ -99,36 +106,66 @@ export function mount(root, ctx, param = '') {
 
   function biomeRow(b) {
     const used = places().filter(p => p.kind === 'route' && p.biomeId === b.id && !p.lists).length;
-    const blanks = COLUMNS.reduce((n, [c]) => n + (b.lists?.[c] || []).filter(x => !x).length, 0);
+    const L = listsOf(b);
+    const blanks = COLUMNS.reduce((n, [c]) => n + (L?.[c] || []).filter(x => !x).length, 0);
+    const n = listCounts(L);
     return `<li><button class="row-btn open-biome" data-id="${esc(b.id)}"><span class="name">${esc(b.name)}</span>
-      ${blanks ? `<span class="badge muted">${blanks} empty</span>` : ''}
+      ${owner && blanks ? `<span class="badge muted">${blanks} empty</span>` : ''}
+      ${owner && n.filled ? `<span class="badge muted">${n.visible ? `${n.visible} of ${n.filled} shown` : 'All hidden'}</span>` : ''}
       <span class="muted small sub">${esc(b.habitats || '')}${used ? ` · used by ${used} route${used > 1 ? 's' : ''}` : ''}</span></button></li>`;
   }
 
   // ---------------------------------------------------------------- wild Pokemon table
   function listTable(lists, { editable, biomeId, owner: ownerKey }) {
     const L = lists || emptyLists();
+    const n = listCounts(L);
+    const cell = slot => {
+      if (!slot) return '<span class="muted">—</span>';
+      if (!slot.species) return '<span class="muted" title="The GM hasn\'t revealed this one">?</span>';
+      return `${esc(slot.species)}${slot.marks ? ` <span class="marks">${esc(slot.marks)}</span>` : ''}${owner ? ` <span class="small" title="${slot.visible ? 'Players can see this one' : 'Hidden from players'}">${slot.visible ? '👁' : '🔒'}</span>` : ''}`;
+    };
     return `<div class="wild-wrap"><table class="wild ${editable ? 'editable' : ''}" data-owner="${esc(ownerKey || '')}" data-biome="${esc(biomeId || '')}">
       <thead><tr><th scope="col">d6</th>${COLUMNS.map(([, label]) => `<th scope="col">${label}</th>`).join('')}</tr></thead>
       <tbody>${[0, 1, 2, 3, 4, 5].map(i => `<tr><th scope="row">${i + 1}</th>${COLUMNS.map(([c]) => {
         const slot = L[c]?.[i];
-        if (!editable) return `<td>${slot ? `${esc(slot.species)}${slot.marks ? ` <span class="marks">${esc(slot.marks)}</span>` : ''}` : '<span class="muted">—</span>'}</td>`;
+        if (!editable) return `<td>${cell(slot)}</td>`;
         return `<td><input class="slot" list="dex-names" data-col="${c}" data-i="${i}" value="${esc(slot?.species || '')}" aria-label="${c} ${i + 1}" placeholder="—" autocomplete="off">
-          <span class="marks">${esc(slot?.marks || '')}</span></td>`;
+          <span class="marks">${esc(slot?.marks || '')}</span>
+          ${slot?.species ? `<button class="icon vis" data-col="${c}" data-i="${i}" aria-pressed="${!!slot.visible}" aria-label="${slot.visible ? `Hide ${esc(slot.species)} from players` : `Show ${esc(slot.species)} to players`}" title="${slot.visible ? 'Players can see this one: tap to hide it' : 'Hidden from players: tap to show it'}">${slot.visible ? '👁' : '🔒'}</button>` : ''}</td>`;
       }).join('')}</tr>`).join('')}</tbody></table></div>
-      <p class="muted small">† not its usual rarity here · 📍 restricted to certain places · ★ Ultra Rare or Pseudo-legendary · an empty slot is rerolled.</p>`;
+      ${editable ? `<div class="row wrap"><span class="small muted">${n.filled ? (n.visible ? `Players can see ${n.visible} of ${n.filled}.` : 'Players can see none of these.') : ''}</span><span class="spacer"></span>
+        <button class="small vis-all" data-v="1" ${n.filled && n.visible < n.filled ? '' : 'disabled'}>Show all to players</button><button class="small vis-all" data-v="0" ${n.visible ? '' : 'disabled'}>Hide all</button></div>` : ''}
+      <p class="muted small">${owner ? '🔒 hidden from players · 👁 players can see it · ' : '? is a Pokemon the GM hasn\'t revealed · '}† not its usual rarity here · 📍 restricted to certain places · ★ Ultra Rare or Pseudo-legendary · an empty slot is rerolled.</p>`;
+  }
+
+  /** The record a list table belongs to, and where it lives. */
+  function listDoc(table) {
+    const [kind, id] = table.dataset.owner.split(':');
+    const doc = kind === 'biome' ? camp.get('biomes', id) : findPlace(camp, id);
+    return { kind, id, doc, coll: kind === 'biome' ? 'biomes' : collOf(id) };
+  }
+
+  /** Shows or hides one slot (i = null: every filled slot) to players. */
+  async function setVisible(table, col, i, visible) {
+    const { doc, coll } = listDoc(table);
+    if (!doc || !owner) return;
+    const lists = clone(listsOf(doc) || emptyLists());
+    for (const [c] of COLUMNS) lists[c].forEach((s, j) => { if (s?.species && (i === null || (c === col && j === i))) s.visible = visible; });
+    const what = i === null ? 'every Pokemon' : lists[col][i].species;
+    await saveLists(camp, coll, doc, lists, `Wild Pokemon: ${what} ${visible ? 'shown to' : 'hidden from'} players (${doc.name})`,
+      `Wild Pokemon: ${doc.name}, ${visible ? 'revealed to players' : 'hidden again'}`);
+    fillSheet();
   }
 
   async function saveSlot(input) {
     const table = input.closest('table.wild');
-    const [kind, id] = table.dataset.owner.split(':');
+    const { kind, id, doc, coll } = listDoc(table);
     const col = input.dataset.col, i = +input.dataset.i;
-    const doc = kind === 'biome' ? camp.get('biomes', id) : findPlace(camp, id);
-    if (!doc) return;
+    if (!doc || !owner) return;
     const biomeId = kind === 'biome' ? id : doc.biomeId;
     const res = checkSlot(dex, restricted(), input.value, col, biomeId);
     const msg = table.closest('.sheet-body').querySelector('.slot-msg');
-    const lists = JSON.parse(JSON.stringify(doc.lists || emptyLists()));
+    const lists = clone(listsOf(doc) || emptyLists());
     if (!res.ok) {
       msg.textContent = res.error; msg.className = 'slot-msg neg';
       input.value = lists[col][i]?.species || '';
@@ -136,10 +173,20 @@ export function mount(root, ctx, param = '') {
       return;
     }
     msg.textContent = res.warning || ''; msg.className = 'slot-msg muted small';
-    lists[col][i] = res.slot;
+    const old = lists[col][i];
+    // a new Pokemon in the slot starts hidden; the same one keeps what players could see
+    lists[col][i] = res.slot ? { ...res.slot, visible: old?.species === res.slot.species ? !!old.visible : false } : null;
     input.value = res.slot?.species || '';
     input.nextElementSibling.textContent = res.slot?.marks || '';
-    await camp.put(kind === 'biome' ? 'biomes' : collOf(id), { ...doc, lists }, `Wild Pokemon: ${doc.name}`);
+    await saveLists(camp, coll, doc, lists, `Wild Pokemon: ${doc.name}`);
+    // redraw for the new slot's 👁/🔒 button, unless the GM has moved on to another slot
+    if (openSheet) openSheet.redraw = true;
+    setTimeout(redrawIfIdle, 0);
+  }
+
+  function redrawIfIdle() {
+    const a = document.activeElement;
+    if (openSheet?.redraw && !(a && openSheet.el.contains(a) && a.matches('input.slot'))) { openSheet.redraw = false; fillSheet(); }
   }
 
   // ---------------------------------------------------------------- detail sheets
@@ -212,17 +259,18 @@ export function mount(root, ctx, param = '') {
 
     let wild = '';
     if (p.kind === 'route' || p.kind === 'poi') {
-      const eff = effectiveLists(p, biomes(), swarms());
+      const eff = effectiveLists(p, biomes(), swarms(), full);
       const swarm = eff.swarm;
       wild = `<h3>Wild Pokemon</h3>
         ${swarm ? `<div class="note warn-note"><strong>Swarm: ${esc(swarm.species)}.</strong> ${esc(swarm.note || '')} Started ${esc(swarm.started || 'recently')}; lasts about a week.
           <button class="end-swarm" data-id="${esc(swarm.id)}">End the swarm</button></div>` : ''}
-        ${eff.source === 'none' ? `<p class="muted">No biome picked yet, so this ${p.kind === 'route' ? 'route' : 'place'} has no wild Pokemon. Edit it to pick a biome, or give it its own lists.</p>
-            <button class="own-lists">Give it its own lists</button>`
-          : `<p class="muted small">${eff.source === 'route' ? `This ${p.kind === 'route' ? 'route' : 'place'} has its own lists.` : `Using the ${esc(biomeName(p.biomeId))} biome's lists.`}</p>
-            ${listTable(eff.lists, { editable: eff.source === 'route', owner: `place:${p.id}`, biomeId: p.biomeId })}<p class="slot-msg" role="status"></p>
-            <div class="row wrap">${eff.source === 'route' ? `<button class="biome-lists" ${p.biomeId ? '' : 'disabled'}>Use the biome's lists again</button>` : `<button class="own-lists">Change the lists for this ${p.kind === 'route' ? 'route' : 'place'} only</button>`}
-            ${!swarm && p.kind === 'route' ? '<button class="start-swarm">Start a swarm</button>' : ''}</div>`}`;
+        ${eff.source === 'none' ? `<p class="muted">${owner ? `No biome picked yet, so this ${p.kind === 'route' ? 'route' : 'place'} has no wild Pokemon. Edit it to pick a biome, or give it its own lists.</p>
+            <button class="own-lists">Give it its own lists</button>` : 'The GM hasn\'t said what lives here yet.</p>'}`
+          : `<p class="muted small">${!owner ? 'Wild Pokemon live here. The GM reveals them as you learn about them.' : eff.source === 'route' ? `This ${p.kind === 'route' ? 'route' : 'place'} has its own lists.` : `Using the ${esc(biomeName(p.biomeId))} biome's lists.`}</p>
+            ${listTable(eff.lists, { editable: owner && eff.source === 'route', owner: `place:${p.id}`, biomeId: p.biomeId })}<p class="slot-msg" role="status"></p>
+            ${owner ? `<div class="row wrap">${eff.source === 'route' ? `<button class="biome-lists" ${p.biomeId ? '' : 'disabled'}>Use the biome's lists again</button>` : `<button class="own-lists">Change the lists for this ${p.kind === 'route' ? 'route' : 'place'} only</button>`}
+            ${!swarm && p.kind === 'route' ? '<button class="start-swarm">Start a swarm</button>' : ''}
+            <a class="button-like" href="#encounters/place/loc:${esc(p.id)}">Roll an encounter here</a></div>` : ''}`}`;
     }
 
     const gmBlock = owner ? `<section class="gm-block"><h3>GM only <span class="badge">Players can't see this</span></h3>
@@ -343,7 +391,8 @@ export function mount(root, ctx, param = '') {
         ${b.notes ? `<dt>Notes</dt><dd>${md(b.notes)}</dd>` : ''}
       </dl>
       <h3>Wild Pokemon</h3>
-      ${listTable(b.lists, { editable: true, owner: `biome:${b.id}`, biomeId: b.id })}<p class="slot-msg" role="status"></p>
+      ${owner ? '' : '<p class="muted small">The GM reveals these as you learn about them.</p>'}
+      ${listTable(listsOf(b), { editable: owner, owner: `biome:${b.id}`, biomeId: b.id })}<p class="slot-msg" role="status"></p>
       ${using.length ? `<h3>Used by</h3><p>${using.map(p => `<button class="link goto" data-id="${esc(p.id)}">${esc(p.name)}</button>${p.lists ? ' (own lists)' : ''}`).join(', ')}</p>` : ''}
       <div class="row end">${owner ? '<button class="danger delete-biome">Delete…</button>' : ''}<button class="primary edit">Edit</button></div>`;
   }
@@ -395,6 +444,7 @@ export function mount(root, ctx, param = '') {
       } catch (err) { console.error(err); toast(err.message || String(err), { error: true }); }
     });
 
+    el.addEventListener('focusout', () => setTimeout(redrawIfIdle, 0));
     el.addEventListener('change', e => {
       if (e.target.classList.contains('slot')) saveSlot(e.target);
       // the form's fields depend on the kind
@@ -413,14 +463,15 @@ export function mount(root, ctx, param = '') {
         else if (b.classList.contains('cancel-edit')) { if (!openSheet.id) openSheet.close(); else { openSheet.edit = false; fillSheet(); } }
         else if (b.classList.contains('goto')) sheet('place', b.dataset.id);
         else if (b.classList.contains('goto-biome')) sheet('biome', b.dataset.id);
-        else if (b.classList.contains('own-lists') && p) {
-          const base = effectiveLists(p, biomes(), swarms()).lists;
-          await camp.put(collOf(p.id), { ...p, lists: JSON.parse(JSON.stringify(base || emptyLists())) }, `Own wild Pokemon lists: ${p.name}`);
+        else if (b.classList.contains('vis') && owner) await setVisible(b.closest('table.wild'), b.dataset.col, +b.dataset.i, b.getAttribute('aria-pressed') !== 'true');
+        else if (b.classList.contains('vis-all') && owner) await setVisible(el.querySelector('table.wild.editable'), null, null, b.dataset.v === '1');
+        else if (b.classList.contains('own-lists') && p && owner) {
+          const base = effectiveLists(p, biomes(), swarms(), full).lists;
+          await saveLists(camp, collOf(p.id), p, clone(base || emptyLists()), `Own wild Pokemon lists: ${p.name}`);
           fillSheet();
-        } else if (b.classList.contains('biome-lists') && p) {
+        } else if (b.classList.contains('biome-lists') && p && owner) {
           if (!await confirmBox('Use the biome\'s lists', `Drop ${p.name}'s own lists and use the ${biomeName(p.biomeId)} biome's lists again?`, { yes: 'Use the biome\'s lists' })) return;
-          const { lists, ...rest } = p;
-          await camp.put(collOf(p.id), rest, `Biome lists again: ${p.name}`);
+          await dropLists(camp, collOf(p.id), p, `Biome lists again: ${p.name}`);
           fillSheet();
         } else if (b.classList.contains('start-swarm') && p) startSwarm(p);
         else if (b.classList.contains('end-swarm')) {
@@ -438,12 +489,14 @@ export function mount(root, ctx, param = '') {
           if (!await confirmBox(`Delete ${p.name}`, `Delete ${p.name}? You can undo this from the History screen.${extra}`, { yes: 'Delete', danger: true })) return;
           await camp.del(collOf(p.id), p.id, `Deleted ${p.name}`);
           if (camp.get('gm_notes', p.id)) await camp.del('gm_notes', p.id, `Deleted GM notes: ${p.name}`);
+          if (camp.get('gm_lists', p.id)) await camp.del('gm_lists', p.id, `Deleted wild Pokemon list: ${p.name}`);
           openSheet.close(); renderResults();
         } else if (b.classList.contains('delete-biome')) {
           const bm = camp.get('biomes', openSheet.id);
           const n = places().filter(x => x.biomeId === bm.id).length;
           if (!await confirmBox(`Delete ${bm.name}`, `Delete the ${bm.name} biome?${n ? ` ${n} place${n > 1 ? 's use' : ' uses'} it and will have no biome.` : ''} You can undo this from the History screen.`, { yes: 'Delete', danger: true })) return;
           await camp.del('biomes', bm.id, `Deleted biome ${bm.name}`);
+          if (camp.get('gm_lists', bm.id)) await camp.del('gm_lists', bm.id, `Deleted wild Pokemon list: ${bm.name}`);
           openSheet.close(); renderResults();
         } else if (b.classList.contains('delete-region')) {
           const r = camp.get('regions', openSheet.id);
@@ -521,7 +574,7 @@ export function mount(root, ctx, param = '') {
   render();
   // #region/<place id>: open that place's sheet (used by links from notes)
   if (param && findPlace(camp, param)) sheet('place', param);
-  const watched = new Set(['regions', 'biomes', 'locations', 'gm_locations', 'gm_notes', 'swarms', 'meta']);
+  const watched = new Set(['regions', 'biomes', 'locations', 'gm_locations', 'gm_notes', 'gm_lists', 'swarms', 'meta']);
   return {
     update(coll) {
       if (coll === 'rules') { loadNames(); return; }

@@ -396,3 +396,17 @@ table.mart-list input:disabled, table.tweaks input:disabled { opacity: .35; }
   table.shelf td.row { flex-wrap: wrap; }
   table.shelf th, table.shelf td { padding-left: .25rem; padding-right: .25rem; }
 }
+
+/* oracle and story (build 7) */
+.badge.big { font-size: 1.05rem; padding: .2rem .7rem; }
+.oracle .likes { margin: .6rem 0; }
+.oracle .answer { margin-bottom: .2rem; }
+.inspire-words { font-size: 1.4rem; }
+.oracle-event { margin-top: .6rem; padding: .6rem .8rem; border-radius: var(--radius); border: 1px dashed var(--line); display: grid; gap: .35rem; justify-items: start; }
+.attitudes li { gap: .4rem; padding: .45rem 0; }
+.attitudes li + li { border-top: 1px solid var(--line); }
+.attitudes select { width: auto; }
+.link-row { gap: .35rem; margin-bottom: .4rem; }
+.link-row select { width: auto; }
+.countdown .stepper output { min-width: 2rem; text-align: center; }
+.faction h2 a { color: inherit; }

@@ -20,6 +20,7 @@ import * as D from '../days.js';
 import { notesFor } from './notes.js';
 import * as LK from '../legendkeeper.js';
 import * as M from '../marts.js';
+import * as S from '../story.js';
 
 const WEBHOOK_KEY = cid => `utt:webhook:${cid}`;   // the Discord webhook stays on the owner's device
 const LK_KEY = LK.KEY_STORE;                         // and so does the LegendKeeper API key
@@ -646,6 +647,12 @@ export function mount(root, ctx, param = '') {
     if (D.weekday(next) === 1 && camp.get('marts', 'regional')?.items?.length) {
       try { restocked = await M.restock(camp, next, { gameDate: next }); } catch (err) { console.error('restock', err); }
     }
+    // faction countdowns (Rules/09) roll on their time scale. Hidden ones are the owner's alone,
+    // so only the owner's device rolls them; days ended elsewhere are rolled from the Story screen.
+    let factions = [];
+    if (camp.isOwner) {
+      try { factions = [...await S.rollDue(camp, iso), ...await S.runVillainQueue(camp)]; } catch (err) { console.error('factions', err); }
+    }
     const careDue = camp.all('pokemon').filter(p => D.lastCare(p) && D.daysBetween(D.lastCare(p), next) === 7)
       .map(p => `${pkName(p)} (${camp.get('trainers', p.trainerId)?.name || '?'})`);
 
@@ -671,6 +678,7 @@ export function mount(root, ctx, param = '') {
         ${swarm !== null ? `<li><strong>Swarm roll: ${swarm}.</strong> ${swarm === 4 ? 'A swarm occurs somewhere in the region. Start it on the Region screen (a route\'s sheet → Start a swarm).' : 'No swarm this week.'}</li>` : ''}
         ${careDue.length ? `<li>Care Day available again: ${careDue.map(esc).join(', ')}.</li>` : ''}
         ${restocked.length ? `<li>Sunday night restock: ${restocked.length} mart${restocked.length > 1 ? 's have' : ' has'} new stock (Marts screen).</li>` : ''}
+        ${factions.length ? `<li>Faction countdowns: ${factions.map(r => esc(S.reportLine(r))).join(' ')}</li>` : ''}
         ${lkMsg ? `<li class="${lkMsg.includes('not synced') ? 'warn-text' : ''}">${esc(lkMsg)}</li>` : ''}
         ${posted ? `<li>${esc(posted)}</li>` : ''}
       </ul>

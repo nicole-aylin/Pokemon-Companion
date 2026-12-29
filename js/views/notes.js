@@ -57,6 +57,8 @@ export function mount(root, ctx, param = '') {
         const t = camp.get('trainers', p.trainerId);
         return [p.id, `${p.nickname ? `${p.nickname} (${p.species})` : p.species}${t ? `, ${t.name}` : ''}`];
       }).sort((a, b) => a[1].localeCompare(b[1]));
+      case 'npc': return [...camp.all('npcs'), ...(camp.isOwner ? camp.all('gm_npcs') : [])]
+        .map(n => [n.id, n.name]).sort((a, b) => String(a[1]).localeCompare(String(b[1])));
       case 'place': return [...camp.all('locations'), ...(camp.isOwner ? camp.all('gm_locations') : [])]
         .map(l => [l.id, l.name]).sort((a, b) => String(a[1]).localeCompare(String(b[1])));
       default: return null;
@@ -73,6 +75,7 @@ export function mount(root, ctx, param = '') {
     if (l.kind === 'pokemon') { const p = camp.get('pokemon', l.ref); return p ? `#team/${p.trainerId}` : ''; }
     if (l.kind === 'place') return `#region/${l.ref}`;
     if (l.kind === 'item') return `#lookup/${encodeURIComponent(l.ref)}`;
+    if (l.kind === 'npc') return targets('npc').some(([id]) => id === l.ref) ? `#story/npc/${l.ref}` : '';   // older notes named NPCs as text
     return '';
   }
 

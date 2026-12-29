@@ -22,10 +22,12 @@ import { newId } from './backend.js';
 // campaign owner may change it). ledger: the inventory ledger, append-only.
 // days, activities: the calendar's days and what each trainer spent them on (features 4 and 31)
 // marts: the regional mart list; stock: each mart's weekly stock (feature 5). trades (feature 36)
+// threads, npcs, countdowns: quest threads, NPCs and factions, faction countdowns (features 15, 16, 30; story.js)
 export const SHARED = ['rolls', 'history', 'notes', 'rules', 'regions', 'biomes', 'locations', 'swarms', 'meta',
-  'trainers', 'pokemon', 'ledger', 'days', 'activities', 'marts', 'stock', 'trades'];
-// Owner only: hidden places, GM notes on places, hidden towns' mart stock, and the history of changes to those
-export const GM_ONLY = ['gm_history', 'gm_locations', 'gm_notes', 'gm_stock'];
+  'trainers', 'pokemon', 'ledger', 'days', 'activities', 'marts', 'stock', 'trades', 'threads', 'npcs', 'countdowns'];
+// Owner only: hidden places, GM notes on places, hidden towns' mart stock, hidden threads, unmet NPCs,
+// unrevealed countdowns, and the history of changes to those
+export const GM_ONLY = ['gm_history', 'gm_locations', 'gm_notes', 'gm_stock', 'gm_threads', 'gm_npcs', 'gm_countdowns'];
 export const COLLECTIONS = [...SHARED, ...GM_ONLY];
 // not recorded change by change. Mart stock is recorded by the roll log (restocks) and the ledger
 // (purchases), and undoing a purchase in the Bag puts it back on the shelf.

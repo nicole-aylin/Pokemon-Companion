@@ -1,5 +1,5 @@
 // App shell: connects storage, keeps the campaign list, opens the current campaign and shows
-// one view at a time. The view is the URL hash (#campaigns, #team, #calendar, #notes, #dice, #marts, #trades, #lookup, #history…).
+// one view at a time. The view is the URL hash (#campaigns, #team, #calendar, #notes, #dice, #oracle, #story, #marts, #trades, #lookup, #history…).
 //
 // Each view module exports mount(root, ctx) and returns { update(coll), unmount() }.
 // update() is called when the open campaign's data changes, so a view can redraw only what it
@@ -18,6 +18,8 @@ import * as calendarView from './views/calendar.js';
 import * as notesView from './views/notes.js';
 import * as martsView from './views/marts.js';
 import * as tradesView from './views/trades.js';
+import * as oracleView from './views/oracle.js';
+import * as storyView from './views/story.js';
 import { settleMine } from './trades.js';
 import { toast } from './ui.js';
 
@@ -26,6 +28,8 @@ const VIEWS = {
   team: { label: 'Team', icon: '☺', mod: teamView, needsCampaign: true },
   bag: { label: 'Bag', icon: '⛁', mod: { mount: (root, ctx) => teamView.mount(root, ctx, '@bag') }, needsCampaign: true },
   dice: { label: 'Dice', icon: '⚄', mod: diceView, needsCampaign: true },
+  oracle: { label: 'Oracle', icon: '◎', mod: oracleView, needsCampaign: true },
+  story: { label: 'Story', icon: '⚑', mod: storyView, needsCampaign: true },
   calendar: { label: 'Calendar', icon: '▦', mod: calendarView, needsCampaign: true },
   notes: { label: 'Notes', icon: '✎', mod: notesView, needsCampaign: true },
   region: { label: 'Region', icon: '⌖', mod: regionView, needsCampaign: true },

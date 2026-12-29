@@ -1,6 +1,6 @@
 // App shell: connects storage, keeps the campaign list, opens the current campaign and shows
-// one view at a time. The view is the URL hash (#team, #bag, #battles, #encounters, #calendar, #notes, #region, #marts, #story, #oracle, #lookup, #campaigns, #history…;
-// the dice open in a pop-up from the header).
+// one view at a time. The view is the URL hash (#team, #battles, #calendar, #region, #marts, #campaigns, and the screens under
+// them; #dice, #oracle and #lookup open as pop-ups from the header).
 //
 // Each view module exports mount(root, ctx) and returns { update(coll), unmount() }.
 // update() is called when the open campaign's data changes, so a view can redraw only what it
@@ -32,30 +32,36 @@ import { settleMine } from './trades.js';
 import { secureLists } from './region.js';
 import { toast, modal } from './ui.js';
 
-// The navigation shows these in this order (hidden ones are reached from another screen).
-// Dice isn't a tab: the Dice button in the header opens it over whatever screen is open.
+// Six tabs, in this order: Team, Battle, Calendar, World, Shopping, Campaigns. Every other screen
+// belongs to one of them (navAs). A tab with `sections` shows them as tabs along the top of each of
+// its screens. Dice, Oracle and Rules aren't tabs: header buttons open them over the current screen.
 const VIEWS = {
   team: { label: 'Team', icon: '☺', mod: teamView, needsCampaign: true },
-  bag: { label: 'Bag', icon: '⛁', mod: { mount: (root, ctx) => teamView.mount(root, ctx, '@bag') }, needsCampaign: true },
-  battles: { label: 'Battle', icon: '⚔', mod: battleView, needsCampaign: true },
-  encounters: { label: 'Wild', icon: '❦', mod: encountersView, needsCampaign: true },
+  battles: { label: 'Battle', icon: '⚔', mod: battleView, needsCampaign: true, sections: ['encounters', 'battles', 'contests'], tabLabel: 'Battles' },
   calendar: { label: 'Calendar', icon: '▦', mod: calendarView, needsCampaign: true },
-  region: { label: 'Region', icon: '⌖', mod: regionView, needsCampaign: true },
+  region: { label: 'World', icon: '⌖', mod: regionView, needsCampaign: true, sections: ['region', 'story'], tabLabel: 'Region' },
   marts: { label: 'Shopping', icon: '⛫', mod: martsView, needsCampaign: true },
-  story: { label: 'Story', icon: '⚑', mod: storyView, needsCampaign: true },
-  oracle: { label: 'Oracle', icon: '◎', mod: oracleView, needsCampaign: true },
-  lookup: { label: 'Rules', icon: '❖', mod: lookupView, needsCampaign: false },
-  campaigns: { label: 'Campaigns', icon: '◫', mod: campaignsView, needsCampaign: false },
-  history: { label: 'History', icon: '↺', mod: historyView, needsCampaign: true },
-  // reached from other screens
-  notes: { label: 'Notes', mod: notesView, needsCampaign: true, hidden: true, navAs: 'calendar' },
+  campaigns: { label: 'Campaigns', icon: '◫', mod: campaignsView, needsCampaign: false, sections: ['campaigns', 'history'] },
+  // reached from those
+  encounters: { label: 'Wild', mod: encountersView, needsCampaign: true, hidden: true, navAs: 'battles' },
   contests: { label: 'Contests', mod: contestsView, needsCampaign: true, hidden: true, navAs: 'battles' },
-  trades: { label: 'Trades', mod: tradesView, needsCampaign: true, hidden: true, navAs: 'marts' },
+  story: { label: 'Story', mod: storyView, needsCampaign: true, hidden: true, navAs: 'region' },
+  rumors: { label: 'Rumors', mod: rumorsView, needsCampaign: true, hidden: true, navAs: 'region', section: 'story' },
+  npcgen: { label: 'Random NPC', mod: npcgenView, needsCampaign: true, hidden: true, navAs: 'region', section: 'story' },
+  history: { label: 'History', mod: historyView, needsCampaign: true, hidden: true, navAs: 'campaigns' },
+  setup: { label: 'New campaign', mod: setupView, needsCampaign: false, hidden: true, navAs: 'campaigns', section: 'campaigns' },
+  bag: { label: 'Bag', mod: { mount: (root, ctx) => teamView.mount(root, ctx, '@bag') }, needsCampaign: true, hidden: true, navAs: 'team' },
   breeding: { label: 'Breeding', mod: breedingView, needsCampaign: true, hidden: true, navAs: 'team' },
-  rumors: { label: 'Rumors', mod: rumorsView, needsCampaign: true, hidden: true, navAs: 'story' },
-  npcgen: { label: 'Random NPC', mod: npcgenView, needsCampaign: true, hidden: true, navAs: 'story' },
+  notes: { label: 'Notes', mod: notesView, needsCampaign: true, hidden: true, navAs: 'calendar' },
   travel: { label: 'Travel', mod: travelView, needsCampaign: true, hidden: true, navAs: 'calendar' },
-  setup: { label: 'New campaign', mod: setupView, needsCampaign: false, hidden: true },
+  trades: { label: 'Trades', mod: tradesView, needsCampaign: true, hidden: true, navAs: 'marts' },
+};
+// The pop-ups the header opens over the current screen. Their old addresses (#dice, #oracle,
+// #lookup/<search>) open them too.
+const POPUPS = {
+  dice: { label: 'Dice', icon: '⚄', mod: diceView, needsCampaign: true, about: 'Dice: roll, and the roll log' },
+  oracle: { label: 'Oracle', icon: '◎', mod: oracleView, needsCampaign: true, about: 'Oracle: the 1d20 oracle' },
+  lookup: { label: 'Rules', icon: '❖', mod: lookupView, needsCampaign: false, about: 'Rules: look up the rules and data' },
 };
 const CURRENT = 'utt:current';
 
@@ -109,7 +115,7 @@ function openCampaign(id, { quiet = false, view = 'team' } = {}) {
   if (!rec) return;
   ctx.campaign?.close();
   ctx.campaign = new Campaign(ctx.backend, rec).open();
-  ctx.campaign.onChange(coll => { mounted?.view.update?.(coll); dice?.view.update?.(coll); });
+  ctx.campaign.onChange(coll => { mounted?.view.update?.(coll); popup?.view.update?.(coll); });
   // finish my part of any accepted trade (moving my Pokemon), whichever screen is open
   const camp = ctx.campaign;
   camp.whenLoaded().then(() => {
@@ -170,38 +176,59 @@ async function join(cid, code) {
 function route() {
   const [head, ...rest] = location.hash.slice(1).split('/');
   if (head === 'join') { join(rest[0], rest[1]); return; }
-  // old #dice links open the Dice pop-up over the Team screen
-  if (head === 'dice') { history.replaceState(null, '', ctx.campaign ? '#team' : '#campaigns'); route(); openDice(); return; }
-  let name = head || (ctx.campaign ? 'team' : 'campaigns');
   const param = rest.join('/');
+  // a pop-up's address opens it over the screen that's open (or the first one)
+  if (POPUPS[head]) {
+    const back = mounted ? `#${mounted.name}${mounted.param ? `/${mounted.param}` : ''}` : (ctx.campaign ? '#team' : '#campaigns');
+    history.replaceState(null, '', back);
+    if (!mounted) route();
+    openPopup(head, param);
+    return;
+  }
+  let name = head || (ctx.campaign ? 'team' : 'campaigns');
   if (!VIEWS[name]) name = 'campaigns';
   if (VIEWS[name].needsCampaign && !ctx.campaign) name = 'campaigns';
   mounted?.view.unmount?.();
-  closeDice();
+  closePopup();
   document.querySelectorAll('.modal-wrap').forEach(m => m.remove()); // a dialog belongs to the view it came from
   // each view gets a fresh element, so event listeners from the last view go with it
   const holder = document.getElementById('view');
   const root = document.createElement('div');
   root.className = 'view-root';
-  holder.replaceChildren(root);
+  holder.replaceChildren(...sectionTabs(name), root);
   holder.dataset.view = name;
-  mounted = { name, view: VIEWS[name].mod.mount(root, ctx, param) || {} };
+  mounted = { name, param, view: VIEWS[name].mod.mount(root, ctx, param) || {} };
   renderNav(name);
   window.scrollTo(0, 0);
 }
 
-// ---------------------------------------------------------------- the Dice pop-up (feature 11)
-// The dice roller and roll log open over the current screen, from the header's Dice button.
-let dice = null;   // { view, close }
-function openDice() {
-  if (!ctx.campaign) return;
-  if (dice) return;
-  const m = modal('Dice', '', { onClose: () => { dice?.view.unmount?.(); dice = null; } });
-  m.el.classList.add('dice-modal');
-  const body = m.el.querySelector('.modal-body');
-  dice = { view: diceView.mount(body, ctx) || {}, close: m.close };
+/** The section tabs along the top of a screen whose tab has sections (Battle, World, Campaigns). */
+function sectionTabs(name) {
+  const tab = VIEWS[name].sections ? name : VIEWS[name].navAs;
+  const list = (VIEWS[tab]?.sections || []).filter(k => !VIEWS[k].needsCampaign || ctx.campaign);
+  if (list.length < 2) return [];
+  const here = VIEWS[name].section || name;
+  const el = document.createElement('nav');
+  el.className = 'chips sections';
+  el.setAttribute('aria-label', `${VIEWS[tab].label} sections`);
+  el.innerHTML = list.map(k => `<a class="chip ${k === here ? 'on' : ''}" href="#${k}" ${k === here ? 'aria-current="page"' : ''}>${esc(k === tab ? VIEWS[k].tabLabel || VIEWS[k].label : VIEWS[k].label)}</a>`).join('');
+  return [el];
 }
-function closeDice() { dice?.close(); }
+
+// ---------------------------------------------------------------- the header pop-ups
+// Dice (feature 11), the Oracle (feature 10) and Rules lookup (feature 14) open over the current
+// screen, so a roll or a look-up never loses your place. One is open at a time.
+let popup = null;   // { name, view, close }
+function openPopup(name, param = '') {
+  const p = POPUPS[name];
+  if (!p || (p.needsCampaign && !ctx.campaign)) return;
+  if (popup?.name === name) return;
+  closePopup();
+  const m = modal(p.label, '', { onClose: () => { if (popup?.close === m.close) { popup.view.unmount?.(); popup = null; } } });
+  m.el.classList.add('popup-modal', `${name}-modal`);
+  popup = { name, close: m.close, view: p.mod.mount(m.el.querySelector('.modal-body'), ctx, param) || {} };
+}
+function closePopup() { popup?.close(); }
 
 function renderHeader() {
   const c = ctx.campaign;
@@ -213,11 +240,11 @@ function renderHeader() {
     <a class="brand" href="#campaigns">Tasmere Companion</a>
     <span class="current">${c ? esc(c.record.name) + (c.isOwner ? ' <span class="badge">Owner</span>' : '') : '<span class="muted">No campaign open</span>'}</span>
     <span class="spacer"></span>
-    ${c ? '<button class="dice-btn" aria-label="Dice: roll, and the roll log"><span aria-hidden="true">⚄</span> Dice</button>' : ''}
-    <span class="sync ${ctx.backend.status}" title="${ctx.backend.status === 'offline' ? 'No connection. Your changes are saved on this device and sent when the connection returns.' : 'Where your changes are saved'}">${status}</span>
+    <span class="pop-btns">${Object.entries(POPUPS).filter(([, p]) => !p.needsCampaign || c).map(([k, p]) => `<button class="pop-btn" data-pop="${k}" aria-label="${esc(p.about)}" title="${esc(p.label)}"><span aria-hidden="true">${p.icon}</span><span class="lbl">${esc(p.label)}</span></button>`).join('')}</span>
+    <span class="sync ${ctx.backend.status}${waiting ? ' saving' : ''}" title="${ctx.backend.status === 'offline' ? 'No connection. Your changes are saved on this device and sent when the connection returns.' : 'Where your changes are saved'}">${status}</span>
     ${ctx.backend.signOut ? `<button class="link signout" title="${esc(ctx.backend.me.email)}">Sign out</button>` : ''}`;
   document.querySelector('#top .signout')?.addEventListener('click', () => ctx.backend.signOut());
-  document.querySelector('#top .dice-btn')?.addEventListener('click', openDice);
+  document.querySelectorAll('#top .pop-btn').forEach(b => b.addEventListener('click', () => openPopup(b.dataset.pop)));
 }
 
 function renderNav(active) {

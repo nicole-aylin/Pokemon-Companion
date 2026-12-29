@@ -469,8 +469,30 @@ li.combatant select, .field-form select, .contest-rows select, .crowd select { w
 .hall-ribbon:disabled { cursor: default; opacity: 1; }
 .prog-dates { margin: 0 0 .4rem; }
 
-/* the Dice button in the header, and its pop-up */
-#top .dice-btn { min-height: 34px; padding: .2rem .7rem; background: #ffffff1a; color: #fff; border-color: #ffffff40; white-space: nowrap; }
-#top .dice-btn:hover { background: #ffffff33; }
-.dice-modal .modal { width: min(640px, 100%); }
-.dice-modal .modal-body .card { box-shadow: none; }
+/* the header's pop-up buttons (Dice, Oracle, Rules), and the pop-ups */
+#top .pop-btns { display: flex; gap: .3rem; }
+#top .pop-btn { min-height: 34px; padding: .2rem .6rem; background: #ffffff1a; color: #fff; border-color: #ffffff40; white-space: nowrap; display: inline-flex; align-items: center; gap: .3rem; }
+#top .pop-btn:hover { background: #ffffff33; }
+@media (max-width: 720px) { #top .pop-btn .lbl { display: none; } #top .pop-btn { min-width: 38px; justify-content: center; font-size: 1.1rem; } }
+.popup-modal .modal { width: min(680px, 100%); }
+.popup-modal .modal-body .card { box-shadow: none; }
+
+/* section tabs along the top of a tab's screens (Battle, World, Campaigns) */
+.sections { margin: 0 0 .8rem; }
+.sections a.chip { display: inline-flex; align-items: center; border: 1px solid var(--line); background: var(--card); color: inherit; text-decoration: none; }
+.sections a.chip.on { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+
+/* phones: the header keeps the brand, the campaign name and the pop-up buttons; the save status
+   shows only when it matters (offline, or saving) */
+@media (max-width: 720px) {
+  #top { gap: .45rem; overflow: hidden; }
+  #top .brand { font-size: .9rem; }
+  #top .current { flex: 1 1 0; }
+  #top .spacer { display: none; }
+  #top .sync.local, #top .sync.synced:not(.saving) { display: none; }
+  #top .sync { max-width: 6rem; overflow: hidden; text-overflow: ellipsis; }
+}
+@media (max-width: 720px) {
+  #nav a { flex: 1 1 0; min-width: 0; padding-left: 0; padding-right: 0; }
+  #nav a span:last-child { font-size: .68rem; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}

@@ -60,7 +60,7 @@ export function mount(root, ctx, param = '') {
 
   function listPage() {
     const all = camp.all('contests').sort((a, b) => (b.at || 0) - (a.at || 0));
-    return `<section class="card"><header class="row wrap"><h1>Contests</h1><span class="spacer"></span><a href="#battles" class="button-like">Battles</a><button class="primary new-contest">New contest</button></header>
+    return `<section class="card"><header class="row wrap"><h1>Contests</h1><span class="spacer"></span><button class="primary new-contest">New contest</button></header>
       <p class="muted small">Any contest of skill in front of judges (Rules/12): a Talent Round, then three Action rounds. A Contest Circuit winner gets a Contest Ribbon; 5 enter the Grand Festival.</p></section>
       ${all.length ? `<section class="card"><ul class="plain place-list">${all.map(c => `<li><a class="row-btn" href="#contests/${esc(c.id)}"><span class="name">${esc(c.title)}</span>
         ${c.circuit ? '<span class="badge">Contest Circuit</span>' : ''}<span class="badge ${c.status === 'done' ? 'muted' : 'safe'}">${c.status === 'done' ? `Won by ${esc((c.winners || []).map(w => entrant(c, w)?.name).join(' and ') || '?')}` : 'Going on'}</span>

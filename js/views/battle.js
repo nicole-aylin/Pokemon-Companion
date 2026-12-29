@@ -160,7 +160,7 @@ export function mount(root, ctx, param = '') {
       <span class="badge ${b.status === 'done' ? 'muted' : 'safe'}">${b.status === 'done' ? esc(b.result?.label || 'Ended') : `Round ${b.round}`}</span>
       <span class="muted small sub">${esc(D.shortDate(b.gameDate || ''))} · ${b.combatants.filter(c => B.isPokemon(c)).map(c => esc(c.name)).join(', ')}</span></a></li>`;
     return `<section class="card"><header class="row wrap"><h1>Battles</h1><span class="spacer"></span>
-        <a href="#contests" class="button-like">Contests</a><button class="primary new-battle">New battle</button></header>
+        <button class="primary new-battle">New battle</button></header>
       <p class="muted small">Turn order, Health, conditions, stages, weather and damage, round by round (Rules/06, 07, 13, 14). Start one here, or from an encounter on the <a href="#encounters/open">Wild</a> screen.</p></section>
       ${live.length ? `<section class="card"><h2>Going on</h2><ul class="plain place-list">${live.map(row).join('')}</ul></section>` : ''}
       ${done.length ? `<section class="card"><h2>Past battles</h2><ul class="plain place-list">${done.slice(0, 30).map(row).join('')}</ul></section>` : ''}

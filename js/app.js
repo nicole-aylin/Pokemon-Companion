@@ -1,5 +1,5 @@
 // App shell: connects storage, keeps the campaign list, opens the current campaign and shows
-// one view at a time. The view is the URL hash (#campaigns, #team, #breeding, #calendar, #travel, #notes, #dice, #oracle, #story, #encounters, #marts, #trades, #lookup, #history…).
+// one view at a time. The view is the URL hash (#dice, #team, #bag, #battles, #encounters, #calendar, #notes, #region, #marts, #story, #oracle, #lookup, #campaigns, #history…).
 //
 // Each view module exports mount(root, ctx) and returns { update(coll), unmount() }.
 // update() is called when the open campaign's data changes, so a view can redraw only what it
@@ -31,27 +31,30 @@ import { settleMine } from './trades.js';
 import { secureLists } from './region.js';
 import { toast } from './ui.js';
 
+// The navigation shows these in this order (hidden ones are reached from another screen).
+// `sub` gives a screen sub tabs, shown above it and above each screen in the list.
 const VIEWS = {
-  campaigns: { label: 'Campaigns', icon: '◫', mod: campaignsView, needsCampaign: false },
+  dice: { label: 'Dice', icon: '⚄', mod: diceView, needsCampaign: true },
   team: { label: 'Team', icon: '☺', mod: teamView, needsCampaign: true },
   bag: { label: 'Bag', icon: '⛁', mod: { mount: (root, ctx) => teamView.mount(root, ctx, '@bag') }, needsCampaign: true },
-  dice: { label: 'Dice', icon: '⚄', mod: diceView, needsCampaign: true },
-  oracle: { label: 'Oracle', icon: '◎', mod: oracleView, needsCampaign: true },
-  story: { label: 'Story', icon: '⚑', mod: storyView, needsCampaign: true },
-  encounters: { label: 'Wild', icon: '❦', mod: encountersView, needsCampaign: true },
   battles: { label: 'Battle', icon: '⚔', mod: battleView, needsCampaign: true },
+  encounters: { label: 'Wild', icon: '❦', mod: encountersView, needsCampaign: true },
+  calendar: { label: 'Calendar', icon: '▦', mod: calendarView, needsCampaign: true, sub: ['calendar', 'notes'] },
+  region: { label: 'Region', icon: '⌖', mod: regionView, needsCampaign: true, sub: ['region', 'marts'] },
+  story: { label: 'Story', icon: '⚑', mod: storyView, needsCampaign: true },
+  oracle: { label: 'Oracle', icon: '◎', mod: oracleView, needsCampaign: true },
+  lookup: { label: 'Rules', icon: '❖', mod: lookupView, needsCampaign: false },
+  campaigns: { label: 'Campaigns', icon: '◫', mod: campaignsView, needsCampaign: false },
+  history: { label: 'History', icon: '↺', mod: historyView, needsCampaign: true },
+  // reached from other screens
+  notes: { label: 'Notes', mod: notesView, needsCampaign: true, hidden: true, navAs: 'calendar' },
+  marts: { label: 'Marts', mod: martsView, needsCampaign: true, hidden: true, navAs: 'region' },
   contests: { label: 'Contests', mod: contestsView, needsCampaign: true, hidden: true, navAs: 'battles' },
-  calendar: { label: 'Calendar', icon: '▦', mod: calendarView, needsCampaign: true },
-  notes: { label: 'Notes', icon: '✎', mod: notesView, needsCampaign: true },
-  region: { label: 'Region', icon: '⌖', mod: regionView, needsCampaign: true },
-  marts: { label: 'Marts', icon: '⛫', mod: martsView, needsCampaign: true },
   trades: { label: 'Trades', mod: tradesView, needsCampaign: true, hidden: true },
   breeding: { label: 'Breeding', mod: breedingView, needsCampaign: true, hidden: true, navAs: 'team' },
   rumors: { label: 'Rumors', mod: rumorsView, needsCampaign: true, hidden: true, navAs: 'story' },
   npcgen: { label: 'Random NPC', mod: npcgenView, needsCampaign: true, hidden: true, navAs: 'story' },
   travel: { label: 'Travel', mod: travelView, needsCampaign: true, hidden: true, navAs: 'calendar' },
-  lookup: { label: 'Rules', icon: '❖', mod: lookupView, needsCampaign: false },
-  history: { label: 'History', icon: '↺', mod: historyView, needsCampaign: true },
   setup: { label: 'New campaign', mod: setupView, needsCampaign: false, hidden: true },
 };
 const CURRENT = 'utt:current';
@@ -177,11 +180,23 @@ function route() {
   const holder = document.getElementById('view');
   const root = document.createElement('div');
   root.className = 'view-root';
-  holder.replaceChildren(root);
+  holder.replaceChildren(...subTabs(name), root);
   holder.dataset.view = name;
   mounted = { name, view: VIEWS[name].mod.mount(root, ctx, param) || {} };
   renderNav(name);
   window.scrollTo(0, 0);
+}
+
+/** The sub tabs above a screen that has them (Calendar | Notes, Region | Marts), or nothing. */
+function subTabs(name) {
+  const group = VIEWS[name].sub ? name : VIEWS[name].navAs;
+  const list = VIEWS[group]?.sub;
+  if (!list || !list.includes(name)) return [];
+  const el = document.createElement('nav');
+  el.className = 'chips subtabs';
+  el.setAttribute('aria-label', `${VIEWS[group].label} sections`);
+  el.innerHTML = list.map(k => `<a class="chip ${k === name ? 'on' : ''}" href="#${k}" ${k === name ? 'aria-current="page"' : ''}>${esc(VIEWS[k].label)}</a>`).join('');
+  return [el];
 }
 
 function renderHeader() {

@@ -13,6 +13,7 @@ import { load as loadRules } from '../rules.js';
 import * as C from '../characters.js';
 import * as D from '../days.js';
 import * as K from '../contests.js';
+import { RIBBON_KINDS } from '../icons.js';
 
 const clone = v => JSON.parse(JSON.stringify(v));
 
@@ -139,6 +140,7 @@ export function mount(root, ctx, param = '') {
       <label>Name <input name="cname" maxlength="80" value="Contest" required></label>
       <div class="two"><label>Contest hall <select name="hall"><option value="">None</option>${halls().map(h => `<option value="${esc(h.id)}">${esc(h.services.contestHall)}, ${esc(h.name)}</option>`).join('')}</select></label>
         <label class="check"><input type="checkbox" name="circuit" checked> A Contest Circuit event (Flair; the winner gets a ribbon)</label></div>
+      <label>Ribbon category <select name="category"><option value="">None</option>${RIBBON_KINDS.map(k => `<option>${k}</option>`).join('')}</select></label>
       <div class="two"><label>Judges <input name="judges" type="number" min="1" max="9" value="${K.DEFAULTS.judges}"></label><label>Talent Round DC <input name="talentDC" type="number" min="1" max="40" value="${K.DEFAULTS.talentDC}"></label></div>
       <fieldset><legend>Entrants</legend>${ts.map(t => `<div class="row wrap"><label class="check"><input type="checkbox" name="t" value="${esc(t.id)}" checked> ${esc(t.name)}</label>
         <label class="small">with <select name="p-${esc(t.id)}">${teamOf(t.id).map(p => `<option value="${esc(p.id)}">${esc(p.nickname || p.species)}</option>`).join('')}</select></label></div>`).join('') || '<p class="muted small">No trainer has a team yet.</p>'}
@@ -161,7 +163,7 @@ export function mount(root, ctx, param = '') {
       if (entrants.length < 1) { f.querySelector('.err').textContent = 'Add at least one entrant.'; return; }
       const hall = f.hall.value ? camp.get('locations', f.hall.value) : null;
       const c = {
-        id: newId(), title: f.cname.value.trim() || 'Contest', hallId: hall?.id || '', hall: hall ? `${hall.services.contestHall}, ${hall.name}` : '',
+        id: newId(), title: f.cname.value.trim() || 'Contest', hallId: hall?.id || '', hall: hall ? `${hall.services.contestHall}, ${hall.name}` : '', category: f.category.value,
         gameDate: camp.today(), circuit: f.circuit.checked, skill: 'Flair', judges: Math.max(1, +f.judges.value || 3), talentDC: Math.max(1, +f.talentDC.value || 12),
         entrants, talent: {}, rounds: K.emptyRounds(), status: 'open', winners: [], ribbon: null, by: me, at: Date.now(),
       };
@@ -267,7 +269,7 @@ export function mount(root, ctx, param = '') {
     const loc = c.hallId ? camp.get('locations', c.hallId) : null;
     const h = String(loc?.services?.contestHall || '').trim();
     const name = loc && h ? (h.toLowerCase().includes(loc.name.toLowerCase()) ? h : `${loc.name} ${h}`) : (c.hall || `${c.title} Ribbon`);
-    await camp.put('trainers', { ...t, ribbons: [...(t.ribbons || []), { name, hall: name, hallId: c.hallId || '', date: c.gameDate || camp.today() }] }, `${t.name}: a Contest Ribbon (${name})`);
+    await camp.put('trainers', { ...t, ribbons: [...(t.ribbons || []), { name, hall: name, hallId: c.hallId || '', category: c.category || '', date: c.gameDate || camp.today() }] }, `${t.name}: a Contest Ribbon (${name})`);
     await change(x => { x.ribbon = { trainerId: t.id, at: Date.now() }; }, 'Contest: the ribbon is given');
     toast(`🎀 ${t.name} has ${(t.ribbons || []).length + 1} Contest Ribbon${(t.ribbons || []).length ? 's' : ''}.`);
   }

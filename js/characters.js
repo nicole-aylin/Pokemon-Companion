@@ -12,7 +12,8 @@
 //   trainers/{id}  { owner (email), name, archetypes [], stats {FORT,PHY,EDU,AWR,CHA}, level,
 //                    skills {skill: points}, typeSpecs [{type, points}], specs [{name, points}]
 //                    (🏠 non-type specializations), health, honour, fame {league, contest, public},
-//                    badges [{type, name, gym, date}], ribbons [], grandFestival, stickers [],
+//                    badges [{type, name, gym, date}], ribbons [{name, hall, hallId, category, date}]
+//                    (category: Cool, Beauty, Cute, Clever, Tough or ''), grandFestival, stickers [],
 //                    teraOrb, fatigue, dex {seen [], caught []}, status [] }
 //   pokemon/{id}   { owner, trainerId, place 'team'|'box', order, species, nickname, rank, exp,
 //                    growth, types [], teraType, base {hp,atk,def,spa,spd,spe}, nature, vitamins [],

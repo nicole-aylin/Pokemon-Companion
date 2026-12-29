@@ -18,6 +18,7 @@ import * as D from '../days.js';
 import * as E from '../encounters.js';
 import * as B from '../combat.js';
 import { weatherOn } from '../weather.js';
+import { typeLoz, typeFill } from '../icons.js';
 
 const PHASES = { priority: 'Priority Phase', turns: 'Turn Order', crowd: 'Crowd Phase' };
 const STAT_LABEL = Object.fromEntries(B.STAGE_STATS);
@@ -31,6 +32,7 @@ export function mount(root, ctx, param = '') {
   const [head, encParam] = String(param || '').split('/');
   const id = head && head !== 'new' ? head : '';
   let pending = false;
+  const view = { sel: null, last: {} };   // the combatant shown in the middle panel, and the last stat roll of each
 
   const battle = () => (id ? camp.get('battles', id) : null);
   const canEdit = rec => camp.isOwner || rec?.owner === me;
@@ -173,21 +175,101 @@ export function mount(root, ctx, param = '') {
     const now = b.phase === 'turns' ? byCid(b, b.turn) : null;
     const inB = order.filter(c => !B.fainted(c));
     const out = b.combatants.filter(c => !c.inBattle || c.joinNext || B.fainted(c));
-    return `<section class="card battle-head">
-      <header class="row wrap"><a href="#battles" class="back" aria-label="All battles">← Battles</a><h1>${esc(b.title)}</h1><span class="spacer"></span>
-        ${done ? `<span class="badge muted">${esc(b.result?.label || 'Ended')}</span>` : `<span class="badge safe">Round ${b.round}</span><span class="badge">${PHASES[b.phase]}</span>`}</header>
+    if (!byCid(b, view.sel)) view.sel = null;
+    const sel = byCid(b, view.sel) || now || inB[0] || b.combatants[0];
+    const w = b.weather;
+    return `<div class="battle-dash">
+    <section class="scr bt-head">
+      <div class="row wrap"><a href="#battles" class="back" aria-label="All battles">←</a><h1>${esc(b.title)}</h1>
+        ${done ? `<span class="pill dark">${esc(b.result?.label || 'Ended')}</span>` : `<span class="pill dark">Round ${b.round} · ${PHASES[b.phase]}</span>`}
+        ${w?.key ? `<span class="pill dark">${esc(w.key)}${w.rounds ? ` · ${w.rounds}` : ''}</span>` : ''}<span class="spacer"></span></div>
       ${done ? resultHtml(b) : phaseHtml(b, now)}
     </section>
-    ${done ? '' : fieldHtml(b)}
-    ${limitNotes(b)}
-    <section class="card"><h2>${done ? 'At the end' : 'Turn order'}</h2>
-      ${inB.length ? `<ol class="plain combatants">${inB.map(c => rowHtml(b, c, c.cid === b.turn && b.phase === 'turns')).join('')}</ol>` : '<p class="muted">No one is in battle.</p>'}</section>
-    ${out.length ? `<section class="card"><h2>Not in battle</h2><ol class="plain combatants">${out.map(c => rowHtml(b, c, false)).join('')}</ol>
-      ${done ? '' : '<p class="muted small">A Pokemon sent out rolls its Speed and joins at the next Priority Phase (Rules/06). One that fainted can be replaced with no penalty.</p>'}</section>` : ''}
-    ${done ? '' : `<section class="card"><div class="row wrap"><button class="add-foe">Add a Pokemon…</button><button class="add-trainer">Add a trainer…</button>
-      <span class="spacer"></span><button class="danger small del-battle">Delete</button></div></section>`}
-    ${b.crowd?.on && !done ? crowdHtml(b) : ''}
-    <section class="card"><h2>Log</h2>${(b.log || []).length ? `<ol class="plain battle-log">${[...b.log].reverse().slice(0, 80).map(l => `<li><span class="badge muted">R${l.round}</span> ${esc(l.text)}</li>`).join('')}</ol>` : '<p class="muted small">Nothing yet.</p>'}</section>`;
+    <section class="scr bt-order"><div class="lbl">${done ? 'At the end' : 'Turn order'}</div>
+      <ol class="plain order-list">${inB.map(c => orderRow(b, c, sel)).join('') || '<li class="muted small">No one is in battle.</li>'}</ol>
+      ${out.length ? `<div class="lbl">Not in battle</div><ol class="plain order-list">${out.map(c => orderRow(b, c, sel)).join('')}</ol>` : ''}
+      ${done ? '' : `<div class="row bt-add"><button class="add-foe small">Add Pokemon</button><button class="add-trainer small">Add trainer</button></div>`}
+    </section>
+    ${sel ? focusHtml(b, sel, now) : '<section class="scr bt-focus"><p class="muted">No one in this battle yet.</p></section>'}
+    <section class="scr bt-side">
+      ${limitNotes(b)}
+      <div class="lbl">Log</div>
+      ${(b.log || []).length ? `<ol class="plain battle-log">${[...b.log].reverse().slice(0, 80).map(l => `<li><span class="muted">R${l.round}</span> ${esc(l.text)}</li>`).join('')}</ol>` : '<p class="muted small">Nothing yet.</p>'}
+      ${done ? '' : fieldHtml(b)}
+      ${b.crowd?.on && !done ? crowdHtml(b) : ''}
+      ${done ? '' : '<div class="row"><span class="spacer"></span><button class="danger small del-battle">Delete battle</button></div>'}
+    </section>
+    </div>`;
+  }
+
+  /** One line of the turn order: initiative, name, Health, notes, and the side's colour. */
+  function orderRow(b, c, sel) {
+    const pct = c.maxHealth ? Math.max(0, Math.min(100, (c.health / c.maxHealth) * 100)) : 0;
+    const iv = B.initValue(c);
+    const tr = c.trainerCid ? byCid(b, c.trainerCid) : null;
+    const cur = c.cid === b.turn && b.phase === 'turns';
+    const sub = c.kind === 'trainer' ? `Trainer · PHY ${esc(c.phy || '?')}` : `${esc(c.kind === 'wild' ? 'Wild' : c.species && c.species !== c.name ? c.species : tr ? `${tr.name}'s` : 'Pokemon')} · R${c.rank}`;
+    const stages = B.STAGE_STATS.filter(([k]) => c.stages?.[k]).map(([k, l]) => `${l.replace('Attack', 'Atk').replace('Defense', 'Def').replace('Speed', 'Spe')} ${c.stages[k] > 0 ? '+' : ''}${c.stages[k]}`);
+    const note = [...(c.status || []), ...stages, B.dead(c) ? 'Dead' : B.fainted(c) ? 'Fainted' : '', c.fled ? 'Fled' : '', c.joinNext && c.inBattle ? 'Joins next round' : '', c.dodge ? 'Dodging' : '', c.priority && b.phase !== 'crowd' ? 'Priority' : ''].filter(Boolean);
+    return `<li><button class="order-row pick-c ${c.cid === sel.cid ? 'sel' : ''} ${cur ? 'cur' : ''} ${B.fainted(c) || c.fled ? 'out' : ''}" data-cid="${esc(c.cid)}" aria-pressed="${c.cid === sel.cid}">
+      <span class="init g" title="Turn order">${iv ?? '–'}</span>
+      <span class="grow"><span class="order-name"><strong>${esc(c.name)}</strong><span class="small muted">${sub}</span></span>
+        <span class="pk-hp"><span class="bar thin ${pct <= 50 ? 'low' : ''}"><span style="width:${pct}%"></span></span><span class="small"><strong>${c.health}/${c.maxHealth}</strong></span></span>
+        ${note.length ? `<span class="order-note">${esc(note.join(' · '))}</span>` : ''}</span>
+      <span class="side ${c.side === 'enemy' ? 'enemy' : 'party'}" title="${c.side === 'enemy' ? 'Enemy' : 'Party'}"></span></button></li>`;
+  }
+
+  /** The selected combatant: everything to play its turn. */
+  function focusHtml(b, c, now) {
+    const done = b.status === 'done';
+    const pct = c.maxHealth ? Math.max(0, Math.min(100, (c.health / c.maxHealth) * 100)) : 0;
+    const tr = c.trainerCid ? byCid(b, c.trainerCid) : null;
+    const sheet = c.ref?.coll === 'pokemon' ? camp.get('pokemon', c.ref.id) : null;
+    const nat = sheet ? C.NATURES[sheet.nature] : null;
+    const types = B.defTypes(c);
+    const acting = now && now.cid === c.cid;
+    const pk = B.isPokemon(c);
+    const g = sheet?.gender === 'Male' ? '♂ ' : sheet?.gender === 'Female' ? '♀ ' : '';
+    const who = acting ? `Now acting${tr ? ` · ${esc(tr.name)}'s` : ''}` : c.side === 'enemy' ? (c.kind === 'wild' ? 'Wild · enemy' : `Enemy${tr ? ` · ${esc(tr.name)}'s` : ''}`) : `Party${tr ? ` · ${esc(tr.name)}'s` : ''}`;
+    const SH = { atk: 'Atk', def: 'Def', spa: 'Sp. Atk', spd: 'Sp. Def', spe: 'Spe', hp: 'HP' };
+    const mark = k => !nat || nat.up === nat.down ? '' : nat.up === k ? ' ▲' : nat.down === k ? ' ▼' : '';
+    const kind = sheet?.companion?.kind || 'friendship';
+    const chips = [
+      nat ? `<span class="chip-i"><strong>${esc(sheet.nature)}</strong> <span class="nat-up">▲ ${SH[nat.up]}</span> <span class="nat-down">▼ ${SH[nat.down]}</span></span>` : '',
+      sheet ? `<span class="chip-i">${kind[0].toUpperCase()}${kind.slice(1)} <strong>${+sheet.companion?.points || 0}/${C.COMPANION[kind]}</strong></span>` : '',
+      c.heldItem ? `<span class="chip-i">${esc(c.heldItem)}</span>` : '',
+      c.tera ? `<span class="chip-i">💎 Tera ${esc(c.teraType)}</span>` : '', c.boss ? '<span class="chip-i">Boss</span>' : '',
+      c.dirty ? '<span class="chip-i muted" title="Its sheet is updated from its player\'s device or the owner\'s">Sheet not updated yet</span>' : '',
+      ...(c.status || []).map(s => `<span class="pill status">${esc(s)}${c.timers?.[s] && B.TIMED.includes(s) ? ` (${c.timers[s]})` : ''}${!done ? ` <button class="icon c-unstatus" data-s="${esc(s)}" aria-label="Remove ${esc(s)}">×</button>` : ''}</span>`),
+      done ? '' : `<select class="c-status add-chip" aria-label="Add a status condition"><option value="">+ Status</option>${C.STATUSES.filter(s => !(c.status || []).includes(s)).map(s => `<option>${esc(s)}</option>`).join('')}</select>`,
+    ].join('');
+    const last = view.last[c.cid];
+    const moves = pk ? movesOf(c) : [];
+    return `<section class="scr bt-focus ${acting ? 'acting' : ''}" data-cid="${esc(c.cid)}">
+      <div class="pk-head"><span class="mono big" style="background:${pk ? typeFill(types) : '#23262d'}">${esc((c.name || '?')[0])}</span>
+        <div class="grow"><div class="lbl ${acting ? 'acting-lbl' : ''}">${who}</div>
+          <h2>${esc(c.name)} <span class="muted sub">${c.kind === 'trainer' ? `Trainer · Level ${c.level}` : `${g}${esc(c.species && c.species !== c.name ? `${c.species} · ` : '')}Rank ${c.rank}${c.ability ? ` · ${esc(c.ability)}` : ''}`}</span></h2></div>
+        ${pk ? typeLoz(types, { big: true }) : ''}</div>
+      <div class="chips-i">${chips}</div>
+      <div class="hp-line">${done ? '' : `<button class="pm hp" data-d="-1" aria-label="1 damage">−</button>`}
+        <div class="grow"><div class="lbl-row"><span class="lbl">Health · dies at ${c.deathAt}</span>
+          <span>${done ? `<strong>${c.health}</strong>` : `<input type="number" class="c-health hp-in" value="${esc(c.health)}" min="${c.deathAt}" max="${c.maxHealth}" aria-label="${esc(c.name)} Health" inputmode="numeric">`}<strong> / ${c.maxHealth}</strong></span></div>
+          <span class="bar ${pct <= 50 ? 'low' : ''}"><span style="width:${pct}%"></span></span></div>
+        ${done ? '' : `<button class="pm hp" data-d="1" aria-label="Heal 1">+</button>`}</div>
+      ${pk && !done ? `<div><div class="lbl-row"><span class="lbl">Stages · −12 to +12 · halved, rounding up</span><button class="link small stage-reset">Reset</button></div>
+        <div class="stage-grid">${B.STAGE_STATS.map(([k, l]) => { const v = +c.stages?.[k] || 0;
+          return `<div class="stage-cell ${v ? 'set' : ''}"><button class="st stage-btn" data-k="${k}" data-d="-1" aria-label="Lower ${l}">−</button>
+            <span><span class="lbl">${SH[k]}</span><strong class="${v > 0 ? 'pos' : v < 0 ? 'neg' : ''}">${v > 0 ? '+' : ''}${v}</strong></span>
+            <button class="st stage-btn" data-k="${k}" data-d="1" aria-label="Raise ${l}">+</button></div>`; }).join('')}</div></div>` : ''}
+      ${pk && !B.fainted(c) ? `<div><div class="lbl" style="margin-bottom:6px">Roll a stat · die + Rank + stage</div>
+        <div class="roll-keys six">${B.ROLL_STATS.map(([k, l]) => { const ex = B.statExpr(c, k, b);
+          return `<button class="key stat-roll ${mark(k) === ' ▲' ? 'up' : mark(k) === ' ▼' ? 'down' : ''}" data-k="${k}" title="${esc(`${l}: ${ex}`)}"><span class="lbl">${SH[k]}${mark(k)}</span><strong>${esc(ex.replace('! ', ' ').replace(/ \+ /g, '+').replace(/ - /g, '−').replace(/^(\S+) /, '$1'))}</strong></button>`; }).join('')}</div></div>
+        <div class="lcd" data-for="${esc(c.cid)}" aria-live="polite">${last ? `<span class="n">${last.n}</span><span>${esc(last.text)}</span>` : '<span class="muted-lcd">Tap a stat to roll it. Everyone at the table sees the roll in the log.</span>'}</div>` : ''}
+      ${moves.length && !done && c.inBattle && !B.fainted(c) ? `<div class="move-keys four">${moves.slice(0, 6).map(m => { const mv = moveOf(m);
+        return `<button class="key attack" data-move="${esc(m)}"><strong>${esc(m)}</strong><span class="sub">${esc(mv.type ? [mv.type, (mv.category || '').replace('Physical', 'Phys').replace('Special', 'Spec'), mv.base || ''].filter(Boolean).join(' · ') : 'Pick from the list')}</span></button>`; }).join('')}</div>` : ''}
+      <span class="spacer-v"></span>
+      ${done ? '' : actionsHtml(b, c)}
+    </section>`;
   }
 
   function phaseHtml(b, now) {
@@ -199,7 +281,7 @@ export function mount(root, ctx, param = '') {
       const next = B.nextUp({ ...b, acted: [...(b.acted || []), b.turn] });
       return `<p>${now ? `<strong>${esc(now.name)}'s turn.</strong> ${now.kind === 'trainer' ? 'Move up to their Physique die in squares, and take a Trainer Action.' : 'Move up to its movement speed, then a Pokemon Action: a move, Dodge, Flee, Hide or Sprint.'}` : 'Everyone has acted.'}</p>
         <div class="row wrap"><button class="primary end-turn">${next ? `End turn: ${esc(next.name)} next` : 'End turn: Cleanup Phase'}</button>
-          ${now && B.isPokemon(now) ? `<button class="attack" data-cid="${esc(now.cid)}">Use a move…</button>` : ''}<span class="spacer"></span><button class="end-battle">End the battle…</button></div>`;
+<span class="spacer"></span><button class="end-battle">End the battle…</button></div>`;
     }
     return `<p class="small">Each player not battling may Cheer for a Pokemon in battle (Rules/07). Then the next round starts.</p>
       <div class="row wrap"><button class="primary next-round">Next round</button><span class="spacer"></span><button class="end-battle">End the battle…</button></div>`;
@@ -234,53 +316,19 @@ export function mount(root, ctx, param = '') {
     return notes ? `<section class="card note"><ul class="small">${notes}</ul></section>` : '';
   }
 
-  function rowHtml(b, c, current) {
-    const done = b.status === 'done';
-    const pct = c.maxHealth ? Math.max(0, Math.min(100, (c.health / c.maxHealth) * 100)) : 0;
-    const iv = B.initValue(c);
-    const tr = c.trainerCid ? byCid(b, c.trainerCid) : null;
-    const stages = B.STAGE_STATS.filter(([k]) => c.stages?.[k]).map(([k, l]) => `${l} ${c.stages[k] > 0 ? '+' : ''}${c.stages[k]}`);
-    const sheet = c.ref?.coll ? `#team/${esc(c.kind === 'trainer' ? c.ref.id : camp.get('pokemon', c.ref.id)?.trainerId || '')}` : '';
-    const flags = [
-      c.side === 'enemy' ? '<span class="badge unsafe">Enemy</span>' : '<span class="badge safe">Party</span>',
-      c.tera ? `<span class="badge type" title="Terastallized">💎 Tera ${esc(c.teraType)}</span>` : '',
-      c.boss ? '<span class="badge warn">Boss</span>' : '',
-      B.dead(c) ? '<span class="badge unsafe">☠ Dead</span>' : B.fainted(c) ? '<span class="badge unsafe">Fainted</span>' : '',
-      c.fled ? '<span class="badge muted">Fled</span>' : '', c.outcome ? `<span class="badge muted">${esc(c.outcome)}</span>` : '',
-      c.joinNext && c.inBattle ? '<span class="badge">Joins next round</span>' : '',
-      c.dodge ? '<span class="badge">Dodging</span>' : '', c.priority && b.phase !== 'crowd' ? '<span class="badge warn">Priority</span>' : '',
-      c.dirty ? '<span class="badge muted" title="Its sheet is updated from its player\'s device or the owner\'s">Sheet not updated yet</span>' : '',
-    ].join('');
-    return `<li class="combatant ${current ? 'cur' : ''} ${B.fainted(c) ? 'out' : ''}" data-cid="${esc(c.cid)}">
-      <div class="row wrap"><span class="init" title="Turn order">${iv ?? '–'}</span>
-        <strong>${sheet ? `<a href="${sheet}">${esc(c.name)}</a>` : esc(c.name)}</strong>
-        <span class="muted small">${c.kind === 'trainer' ? `Trainer, Level ${c.level}` : `${c.species && c.species !== c.name ? `${esc(c.species)}, ` : ''}Rank ${c.rank} · ${esc(B.defTypes(c).join('/') || '?')}${tr ? ` · ${esc(tr.name)}'s` : ''}`}</span>${flags}</div>
-      <div class="health-row row wrap"><span class="hbar ${c.health <= 0 ? 'out' : pct <= 33 ? 'low' : ''}"><span style="width:${pct}%"></span></span>
-        ${done ? `<span class="small">${c.health} / ${c.maxHealth} Health</span>` : `<button class="icon hp" data-d="-1" aria-label="1 damage">−</button>
-        <input type="number" class="c-health pts" value="${esc(c.health)}" min="${c.deathAt}" max="${c.maxHealth}" aria-label="${esc(c.name)} Health" inputmode="numeric">
-        <button class="icon hp" data-d="1" aria-label="Heal 1">+</button><span class="small muted">of ${c.maxHealth} · dies at ${c.deathAt}</span>`}</div>
-      <div class="status-row row wrap">${(c.status || []).map(s => `<span class="badge status">${esc(s)}${c.timers?.[s] && B.TIMED.includes(s) ? ` (${c.timers[s]})` : ''}${!done ? ` <button class="icon c-unstatus" data-s="${esc(s)}" aria-label="Remove ${esc(s)}">×</button>` : ''}</span>`).join('')}
-        ${done ? '' : `<select class="c-status small" aria-label="Add a status condition"><option value="">+ Status</option>${C.STATUSES.filter(s => !(c.status || []).includes(s)).map(s => `<option>${esc(s)}</option>`).join('')}</select>`}
-        ${stages.length ? `<span class="small">Stages: ${esc(stages.join(', '))}</span>` : ''}</div>
-      ${done ? '' : actionsHtml(b, c)}
-    </li>`;
-  }
-
   function actionsHtml(b, c) {
     const btn = [];
     const live = c.inBattle && !c.fled && !c.joinNext;
     if (B.isPokemon(c) && live && !B.fainted(c)) {
-      btn.push(`<button class="small attack">Use a move…</button>`);
-      btn.push(`<button class="small dodge">${c.dodge ? 'Stop dodging' : 'Dodge'}</button>`);
+      btn.push(`<button class="attack">Use a move…</button>`);
+      btn.push(`<button class="dodge">${c.dodge ? 'Stop dodging' : 'Dodge'}</button>`);
       if (b.phase === 'priority') btn.push(`<label class="check small"><input type="checkbox" class="prio" ${c.priority ? 'checked' : ''}> Priority</label>`);
     }
-    if (c.kind === 'trainer' && live && teraOn() && b.phase === 'priority' && !(b.teraBy || []).includes(c.cid)) btn.push('<button class="small tera">Terastallize…</button>');
-    if (B.isPokemon(c) && c.inBattle) btn.push('<button class="small return">Return</button>');
-    if (B.isPokemon(c) && !c.inBattle && !c.fled && !c.outcome && !B.fainted(c)) btn.push('<button class="small primary send-out">Send out</button>');
-    if (c.inBattle && !c.fled) btn.push('<button class="small fled">Fled</button>');
-    return `<div class="row wrap">${btn.join('')}<span class="spacer"></span>
-      ${B.isPokemon(c) ? `<details class="stages"><summary class="small">Stages</summary><p class="muted small">🏠 Stages are halved, rounding up: a move's +2 is +1 here (Rules/01).</p>
-        <div class="row wrap">${B.STAGE_STATS.map(([k, l]) => `<span class="small stage">${l} <button class="icon stage-btn" data-k="${k}" data-d="-1" aria-label="${l} down">−</button><b>${c.stages?.[k] > 0 ? '+' : ''}${c.stages?.[k] || 0}</b><button class="icon stage-btn" data-k="${k}" data-d="1" aria-label="${l} up">+</button></span>`).join('')}</div></details>` : ''}</div>`;
+    if (c.kind === 'trainer' && live && teraOn() && b.phase === 'priority' && !(b.teraBy || []).includes(c.cid)) btn.push('<button class="tera">Terastallize…</button>');
+    if (B.isPokemon(c) && c.inBattle) btn.push('<button class="return">Return</button>');
+    if (B.isPokemon(c) && !c.inBattle && !c.fled && !c.outcome && !B.fainted(c)) btn.push('<button class="primary send-out">Send out</button>');
+    if (c.inBattle && !c.fled) btn.push('<button class="fled">Flee</button>');
+    return `<div class="row wrap bt-actions">${btn.join('')}</div>`;
   }
 
   function crowdHtml(b) {
@@ -457,7 +505,7 @@ export function mount(root, ctx, param = '') {
   }
 
   // ---------------------------------------------------------------- a move
-  function attackDialog(cid) {
+  function attackDialog(cid, preset = '') {
     const b = battle(), a = byCid(b, cid);
     // opposing Pokemon first, then allies, then trainers; nobody fainted, fled or still waiting to join
     const rank = c => (c.kind === 'trainer' ? 2 : 0) + (c.side === a.side ? 1 : 0);
@@ -480,6 +528,7 @@ export function mount(root, ctx, param = '') {
     m.el.querySelector('.modal').classList.add('wide');
     const f = m.el.querySelector('form');
     m.el.querySelector('.cancel').onclick = m.close;
+    if (preset && f.pick && [...f.pick.options].some(o => o.value === preset)) f.pick.value = preset;
     const moveName = () => (f.pick && f.pick.value ? f.pick.value : f.move.value.trim());
     f._moveName = moveName;
     const preview = () => {
@@ -487,7 +536,7 @@ export function mount(root, ctx, param = '') {
       const mv = moveOf(moveName());
       const t = byCid(battle(), f.tgt.value);
       const known = R.moves.size && !mv.type ? '<span class="warn-text">Not in the moves list: it rolls as a status move. Pick the move from the list.</span>' : '';
-      f.querySelector('.move-preview').innerHTML = mv.type ? `<span class="badge type">${esc(mv.type)}</span> ${esc(mv.category)}${mv.base ? `, Base Damage ${mv.base}` : ''}${mv.autoHit ? ', Auto Hit' : ''}${mv.priority ? ', Priority' : ''} · ${esc(mv.target)}
+      f.querySelector('.move-preview').innerHTML = mv.type ? `${typeLoz([mv.type])} ${esc(mv.category)}${mv.base ? `, Base Damage ${mv.base}` : ''}${mv.autoHit ? ', Auto Hit' : ''}${mv.priority ? ', Priority' : ''} · ${esc(mv.target)}
         ${t ? ` · vs ${esc(B.defTypes(t).join('/'))}: ${(() => { const mu = B.matchup(mv.type, t); return mu.immune ? 'immune' : mu.net > 0 ? `vulnerable ×${mu.net}` : mu.net < 0 ? `resists ×${-mu.net}` : 'neutral'; })()}` : ''}
         <details><summary>Effect</summary>${md(mv.text)}</details>` : known;
     };
@@ -717,7 +766,22 @@ export function mount(root, ctx, param = '') {
     if (btn.matches('.end-turn')) { btn.disabled = true; return endTurn(); }
     if (btn.matches('.next-round')) { btn.disabled = true; return change(b => newRound(b), 'Battle: next round'); }
     if (btn.matches('.end-battle')) return endDialog();
-    if (btn.matches('.attack') && cid) return attackDialog(cid);
+    if (btn.matches('.attack') && cid) return attackDialog(cid, btn.dataset.move || '');
+    if (btn.matches('.pick-c') && cid) { view.sel = cid; draw(); if (matchMedia('(max-width: 899px)').matches) root.querySelector('.bt-focus')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
+    if (btn.matches('.stage-reset') && cid) return change(b => { const c = byCid(b, cid); c.stages = { atk: 0, def: 0, spa: 0, spd: 0, spe: 0 }; addLog(b, `${c.name}'s stages are reset.`); }, 'Battle: stages reset');
+    if (btn.matches('.stat-roll') && cid) {
+      const b = battle(), c = byCid(b, cid), k = btn.dataset.k;
+      const label = B.ROLL_STATS.find(([x]) => x === k)?.[1] || k;
+      const tr = c.trainerCid ? byCid(b, c.trainerCid) : null;
+      const overTL = tr?.ref ? B.overLimit(b, tr.cid, camp.get('trainers', tr.ref.id)) : 0;
+      const r = logRoll(B.statExpr(c, k, b, { overTL }), `${c.name}: ${label} roll${overTL ? ` (Disadvantage ×${overTL}: past the Training Limit)` : ''}`);
+      const text = `${label} · ${formatResult(r)}${overTL ? ` · Disadvantage ×${overTL} (past the Training Limit)` : ''}`;
+      view.last[cid] = { n: r.total, text };
+      const shown = root.querySelector(`.lcd[data-for="${CSS.escape(cid)}"]`);
+      if (shown) shown.innerHTML = `<span class="n">${r.total}</span><span>${esc(text)}</span>`;
+      else toast(`${c.name}, ${label}: ${r.total} (${formatResult(r)})`);
+      return;
+    }
     if (btn.matches('.tera') && cid) return teraDialog(cid);
     if (btn.matches('.add-foe')) return addFoeDialog();
     if (btn.matches('.add-trainer')) return addTrainerDialog();

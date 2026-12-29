@@ -6,8 +6,9 @@
 // flowerEditor(el, cells, onChange) puts an editor in el: pick a weather, then click hexes to paint it.
 import { esc } from '../ui.js';
 import * as T from '../travel.js';
+import { WX, weatherPaths, weatherSvg } from '../icons.js';
 
-const S = 24;                     // hex radius in px
+const S = 34;                     // hex radius in px
 const W = S * 1.5, H = Math.sqrt(3) * S;
 const pts = (x, y) => [0, 1, 2, 3, 4, 5].map(k => { const a = Math.PI / 3 * k; return `${(x + S * Math.cos(a)).toFixed(1)},${(y + S * Math.sin(a)).toFixed(1)}`; }).join(' ');
 
@@ -20,13 +21,14 @@ export function flowerSvg(cells, { current = null, from = null, editable = false
     const cls = ['hex', `w-${k}`, c.i === current ? 'cur' : '', c.i === from && from !== current ? 'from' : '', info.obstacle ? 'obstacle' : ''].filter(Boolean).join(' ');
     return `<g class="${cls}" data-i="${c.i}" ${editable ? 'role="button" tabindex="0"' : ''} aria-label="${esc(info.label)}${c.i === current ? ' (today)' : ''}">
       <title>${esc(info.label)}${info.battle ? ` (battles: ${esc(info.battle)})` : ''}${c.i === T.CENTER ? ' · centre' : ''}</title>
-      <polygon points="${pts(x, y)}"></polygon><text x="${x.toFixed(1)}" y="${(y + 6).toFixed(1)}" text-anchor="middle">${info.icon}</text></g>`;
+      <polygon points="${pts(x, y)}"></polygon><g class="wx-ico" transform="translate(${(x - 12).toFixed(1)} ${(y - 21).toFixed(1)})">${weatherPaths(k)}</g>
+      <text x="${x.toFixed(1)}" y="${(y + 17).toFixed(1)}" text-anchor="middle">${esc(WX[k]?.[0] || info.label)}</text></g>`;
   }).join('');
   return `<svg class="hexflower ${editable ? 'editable' : ''}" viewBox="0 0 ${w.toFixed(0)} ${h.toFixed(0)}" width="${(w * size).toFixed(0)}" height="${(h * size).toFixed(0)}" role="img" aria-label="Weather hex flower">${hexes}</svg>`;
 }
 
 /** The flower's weathers and their share, as a short list. */
-export const sharesHtml = cells => `<p class="small muted">${T.flowerShares(cells).map(([k, n]) => `${T.weatherOf(k).icon} ${esc(T.weatherOf(k).label)} ${n}`).join(' · ')} <span>(hexes of ${T.HEX_COUNT})</span></p>`;
+export const sharesHtml = cells => `<p class="small muted">${T.flowerShares(cells).map(([k, n]) => `${weatherSvg(k, 16)} ${esc(T.weatherOf(k).label)} ${n}`).join(' · ')} <span>(hexes of ${T.HEX_COUNT})</span></p>`;
 export const movesHtml = () => `<p class="small muted">Each day: 2d6 from yesterday's hex (${esc(T.MOVES_TEXT)}). Off the edge, it stays. Harsher weather goes at the top, milder at the bottom.</p>`;
 
 /**

@@ -16,6 +16,7 @@ import * as E from '../encounters.js';
 import * as B from '../breeding.js';
 import { weekOf } from '../marts.js';
 import { applyActivity, spentDay } from '../activities.js';
+import { typeFill } from '../icons.js';
 
 export function mount(root, ctx, param = '') {
   const camp = ctx.campaign;
@@ -25,6 +26,7 @@ export function mount(root, ctx, param = '') {
   const dex = new Map();
   let rows = [];
   let noRules = false;
+  const state = { shop: 'buy', what: 'egg' };
 
   const trainers = () => camp.all('trainers').sort((a, b) => (b.owner === me) - (a.owner === me) || a.name.localeCompare(b.name));
   const pick = () => camp.get('trainers', param) || trainers()[0] || null;
@@ -50,35 +52,54 @@ export function mount(root, ctx, param = '') {
     const t = pick();
     if (!t) { root.innerHTML = '<section class="card"><h1>Breeding and eggs</h1><p>No trainers yet. Add one on the <a href="#team">Team screen</a>.</p></section>'; return; }
     const edit = canEdit(t);
-    root.innerHTML = `<section class="card"><header class="row wrap"><h1>Breeding and eggs</h1><span class="spacer"></span>
-        <a href="#team/${esc(t.id)}" class="small">${esc(t.name)}'s sheet</a></header>
-      <label>Trainer <select class="pick-trainer">${trainers().map(x => `<option value="${esc(x.id)}" ${x.id === t.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>
-      <p class="small">Money: <strong>P${money(t).toLocaleString()}</strong>${edit ? '' : ' · <span class="muted">Only their player or the campaign owner can act for this trainer.</span>'}</p>
-      ${noRules ? '<p class="warn-text small">This campaign has no rules data yet, so the dex (egg groups, Egg Cycles, prices) isn\'t available. Load it on the Campaigns screen.</p>' : ''}</section>
-      ${eggsHtml(t, edit)}${pairsHtml(t, edit)}${shopHtml(t, edit)}`;
+    root.innerHTML = `<div class="breed-dash">
+      <div class="dash-tabs"><a class="tab back-tab" href="#team/${esc(t.id)}">← ${esc(t.name)}</a><span class="tab on">Breeding</span></div>
+      <section class="scr bd-head"><h1>Breeding and eggs</h1>
+        <label class="small">Trainer <select class="pick-trainer">${trainers().map(x => `<option value="${esc(x.id)}" ${x.id === t.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>
+        <span class="spacer"></span><span class="lcd money-lcd small"><span class="lbl">Money</span> <strong class="g">P${money(t).toLocaleString()}</strong></span>
+        ${edit ? '' : '<span class="small muted">Only their player or the campaign owner can act for this trainer.</span>'}
+        ${noRules ? '<p class="warn-text small">This campaign has no rules data yet, so the dex (egg groups, Egg Cycles, prices) isn\'t available. Load it on the Campaigns screen.</p>' : ''}</section>
+      <div class="scr bd-col bd-pairs">${pairsHtml(t, edit) || '<div class="lbl">Breeding pairs</div><p class="muted small">Needs the rules data (egg groups) from the Campaigns screen.</p>'}</div>
+      <div class="scr bd-col bd-eggs">${eggsHtml(t, edit)}</div>
+      <div class="scr bd-col bd-shop">${shopHtml(t, edit)}</div>
+    </div>`;
   }
 
   function eggsHtml(t, edit) {
     const all = eggsOf(t.id);
     const live = all.filter(e => e.status === 'egg'), past = all.filter(e => e.status !== 'egg');
+    const now = today();
+    const prog = e => {
+      if (!e.hatchOn || !e.laid) return 0;
+      const total = Math.max(1, D.daysBetween(e.laid, e.hatchOn)), gone = D.daysBetween(e.laid, now);
+      return Math.max(0, Math.min(100, Math.round(gone / total * 100)));
+    };
     const when = e => {
       if (!e.species) return '<span class="warn-text">Species not known yet: set it to hatch</span>';
       if (!e.hatchOn) return '<span class="warn-text">No hatch date</span>';
-      const n = D.daysBetween(today(), e.hatchOn);
-      return n <= 0 ? '<span class="badge safe">Ready to hatch</span>' : `Hatches ${esc(D.shortDate(e.hatchOn))} (in ${n} day${n > 1 ? 's' : ''})`;
+      const n = D.daysBetween(now, e.hatchOn);
+      return n <= 0 ? '<span class="ok-text">Ready to hatch</span>' : `Hatches on ${esc(D.shortDate(e.hatchOn))} (in ${n} day${n > 1 ? 's' : ''})`;
     };
-    const parents = e => (e.mother ? ` · from ${esc(e.mother.species)}${e.father ? ` and ${esc(e.father.species)}` : ''}` : '');
-    const li = e => `<li class="card row wrap"><span><strong>${esc(e.species || 'Unknown Egg')}</strong>${e.speciesGuessed ? ' <span class="badge warn" title="The standard Pokedex doesn\'t name evolutions, so the species is the mother\'s. Change it to her earliest stage.">check species</span>' : ''}
-        <span class="small">· ${when(e)}</span><br><span class="small muted">${esc({ bred: 'Laid', bought: 'Bought', found: 'Found' }[e.source] || 'Got')} ${esc(D.shortDate(e.laid))}${parents(e)}${e.price ? ` · paid P${e.price.toLocaleString()}` : ''}${e.notes ? ` · ${esc(e.notes)}` : ''}</span></span>
-      <span class="spacer"></span>${edit ? `${B.canHatch(e, today()) ? `<button class="primary small hatch" data-id="${esc(e.id)}">Hatch</button>` : ''}
-        <button class="small edit-egg" data-id="${esc(e.id)}">Edit</button><button class="small sell-egg" data-id="${esc(e.id)}">Sell</button>` : ''}</li>`;
+    const title = e => e.source === 'bred' && e.mother ? `Egg from ${esc(e.mother.nickname || e.mother.species)}${e.father ? ` and ${esc(e.father.nickname || e.father.species)}` : ''}`
+      : `${esc({ bought: 'Egg bought', found: 'Egg found' }[e.source] || 'Egg')}`;
+    const from = e => [`${esc({ bred: 'Laid', bought: 'Bought', found: 'Found' }[e.source] || 'Got')} ${esc(D.shortDate(e.laid))}`,
+      e.cycle ? `${e.cycle}-day cycle` : '', e.species ? `${esc(e.species)}${e.speciesGuessed ? ' ⚠️' : ''}` : 'species unknown',
+      e.price ? `paid P${e.price.toLocaleString()}` : ''].filter(Boolean).join(' · ');
+    const card = e => `<article class="egg-card ${B.canHatch(e, now) ? 'ready' : ''}">
+      <span class="egg-shell" aria-hidden="true"></span>
+      <span class="grow egg-body"><strong>${title(e)}</strong><span class="small muted">${from(e)}</span>
+        <span class="egg-bar"><span style="width:${prog(e)}%"></span></span>
+        <span class="small egg-when">${when(e)}</span>
+        ${e.notes ? `<span class="small muted">${esc(e.notes)}</span>` : ''}
+        ${edit ? `<span class="egg-keys">${B.canHatch(e, now) ? `<button class="primary hatch" data-id="${esc(e.id)}">Hatch</button>` : ''}
+          <button class="key edit-egg" data-id="${esc(e.id)}">Edit</button><button class="key sell-egg" data-id="${esc(e.id)}">Sell</button></span>` : ''}</span></article>`;
     const pastLi = e => `<li class="small">${esc(e.species || 'Egg')}: ${e.status === 'hatched'
       ? `hatched ${esc(D.shortDate(e.hatchedOn))}${camp.get('pokemon', e.pokemonId) ? ` (<a href="#team/${esc(t.id)}">${esc(pkName(camp.get('pokemon', e.pokemonId)))}</a>)` : ''}`
       : `sold ${esc(D.shortDate(e.soldOn))} for P${(+e.soldFor || 0).toLocaleString()}`}</li>`;
-    return `<section class="card"><h2>Eggs <span class="badge">${live.length}</span></h2>
-      <p class="muted small">An Egg hatches after its species' Egg Cycle (Rules/04). The Pokemon is rolled up like any new Pokemon, and can battle and be trained ${B.READY_EXPR} days after hatching.</p></section>
-      <ul class="plain">${live.map(li).join('') || '<li class="card muted small">No Eggs.</li>'}</ul>
-      ${past.length ? `<details class="card"><summary class="small">Hatched and sold (${past.length})</summary><ul class="plain">${past.map(pastLi).join('')}</ul></details>` : ''}`;
+    return `<div class="lbl">Eggs · ${live.length}</div>
+      ${live.map(card).join('') || '<p class="muted small">No Eggs.</p>'}
+      <div class="lcd small">An Egg hatches after its species' Egg Cycle (Rules/04). A hatched Pokemon can battle and be trained ${esc(B.READY_EXPR)} days later.</div>
+      ${past.length ? `<details><summary class="small">Hatched and sold (${past.length})</summary><ul class="plain">${past.map(pastLi).join('')}</ul></details>` : ''}`;
   }
 
   function checkState(t) {
@@ -96,32 +117,47 @@ export function mount(root, ctx, param = '') {
     const { pairs, notes } = B.breedingPairs(team, row);
     const st = checkState(t);
     const groups = p => B.eggGroups(row(p.species)).join(', ') || 'none';
-    const fr = p => `${B.friendshipOf(p)} Friendship`;
+    const mono = p => { const info = C.speciesInfo(row(p.species)); return `<span class="mono sh" style="background:${typeFill(info?.types || [])}">${esc(pkName(p)[0])}</span>`; };
     const dt = st.downtime ? { m: camp.get('pokemon', st.downtime.motherId), f: camp.get('pokemon', st.downtime.fatherId) } : null;
-    const pairLi = pr => {
+    const pairCard = pr => {
       const chk = B.checkFor(pr, st.downtime);
-      return `<li class="card"><div class="row wrap"><strong>${esc(pkName(pr.mother))} ♀ + ${esc(pkName(chk.father))} ♂</strong>
-        <span class="small muted">${esc(pr.mother.species)} (${esc(fr(pr.mother))}) and ${esc(chk.father.species)} (${esc(fr(chk.father))}) · egg groups ${esc(groups(pr.mother))}</span>
-        <span class="spacer"></span>${chk.downtime ? '<span class="badge safe">Downtime Day: DC 15</span>' : '<span class="badge">DC 20</span>'}
-        ${edit && !st.done ? `<button class="small downtime" data-m="${esc(pr.mother.id)}">Downtime Day…</button>` : ''}</div>
-        <p class="small muted">The Egg would hold ${esc(B.earliestStage(pr.mother.species, rows).species)}${B.earliestStage(pr.mother.species, rows).guessed ? ' (⚠️ the standard Pokedex doesn\'t name evolutions: check it\'s her earliest stage)' : ''}.</p></li>`;
+      const early = B.earliestStage(pr.mother.species, rows);
+      return `<article class="pair-card ${chk.downtime ? 'on' : ''}">
+        <div class="pair-head">${mono(pr.mother)}<span class="pair-x">×</span>${mono(chk.father)}
+          <span class="grow"><strong>${esc(pkName(pr.mother))} ♀ × ${esc(pkName(chk.father))} ♂</strong>
+            <span class="small muted">${esc(groups(pr.mother))} egg group · ${B.friendshipOf(pr.mother)} and ${B.friendshipOf(chk.father)} Friendship</span></span></div>
+        <div class="pair-foot"><span class="grow small ${chk.downtime ? 'ok-text' : 'warn-text'}">${chk.downtime ? '✓ Downtime Day together: DC 15' : 'No Downtime Day yet this week: DC 20'}</span>
+          ${edit && !st.done ? `<button class="key downtime" data-m="${esc(pr.mother.id)}">${chk.downtime ? 'Change the day' : 'Plan a day…'}</button>` : ''}</div>
+        <div class="small muted">The Egg would hold ${esc(early.species)}${early.guessed ? ' (⚠️ the standard Pokedex doesn\'t name evolutions: check it\'s her earliest stage)' : ''}.</div></article>`;
     };
-    const results = st.done ? `<p class="small">This week's check (week of ${esc(D.shortDate(st.week))}) is done: ${st.done.pairs.map(x => `${esc(pkName(camp.get('pokemon', x.motherId)))} rolled ${x.roll} vs DC ${x.dc}${x.eggId ? ' <strong class="ok-text">an Egg!</strong>' : ''}`).join('; ') || 'no pairs'}.</p>` : '';
-    return `<section class="card"><header class="row wrap"><h2>Breeding Pairs <span class="badge">${pairs.length}</span></h2><span class="spacer"></span>
-        ${edit && pairs.length && !st.done ? '<button class="primary weekly">Roll this week\'s check</button>' : ''}</header>
-      <p class="muted small">Pokemon don't breed in the party unless the trainer encourages it (Rules/04). A pair is a female with at least ${B.MOTHER_MIN} Friendship and a male on the team with more than ${B.FATHER_MORE_THAN} who shares an egg group with her. Once a week each pair rolls 1d20: a 20 lays an Egg. A Downtime Day taking two of them somewhere to relax makes their next check DC 15, and the father is that partner.</p>
+    const results = st.done ? `<div class="lcd small">This week's check is done: ${st.done.pairs.map(x => `${esc(pkName(camp.get('pokemon', x.motherId)))} rolled ${x.roll} vs DC ${x.dc}${x.eggId ? ' <strong>an Egg!</strong>' : ''}`).join('; ') || 'no pairs'}.</div>` : '';
+    return `<div class="lbl-row"><span class="lbl">Breeding pairs · ${pairs.length}</span><span class="lbl">Week of ${esc(D.shortDate(st.week))}</span></div>
+      ${!st.done && pairs.length ? `<div class="due-note small"><strong>This week's check is due.</strong> Each pair rolls 1d20${dt ? `; ${esc(pkName(dt.m))} and ${esc(pkName(dt.f))} had a Downtime Day together (DC 15)` : ''}.
+        ${edit ? '<button class="primary weekly">Roll this week\'s check</button>' : ''}</div>` : ''}
       ${results}
-      ${!st.done && pairs.length ? `<p class="small">This week's check (week of ${esc(D.shortDate(st.week))}) is <strong>due</strong>.${dt ? ` A Downtime Day counts for it: ${esc(pkName(dt.m))} and ${esc(pkName(dt.f))}.` : ''}</p>` : ''}</section>
-      <ul class="plain">${pairs.map(pairLi).join('') || '<li class="card muted small">No Breeding Pairs on the team.</li>'}</ul>
-      ${notes.length ? `<details class="card"><summary class="small">Females not in a pair (${notes.length})</summary><ul class="plain small">${notes.map(n => `<li>${esc(pkName(n.p))} (${esc(n.p.species)}): ${esc(n.why)}</li>`).join('')}</ul></details>` : ''}`;
+      ${pairs.map(pairCard).join('') || '<p class="muted small">No Breeding Pairs on the team.</p>'}
+      <span class="spacer-v"></span>
+      <p class="muted small">A pair is a female with at least ${B.MOTHER_MIN} Friendship and a male on the team with more than ${B.FATHER_MORE_THAN} who shares an egg group with her (Rules/04). Pairs come from the team: there is nothing to add by hand.</p>
+      ${notes.length ? `<details><summary class="small">Females not in a pair (${notes.length})</summary><ul class="plain small">${notes.map(n => `<li>${esc(pkName(n.p))} (${esc(n.p.species)}): ${esc(n.why)}</li>`).join('')}</ul></details>` : ''}`;
   }
 
   function shopHtml(t, edit) {
-    return `<section class="card"><h2>Buy and sell</h2>
-      <p class="muted small">From a professional breeder, at the Rules/04 prices. Anything not paid for is rolled. The money goes through ${esc(t.name)}'s Bag, and the Pokemon gets a sheet.</p>
-      <div class="row wrap"><button class="buy-pk" ${edit && dex.size ? '' : 'disabled'}>Buy a Pokemon…</button>
-        <button class="get-egg" ${edit ? '' : 'disabled'}>Buy or add an Egg…</button>
-        <button class="sell-pk" ${edit && pokemonOf(t.id).length ? '' : 'disabled'}>Sell a Pokemon…</button></div></section>`;
+    const sell = state.shop === 'sell', found = state.shop === 'found';
+    const opts = found ? [['egg', 'An Egg']] : sell ? [['pk', 'A Pokemon'], ['egg', 'An Egg']] : [['egg', 'An Egg'], ['pk', 'A Pokemon']];
+    const what = opts.some(o => o[0] === state.what) ? state.what : opts[0][0];
+    const go = found ? 'Add a found Egg…' : sell ? (what === 'pk' ? 'Sell a Pokemon…' : 'Sell an Egg…') : (what === 'pk' ? 'Buy a Pokemon…' : 'Buy an Egg…');
+    const cls = found ? 'found-egg' : sell ? (what === 'pk' ? 'sell-pk' : 'sell-egg-pick') : (what === 'pk' ? 'buy-pk' : 'get-egg');
+    const live = eggsOf(t.id).filter(e => e.status === 'egg');
+    const off = !edit || (what === 'pk' && !sell && !dex.size) || (sell && what === 'pk' && !pokemonOf(t.id).length) || (sell && what === 'egg' && !live.length);
+    return `<div class="lbl">Buy and sell</div>
+      <div class="seg three">${[['buy', 'Buy'], ['sell', 'Sell'], ['found', 'Found']].map(([k, l]) => `<button class="key shop-mode ${state.shop === k ? 'on' : ''}" data-m="${k}" aria-pressed="${state.shop === k}">${l}</button>`).join('')}</div>
+      <label class="stack"><span class="lbl">What</span><select class="shop-what">${opts.map(([k, l]) => `<option value="${k}" ${k === what ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      ${sell && what === 'egg' && live.length ? `<label class="stack"><span class="lbl">Which Egg</span><select class="shop-egg">${live.map(e => `<option value="${esc(e.id)}">${esc(e.species || 'Unknown Egg')} · ${esc(D.shortDate(e.laid))}</option>`).join('')}</select></label>` : ''}
+      ${found ? '<div class="tile small">For an Egg received without payment: found in the wild, a gift, or a reward. Nothing is charged.</div>'
+        : `<div class="tile small"><div class="lbl-row"><span>Prices</span><strong>From the Rules/04 tables</strong></div><div class="lbl-row"><span>${esc(t.name)} has</span><strong>P${money(t).toLocaleString()}</strong></div></div>`}
+      <span class="spacer-v"></span>
+      <p class="small muted">From a professional breeder. Anything not paid for is rolled. Money goes through the Bag's ledger, and a bought Pokemon gets a sheet.</p>
+      <button class="primary wide-btn ${cls}" ${off ? 'disabled' : ''}>${go}</button>`;
   }
 
   // ---------------------------------------------------------------- shared helpers
@@ -321,9 +357,9 @@ export function mount(root, ctx, param = '') {
     };
   }
 
-  function eggDialog(t) {
-    const m = modal('Buy or add an Egg', `<form class="form">${datalist()}
-      <label>How <select name="source"><option value="bought">Bought from a breeder</option><option value="found">Found or given</option></select></label>
+  function eggDialog(t, how = 'bought') {
+    const m = modal(how === 'found' ? 'Add a found Egg' : 'Buy or add an Egg', `<form class="form">${datalist()}
+      <label>How <select name="source"><option value="bought" ${how === 'bought' ? 'selected' : ''}>Bought from a breeder</option><option value="found" ${how === 'found' ? 'selected' : ''}>Found or given (no payment)</option></select></label>
       <label>Species <input name="species" list="dl-breed-species" autocomplete="off" maxlength="60" placeholder="Blank if nobody knows yet"></label>
       <p class="small muted sp-info"></p>
       <label>Hatches in (days) <input type="number" name="days" min="0" max="200"></label>
@@ -443,6 +479,7 @@ export function mount(root, ctx, param = '') {
   // ---------------------------------------------------------------- events
   root.addEventListener('change', e => {
     if (e.target.matches('.pick-trainer')) ctx.go(`breeding/${e.target.value}`);
+    if (e.target.matches('.shop-what')) { state.what = e.target.value; draw(); }
   });
   root.addEventListener('click', async e => {
     const b = e.target.closest('button');
@@ -451,13 +488,16 @@ export function mount(root, ctx, param = '') {
     if (!t || !canEdit(t)) return;
     const egg = b.dataset.id ? camp.get('eggs', b.dataset.id) : null;
     try {
+      if (b.matches('.shop-mode')) { state.shop = b.dataset.m; draw(); return; }
+      if (b.matches('.sell-egg-pick')) { const sold = camp.get('eggs', root.querySelector('.shop-egg')?.value); if (sold) sellEggDialog(t, sold); return; }
       if (b.matches('.weekly')) { b.disabled = true; await weekly(t); }
       else if (b.matches('.downtime')) downtimeDialog(t, b.dataset.m);
       else if (b.matches('.hatch') && egg) await hatch(t, egg);
       else if (b.matches('.edit-egg') && egg) editEgg(t, egg);
       else if (b.matches('.sell-egg') && egg) sellEggDialog(t, egg);
       else if (b.matches('.buy-pk')) buyPokemonDialog(t);
-      else if (b.matches('.get-egg')) eggDialog(t);
+      else if (b.matches('.get-egg')) eggDialog(t, 'bought');
+      else if (b.matches('.found-egg')) eggDialog(t, 'found');
       else if (b.matches('.sell-pk')) sellPokemonDialog(t);
     } catch (err) { console.error(err); toast(err.message || String(err), { error: true }); }
   });

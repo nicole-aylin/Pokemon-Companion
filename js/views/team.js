@@ -14,23 +14,33 @@ import { roll, formatResult } from '../dice.js';
 import { load as loadRules } from '../rules.js';
 import * as C from '../characters.js';
 import * as D from '../days.js';
+import { typeLoz, typeFill, badgeSvg, ribbonSvg, RIBBON_KINDS } from '../icons.js';
 
-const TABS = [['sheet', 'Trainer'], ['pokemon', 'Pokemon'], ['bag', 'Bag'], ['progress', 'Progress'], ['dex', 'Pokedex']];
+// The trainer page's tabs. 'trainer' is the trainer panel on its own (phones: on wide screens it is always
+// beside the team); 'sheet' edits the whole trainer sheet.
+const TABS = [['trainer', 'Trainer'], ['pokemon', 'Pokemon'], ['box', 'Box'], ['bag', 'Bag'], ['progress', 'Progress'], ['dex', 'Pokedex'], ['breeding', 'Breeding']];
+const narrow = () => matchMedia('(max-width: 899px)').matches;
+const SHORT = { hp: 'HP', atk: 'Atk', def: 'Def', spa: 'Sp. Atk', spd: 'Sp. Def', spe: 'Spe' };
+const BAG_CATS = ['Poke Balls', 'Medicine', 'Berries', 'Food', 'Held items', 'Evolution', 'Boosts', 'TMs', 'Gear', 'Valuables', 'Other'];
+const BAG_TINT = { 'Poke Balls': 'tint-ball', Medicine: 'tint-med', Berries: 'tint-berry', Food: 'tint-gear', 'Held items': 'tint-held', Evolution: 'tint-held', Boosts: 'tint-tm', TMs: 'tint-tm', Gear: 'tint-gear', Valuables: 'tint-gear', Other: 'tint-gear' };
+/** What each Add-to-the-ledger mode does, and the reasons it offers (the first is the default). */
+const LEDGER_MODES = { gain: ['Gain', ['found', 'bought', 'reward', 'gifted', 'crafted', 'traded', 'starting', 'other']], spend: ['Spend', ['used', 'bought', 'sold', 'traded', 'gifted', 'other']],
+  give: ['Give', ['gifted', 'traded', 'other']], stash: ['Stash', ['other', 'gifted']] };
 
 export function mount(root, ctx, param) {
   const camp = ctx.campaign;
   const me = camp.me.email;
-  let startTab = 'sheet';
+  let startTab = narrow() ? 'trainer' : 'pokemon';
   if (param === '@bag') {
     // the Bag tab in the navigation: your own first trainer's bag, or the list if you have none
     const mine = camp.all('trainers').filter(t => t.owner === me).sort((a, b) => (a.at || 0) - (b.at || 0))[0];
     param = mine?.id || null;
-    startTab = mine ? 'bag' : 'sheet';
+    startTab = mine ? 'bag' : startTab;
   }
   const setting = camp.record.config?.dex || (camp.record.setting === 'standard' ? 'standard' : 'tasmere');
   const itemSetting = camp.record.config?.items || setting;
   const tera = () => C.teraOn(camp);
-  const state = { tab: startTab, holder: null, openPk: null, pkSheet: null, specsOn: {} };
+  const state = { tab: startTab, holder: null, openPk: null, pkSheet: null, specsOn: {}, selPk: null, last: {}, bagCat: '', dexSel: null, dexF: 'all', lgMode: 'gain' };
   const R = { dex: new Map(), moves: new Map(), abilities: new Map(), items: new Map(), archetypes: [] };
   let pending = false;
 
@@ -112,13 +122,121 @@ export function mount(root, ctx, param) {
 
   function trainerPage(t) {
     const edit = canEdit(t);
-    return `<section class="card">
-      <header class="row wrap"><button class="back" aria-label="All trainers">← Team</button>
-        <h1>${esc(t.name)}</h1><span class="spacer"></span>
-        ${!edit ? '<span class="badge">View only</span>' : ''}</header>
-      <div class="chips" role="tablist">${TABS.map(([k, l]) => `<button class="chip tab ${state.tab === k ? 'on' : ''}" data-tab="${k}" role="tab" aria-selected="${state.tab === k}">${l}</button>`).join('')}</div>
-    </section>
-    <div class="tab-body" data-rec="trainers:${esc(t.id)}">${{ sheet: sheetTab, pokemon: pokemonTab, bag: bagTab, progress: progressTab, dex: dexTab }[state.tab](t, edit)}</div>`;
+    const all = pokemonOf(t.id);
+    const team = all.filter(p => p.place !== 'box'), box = all.filter(p => p.place === 'box');
+    let tab = state.tab;
+    if (tab === 'trainer' && !narrow()) tab = 'pokemon';
+    const list = tab === 'box' ? box : team;
+    if (!list.some(p => p.id === state.selPk)) state.selPk = list[0]?.id || null;
+    const sel = state.selPk && camp.get('pokemon', state.selPk);
+    const label = { pokemon: `Pokemon ${team.length}/6`, box: `Box ${box.length}` };
+    const tabs = `<div class="dash-tabs" role="tablist">${TABS.map(([k, l]) => `<button class="tab ${k === 'trainer' ? 'phone-only' : ''} ${tab === k ? 'on' : ''}" data-tab="${k}" role="tab" aria-selected="${tab === k}">${label[k] || l}</button>`).join('')}
+      ${tab === 'sheet' ? '<button class="tab on" role="tab" aria-selected="true">Trainer sheet</button>' : ''}</div>`;
+    const withPanel = tab === 'pokemon' || tab === 'box';
+    let middle;
+    if (withPanel) middle = teamGrid(t, list, tab, edit, box.length) + (tab === 'box' ? eggsCard(t) : '');
+    else if (tab === 'trainer') middle = '';
+    else middle = `<div class="tab-body tab-${tab}" data-rec="trainers:${esc(t.id)}">${{ sheet: sheetTab, bag: bagTab, progress: progressTab, dex: dexTab }[tab](t, edit)}</div>`;
+    return `<div class="team-dash tab-${tab} ${withPanel ? 'with-panel' : ''}">
+      ${trainerPanel(t, edit)}
+      <div class="dash-mid">${tabs}${middle}</div>
+      ${withPanel ? (sel ? pkPanel(sel) : `<section class="scr pk-panel empty"><p class="muted">${tab === 'box' ? 'The box is empty.' : 'No Pokemon on the team yet.'}</p>${edit ? '<button class="primary add-pk">Add a Pokemon</button>' : ''}</section>`) : ''}
+    </div>`;
+  }
+
+  /** The last roll made from a panel, shown in its LCD (everyone's rolls are in the roll log too). */
+  const lcd = (rec, hint) => {
+    const l = state.last[rec];
+    return `<div class="lcd" data-for="${esc(rec)}" aria-live="polite">${l ? `<span class="n">${l.n}</span><span>${esc(l.text)}</span>` : `<span class="muted-lcd">${esc(hint)}</span>`}</div>`;
+  };
+
+  function trainerPanel(t, edit) {
+    const max = C.trainerMaxHealth(t), hp = t.health ?? max, level = +t.level || 0;
+    const spent = C.pointsSpent(t.stats), sp = C.skillPointsSpent(t), spAvail = C.skillPointsAvailable(level);
+    const bonus = specBonus(t);
+    const arch = (t.archetypes || []).filter(Boolean).join(', ') || 'No Archetype';
+    const pct = max ? Math.max(0, Math.min(100, hp / max * 100)) : 0;
+    const fame = t.fame || {};
+    return `<section class="scr tr-panel" data-rec="trainers:${esc(t.id)}">
+      <div class="tr-head"><div class="grow"><div class="lbl">Trainer${edit ? '' : ' · view only'}</div><h1>${esc(t.name)}</h1>
+        <div class="muted">${esc(arch)} · Level ${level}</div></div>
+        <div class="hp-num"><span class="stepper" data-step="health" data-min="${C.trainerDeathAt(t)}" data-max="${max}"><button class="minus" ${dis(edit)} aria-label="1 damage">−</button><strong>${hp} / ${max}</strong><button class="plus" ${dis(edit)} aria-label="Heal 1">+</button></span><div class="lbl">Health</div></div></div>
+      <span class="bar ${pct <= 50 ? 'low' : ''}"><span style="width:${pct}%"></span></span>
+      ${(t.status || []).length ? `<div class="row wrap">${t.status.map(x => `<span class="pill status">${esc(x)}</span>`).join('')}</div>` : ''}
+      <div><div class="lbl-row"><span class="lbl">Stats · tap to roll</span><span class="lbl">${spent} / ${C.POINT_BUY} pts</span></div>
+        <div class="stat-keys">${C.TRAINER_STATS.map(([k, name]) => { const d = t.stats?.[k];
+          return `<button class="key c roll-btn" data-roll="${d ? `${d}! + ${level}` : ''}" data-why="${esc(t.name)}: ${name}" ${d ? '' : 'disabled'} title="${name}: ${d ? `${d} + ${level}` : 'no die yet'}"><span class="lbl">${k}</span><strong>${esc(d || '–')}</strong></button>`; }).join('')}</div></div>
+      <div class="tr-tiles">
+        <button class="tile go-sheet"><span class="g">${+t.honour || 0}</span><span class="lbl">Honour</span></button>
+        <button class="tile go-sheet" title="League ${+fame.league || 0} · Contest ${+fame.contest || 0} · Public ${+fame.public || 0}"><span class="g">${+fame.league || 0}</span><span class="lbl">League Fame</span></button>
+        <button class="tile go-sheet"><span class="g">${+t.fatigue || 0}</span><span class="lbl">Fatigue</span></button></div>
+      <div class="tr-skills"><div class="lbl-row"><span class="lbl">Skills · tap to roll</span><span class="lbl">${sp} / ${spAvail} pts</span></div>
+        <div class="skill-keys">${C.SKILLS.map(([name, stats]) => { const pts = +t.skills?.[name] || 0; const ok = stats.some(x => t.stats?.[x]);
+          return `<button class="sk skill-roll ${pts ? 'has' : ''}" data-skill="${esc(name)}" ${ok ? '' : 'disabled'} title="${esc(stats.join(' or '))} + ${level + pts + bonus.points}"><span>${esc(name)}</span><span>${pts}</span></button>`; }).join('')}</div>
+        ${specList(t).length ? `<div class="row wrap small">${specToggles(t)}</div>` : ''}</div>
+      ${lcd(`trainers:${t.id}`, 'Tap a stat or a skill to roll.')}
+      <div class="row tr-foot"><button class="back small">← Trainers</button><span class="small muted grow">Training Limit ${D.effectiveTL(t)}</span><button class="small go-sheet">${edit ? 'Edit sheet' : 'Full sheet'}</button></div>
+    </section>`;
+  }
+
+  /** The team (or box) as a grid of screens, one per Pokemon. */
+  function teamGrid(t, list, tab, edit, boxCount) {
+    const tile = p => {
+      const max = C.pokemonMaxHealth(p), hp = p.health ?? max, pct = max ? Math.max(0, Math.min(100, hp / max * 100)) : 0;
+      const name = p.nickname || p.species || 'Unnamed', kind = p.companion?.kind || 'friendship';
+      const ei = C.expInfo(p);
+      return `<button class="scr pk-tile pick-pk ${p.id === state.selPk ? 'sel' : ''}" data-id="${esc(p.id)}" aria-pressed="${p.id === state.selPk}">
+        <span class="mono" style="background:${typeFill(p.types)}">${esc(name[0] || '?')}</span>
+        <span class="pk-tile-body"><span class="pk-tile-name"><strong>${esc(name)}</strong>${p.shiny ? ' ✦' : ''}<span class="muted small">${esc(p.species && p.species !== name ? `${p.species} · ` : '')}R${+p.rank || 1}</span></span>
+          <span class="row wrap tight">${typeLoz(p.types || [])}${(p.status || []).map(x => `<span class="pill status">${esc(x)}</span>`).join('')}${hp <= 0 ? '<span class="pill status">Fainted</span>' : ''}${ei.canRankUp ? '<span class="pill ok">Can Rank up</span>' : ''}</span>
+          <span class="pk-hp"><span class="bar thin ${pct <= 50 ? 'low' : ''}"><span style="width:${pct}%"></span></span><span class="small"><strong>${hp} / ${max}</strong></span></span>
+          <span class="small muted">${esc([p.nature, `${kind[0].toUpperCase()}${kind.slice(1)} ${+p.companion?.points || 0}/${C.COMPANION[kind]}`].filter(Boolean).join(' · '))}</span></span></button>`;
+    };
+    const empties = tab === 'pokemon' ? Math.max(0, 6 - list.length) : 0;
+    const empty = edit ? `<button class="scr pk-tile empty ${boxCount ? 'go-box' : 'add-pk'}"><span class="mono" style="background:#6b7380">+</span>
+        <span class="pk-tile-body"><strong>Empty slot</strong><span class="small muted">${boxCount ? `From the Box (${boxCount} waiting)` : 'Add a Pokemon'}</span></span></button>` : '';
+    return `<div class="pk-grid ${tab}">${list.map(tile).join('')}${empties && empty ? empty : ''}
+      ${tab === 'box' && edit ? '<button class="scr pk-tile empty add-pk"><span class="mono" style="background:#6b7380">+</span><span class="pk-tile-body"><strong>Add a Pokemon</strong><span class="small muted">to the box or the team</span></span></button>' : ''}</div>
+      ${tab === 'pokemon' && list.length > 6 ? '<p class="note small">More than 6 on the team: send some to the Box.</p>' : ''}`;
+  }
+
+  /** The selected Pokemon, as on its sheet's front: health, stat rolls, moves. */
+  function pkPanel(p) {
+    const edit = canEdit(p);
+    const name = p.nickname || p.species || 'Pokemon';
+    const dice = C.pokemonDice(p), max = C.pokemonMaxHealth(p), hp = p.health ?? max, rank = +p.rank || 1;
+    const pct = max ? Math.max(0, Math.min(100, hp / max * 100)) : 0;
+    const nat = C.NATURES[p.nature], ei = C.expInfo(p);
+    const kind = p.companion?.kind || 'friendship', cp = +p.companion?.points || 0, cpMax = C.COMPANION[kind];
+    const g = p.gender === 'Male' ? '♂ ' : p.gender === 'Female' ? '♀ ' : '';
+    const mark = k => !nat || nat.up === nat.down ? '' : nat.up === k ? ' ▲' : nat.down === k ? ' ▼' : '';
+    const moves = (p.moves || []).filter(Boolean);
+    const skills = [p.speciesSkill, p.randomSkill].filter(Boolean);
+    return `<section class="scr pk-panel" data-rec="pokemon:${esc(p.id)}">
+      <div class="pk-head"><span class="mono big" style="background:${typeFill(p.types)}">${esc(name[0] || '?')}</span>
+        <div class="grow"><h2>${esc(name)} <span class="muted sub">${g}${esc(p.species && p.species !== name ? `${p.species} · ` : '')}Rank ${rank}</span></h2>
+          <div class="small">${esc([p.ability, p.heldItem && `holding ${p.heldItem}`].filter(Boolean).join(' · ') || 'No ability set')}</div></div>
+        ${typeLoz(p.types || [], { big: true })}</div>
+      <div class="two-tiles">
+        <div class="tile"><div class="lbl">Nature</div><strong>${esc(p.nature || '–')}</strong> ${nat && nat.up !== nat.down ? `<span class="small"><span class="nat-up">▲ ${SHORT[nat.up]}</span> <span class="nat-down">▼ ${SHORT[nat.down]}</span></span>` : ''}</div>
+        <div class="tile"><div class="lbl-row"><span class="lbl">${kind === 'friendship' ? 'Friendship' : kind === 'rage' ? 'Rage' : 'Fear'}</span><strong class="small">${cp} / ${cpMax}</strong></div>
+          <div class="pips ${kind}" aria-label="${cp} of ${cpMax} Companion Points">${Array.from({ length: cpMax }, (_, i) => `<i class="${i < cp ? 'on' : ''}"></i>`).join('')}</div></div></div>
+      <div class="hp-line stepper" data-step="health" data-min="${C.pokemonDeathAt(p)}" data-max="${max}">
+        <button class="pm minus" ${dis(edit)} aria-label="1 damage">−</button>
+        <div class="grow"><div class="lbl-row"><span class="lbl">Health · dies at ${C.pokemonDeathAt(p)}</span><strong>${hp} / ${max}</strong></div><span class="bar ${pct <= 50 ? 'low' : ''}"><span style="width:${pct}%"></span></span></div>
+        <button class="pm plus" ${dis(edit)} aria-label="Heal 1">+</button></div>
+      ${(p.status || []).length ? `<div class="row wrap">${p.status.map(x => `<span class="pill status">${esc(x)}</span>`).join('')}</div>` : ''}
+      <div><div class="lbl" style="margin-bottom:6px">Roll a stat · die + Rank</div>
+        <div class="roll-keys">${C.POKE_STATS.map(([k, l]) => `<button class="key roll-btn ${mark(k) === ' ▲' ? 'up' : mark(k) === ' ▼' ? 'down' : ''}" data-roll="${dice[k] ? `${dice[k]}! + ${rank}` : ''}" data-why="${esc(name)}: ${l}" ${dice[k] ? '' : 'disabled'}><span class="lbl">${l}${mark(k)}</span><strong>${dice[k] ? `${esc(dice[k])} + ${rank}` : '–'}</strong></button>`).join('')}</div></div>
+      ${lcd(`pokemon:${p.id}`, 'Tap a stat or a move to roll. The roll goes to the roll log.')}
+      ${moves.length ? `<div class="move-keys">${moves.map(m => { const mv = R.moves.get(m); const cat = mv?.Category || '';
+        const atk = /physical/i.test(cat) ? dice.atk : /special/i.test(cat) ? dice.spa : '';
+        const base = +mv?.['Base Damage'];
+        return `<button class="key ${atk ? 'roll-btn' : 'open-pk'}" ${atk ? `data-roll="${atk}! + ${rank}" data-why="${esc(name)}: ${esc(m)}"` : `data-id="${esc(p.id)}"`} title="${esc(mv?.['Desc. / Effects'] || m)}"><strong>${esc(m)}</strong><span class="sub">${esc(mv ? [mv.Type, cat.replace('Physical', 'Phys').replace('Special', 'Spec'), base > 0 ? base : ''].filter(Boolean).join(' · ') : 'Not in the moves list')}</span></button>`; }).join('')}</div>` : '<p class="small muted">No moves yet: open the sheet to add them.</p>'}
+      <div class="pk-foot"><span>${skills.length ? `Skills: ${esc(skills.join(', '))}` : 'No skills set'}</span><span>EXP ${+p.exp || 0}${ei.next !== null ? ` / ${ei.next}` : ''}${ei.canRankUp ? ' · <strong>can Rank up</strong>' : ''}</span></div>
+      <div class="row wrap"><button class="primary open-pk" data-id="${esc(p.id)}">${edit ? 'Edit sheet' : 'Full sheet'}</button>
+        ${edit ? `<button class="move-place">${p.place === 'box' ? 'To the team' : 'To the box'}</button>` : ''}</div>
+    </section>`;
   }
 
   // input helpers: data-f is the field path, data-t the kind of value
@@ -221,6 +339,18 @@ export function mount(root, ctx, param) {
     </section>`;
   }
 
+  /** A skill check: the stat die + Trainer Level + Skill Points (+ switched-on specializations). When the
+   *  skill has two stats with dice, the player picks which. */
+  function skillRoll(t, name) {
+    const stats = (C.SKILLS.find(s => s[0] === name)?.[1] || []).filter(x => t.stats?.[x]);
+    if (!stats.length) return;
+    const bonus = specBonus(t), add = (+t.level || 0) + (+t.skills?.[name] || 0) + bonus.points;
+    const go = x => rollNow(`${t.stats[x]}! + ${add}`, `${t.name}: ${name} (${x})${bonus.why}`, `trainers:${t.id}`);
+    if (stats.length === 1) return go(stats[0]);
+    const m = modal(`${name}: which stat?`, `<div class="roll-keys two">${stats.map(x => `<button class="key c pick-stat" data-x="${x}"><span class="lbl">${x}</span><strong>${esc(t.stats[x])} + ${add}</strong></button>`).join('')}</div>`);
+    m.el.querySelectorAll('.pick-stat').forEach(k => k.onclick = () => { m.close(); go(k.dataset.x); });
+  }
+
   /** The trainer's specializations, Type and Other, as [{ key, label, points }]. */
   function specList(t) {
     return [
@@ -280,9 +410,8 @@ export function mount(root, ctx, param) {
       const v = +t.fame?.[k] || 0, ft = C.fameTier(v);
       return `<div class="row wrap fame-row"><label class="inline">${label} Fame ${num(`fame.${k}`, v, edit, 'min="0" max="100" class="pts"')}</label>
         <span class="badge">Tier ${ft.tier}: ${esc(ft.title)}</span>
-        ${edit ? `<span class="row"><select class="fame-die" aria-label="Fame die for ${label}">${['d2', 'd3', 'd4', 'd6'].map(d => `<option ${d === 'd4' ? 'selected' : ''}>${d}</option>`).join('')}</select>
-        <button class="gain-fame small" data-track="${k}">Gain (die + ${badges} badges)</button></span>` : ''}</div>`;
-    }).join('')}</div>`;
+</div>`;
+    }).join('')}${edit ? `<button class="gain-fame-open">Gain Fame: roll the GM's die + ${badges}</button>` : ''}</div>`;
   }
 
   /** The Pokemon's adjusted size: dex height × its size roll (🏠 Rules/03), and the category that gives. */
@@ -312,7 +441,7 @@ export function mount(root, ctx, param) {
       const max = C.pokemonMaxHealth(p), hp = p.health ?? max, ei = C.expInfo(p);
       return `<li class="card pk-row"><button class="open-pk row-btn" data-id="${esc(p.id)}">
         <span class="name">${esc(p.nickname || p.species || 'Unnamed')}${p.nickname && p.species ? ` <span class="muted small">${esc(p.species)}</span>` : ''}${p.shiny ? ' ✦' : ''}</span>
-        <span class="small">${(p.types || []).map(ty => `<span class="badge type">${esc(ty)}</span>`).join(' ')} Rank ${+p.rank || 1} · ${esc(D.sizeDetails(p, R.dex.get(p.species)).category)}${p.size && p.size !== 'Average' ? ` (${esc(p.size)})` : ''}${ei.canRankUp ? ' <span class="badge safe">Can Rank up</span>' : ''}${D.evolutionStatus(p, R.dex.get(p.species)).ready.length ? ' <span class="badge safe">Can evolve</span>' : ''}${p.movesPending ? ' <span class="badge warn">New moves</span>' : ''}${p.readyOn && p.readyOn > camp.today() ? ` <span class="badge warn" title="Newly hatched (Rules/04)">Can battle from ${esc(D.shortDate(p.readyOn))}</span>` : ''}</span>
+        <span class="small">${typeLoz(p.types || [])} Rank ${+p.rank || 1} · ${esc(D.sizeDetails(p, R.dex.get(p.species)).category)}${p.size && p.size !== 'Average' ? ` (${esc(p.size)})` : ''}${ei.canRankUp ? ' <span class="badge safe">Can Rank up</span>' : ''}${D.evolutionStatus(p, R.dex.get(p.species)).ready.length ? ' <span class="badge safe">Can evolve</span>' : ''}${p.movesPending ? ' <span class="badge warn">New moves</span>' : ''}${p.readyOn && p.readyOn > camp.today() ? ` <span class="badge warn" title="Newly hatched (Rules/04)">Can battle from ${esc(D.shortDate(p.readyOn))}</span>` : ''}</span>
         <span class="row small">${healthBar(hp, max)} ${hp}/${max}${hp <= 0 ? ' <span class="badge unsafe">Fainted</span>' : ''} ${(p.status || []).map(s => `<span class="badge status">${esc(s)}</span>`).join(' ')}</span>
       </button></li>`;
     };
@@ -396,7 +525,7 @@ export function mount(root, ctx, param) {
       state.pkSheet = modal(p.nickname || p.species || 'Pokemon', '<div class="sheet-body"></div>', {
         onClose: () => { state.pkSheet = null; state.openPk = null; },
       });
-      state.pkSheet.el.querySelector('.modal').classList.add('wide');
+      state.pkSheet.el.querySelector('.modal').classList.add('wide', 'pk-modal');
       bindEditing(state.pkSheet.el);
     }
     const el = state.pkSheet.el;
@@ -423,7 +552,7 @@ export function mount(root, ctx, param) {
         <label>Species ${txt('species', p.species, edit, 'list="dl-species" maxlength="60" data-species="1"')}</label>
         <label>Nickname ${txt('nickname', p.nickname, edit, 'maxlength="40"')}</label>
       </div>
-      <p class="small">${(p.types || []).map(ty => `<span class="badge type">${esc(ty)}</span>`).join(' ')}
+      <p class="small">${typeLoz(p.types || [])}
         ${info?.evolution && info.evolution !== '-' ? ` · Evolves: ${esc(info.evolution)}` : ''}
         ${info?.catchDie ? ` · Catch Die ${esc(info.catchDie)}` : ''}</p>
       <div class="three">
@@ -549,7 +678,7 @@ export function mount(root, ctx, param) {
       const base = +mv['Base Damage'];
       const dmg = Number.isFinite(base) && base > 0 ? base + (stab ? 1 : 0) + (both ? 1 : 0) + Math.floor((+p.rank || 1) / 2) : null;
       const atk = /physical/i.test(cat) ? dice.atk : /special/i.test(cat) ? dice.spa : dice.hp;
-      info = `<p class="small move-info"><span class="badge type">${esc(mv.Type)}</span> ${esc(cat)} · ${esc(mv.Range || '')} · PP ${esc(mv.PP || '–')}${mv.Priority && mv.Priority !== 'No' ? ` · Priority ${esc(mv.Priority)}` : ''}
+      info = `<p class="small move-info">${typeLoz([mv.Type])} ${esc(cat)} · ${esc(mv.Range || '')} · PP ${esc(mv.PP || '–')}${mv.Priority && mv.Priority !== 'No' ? ` · Priority ${esc(mv.Priority)}` : ''}
         ${dmg !== null ? ` · <strong>${dmg} damage</strong>${stab ? ' (STAB)' : ''}` : ''}
         ${atk ? ` <button class="roll-btn small" data-roll="${atk}!" data-why="${esc(p.nickname || p.species)}: ${esc(name)}">Roll ${esc(atk)}</button>` : ''}</p>
         <details><summary class="small">Effect</summary><p class="small">${md(mv['Desc. / Effects'] || '')}</p></details>`;
@@ -568,49 +697,77 @@ export function mount(root, ctx, param) {
     const mine = all.filter(e => e.holder === holder).reverse();
     const canWrite = holder === 'stash' || edit;
     const others = [...trainers().filter(x => x.id !== holder).map(x => [x.id, x.name]), ...(holder === 'stash' ? [] : [['stash', 'Party stash']])];
-    return `<section class="card">
-      <div class="chips"><button class="chip holder ${holder !== 'stash' ? 'on' : ''}" data-h="">${esc(t.name)}'s bag</button>
-        <button class="chip holder ${holder === 'stash' ? 'on' : ''}" data-h="stash">Party stash</button></div>
-      <p class="money">P${h.money.toLocaleString()}</p>
-      ${h.items.size ? `<table class="items"><thead><tr><th>Item</th><th>Qty</th><th></th></tr></thead><tbody>
-        ${[...h.items].map(([name, qty]) => {
-          const row = R.items.get(name);
-          const text = row ? (row.Effect || row.Description || '') : '';
-          return `<tr><td>${row ? `<details><summary>${esc(name)}</summary><p class="small">${md(text)}${C.itemPrice(row) ? ` <span class="muted">P${C.itemPrice(row).toLocaleString()}</span>` : ''}</p></details>` : esc(name)}</td>
-            <td class="${qty < 0 ? 'neg' : ''}">${qty}</td>
-            <td class="row">${canWrite ? `<button class="quick-item small" data-item="${esc(name)}" data-q="-1" data-r="used" aria-label="Use one ${esc(name)}">Use 1</button>
-              <button class="quick-item small" data-item="${esc(name)}" data-q="1" data-r="found" aria-label="Add one ${esc(name)}">+1</button>` : ''}</td></tr>`;
-        }).join('')}</tbody></table>` : '<p class="muted">Nothing here yet.</p>'}
+    const items = [...h.items].filter(([, q]) => q !== 0).map(([name, qty]) => ({ name, qty, row: R.items.get(name) }));
+    const catOf = it => bagCategory(it.name, it.row);
+    const cats = BAG_CATS.filter(c => items.some(it => catOf(it) === c));
+    if (state.bagCat && !cats.includes(state.bagCat)) state.bagCat = '';
+    const shown = items.filter(it => !state.bagCat || catOf(it) === state.bagCat).sort((a, b) => catOf(a).localeCompare(catOf(b)) || a.name.localeCompare(b.name));
+    const stash = C.holdings(all, 'stash');
+    return `<div class="bag-grid">
+    <section class="scr bag-main">
+      <div class="bag-top">
+        <div class="lcd money-lcd"><div><div class="lbl">${holder === 'stash' ? 'Party stash' : 'Money'}</div><span class="n">P${h.money.toLocaleString()}</span></div></div>
+        <div class="bag-cats">
+          <button class="key holder ${holder !== 'stash' ? 'on' : ''}" data-h="">${esc(t.name)}'s bag</button><button class="key holder ${holder === 'stash' ? 'on' : ''}" data-h="stash">Party stash</button>
+          <span class="bag-sep"></span>
+          <button class="key bag-cat ${!state.bagCat ? 'on' : ''}" data-c="">All · ${items.length}</button>${cats.map(c => `<button class="key bag-cat ${state.bagCat === c ? 'on' : ''}" data-c="${esc(c)}">${esc(c)} · ${items.filter(it => catOf(it) === c).length}</button>`).join('')}</div>
+      </div>
+      ${shown.length ? `<div class="bag-groups">${(state.bagCat ? [state.bagCat] : cats).map(c => `<div class="bag-group"><div class="lbl">${esc(c)}</div><div class="item-grid">${shown.filter(it => catOf(it) === c).map(it => {
+        const text = it.row ? String(it.row.Effect || it.row.Description || '') : '';
+        const price = C.itemPrice(it.row);
+        return `<div class="item-card"><span class="qty g ${BAG_TINT[c] || 'tint-gear'} ${it.qty < 0 ? 'neg' : ''}">×${it.qty}</span>
+          <span class="grow"><strong>${esc(it.name)}</strong><span class="item-what" title="${esc(text)}">${esc(text.replace(/[*_`]/g, '').slice(0, 140) || (it.row ? '' : 'Not in the item list'))}${price ? ` · P${price.toLocaleString()}` : ''}</span></span>
+          ${canWrite ? `<button class="key quick-item use" data-item="${esc(it.name)}" data-q="-1" data-r="used" aria-label="Use one ${esc(it.name)}">Use</button>
+            <button class="key quick-item plus1" data-item="${esc(it.name)}" data-q="1" data-r="found" aria-label="Add one ${esc(it.name)}">+1</button>` : ''}</div>`;
+      }).join('')}</div></div>`).join('')}</div>` : `<p class="muted">${items.length ? 'Nothing of that kind.' : 'Nothing here yet.'}</p>`}
+      <span class="spacer-v"></span>
+      <div class="bag-foot">${holder === 'stash' ? `${esc(t.name)}'s own bag is the other tab.` : `Party stash: P${stash.money.toLocaleString()} and ${stash.items.size} kind${stash.items.size === 1 ? '' : 's'} of item, shared by everyone in the party.`} ${tradesWaiting(t)}</div>
     </section>
-    ${canWrite ? `<section class="card"><h2>Add to the ledger</h2>
-      <form class="form ledger-form">
-        <div class="two"><label>Item <input name="item" list="dl-items" maxlength="60" placeholder="Leave empty for money only"></label>
-          <label>Quantity <input name="qty" type="number" step="1" value="1" inputmode="numeric"></label></div>
-        <div class="two"><label>Money (P) <input name="money" type="number" step="1" placeholder="−500 for spending" inputmode="numeric"></label>
-          <label>Reason <select name="reason">${C.REASONS.map(r => `<option>${r}</option>`).join('')}</select></label></div>
-        <div class="two"><label>In-game date <input name="gameDate" type="date" value="${esc(C.gameDate(camp))}"></label>
-          <label>Note <input name="note" maxlength="120"></label></div>
+    <div class="bag-side">
+    ${canWrite ? ledgerPanel(t, holder, h, others) : ''}
+    <section class="scr bag-history"><div class="lbl">History</div>
+      ${mine.length ? `<ul class="plain ledger">${mine.slice(0, 200).map(e => { const sign = e.money ? e.money : e.qty;
+        return `<li class="${reversed.has(e.id) ? 'struck' : ''}"><strong class="amt ${sign < 0 ? 'neg' : 'pos'}">${e.money ? `${e.money < 0 ? '−' : '+'}P${Math.abs(e.money).toLocaleString()}` : `${e.qty < 0 ? '−' : '+'}${Math.abs(e.qty)}`}</strong>
+        <span class="grow">${esc(C.describeEntry(e))}${e.note ? ` · ${esc(e.note)}` : ''}<span class="when">${esc(e.gameDate ? D.shortDate(e.gameDate) : '')} · ${esc(String(e.by || '').split('@')[0])}</span></span>
+        ${!e.reverses && !e.trade && !reversed.has(e.id) && (camp.isOwner || e.by === me) ? `<button class="link undo-entry small" data-id="${esc(e.id)}">Undo</button>` : ''}
+        ${e.trade ? '<a class="small" href="#trades">Trade</a>' : ''}${reversed.has(e.id) ? '<span class="small muted">Undone</span>' : ''}</li>`; }).join('')}</ul>` : '<p class="muted small">No entries yet.</p>'}
+      <p class="muted small">Entries can't be changed or deleted. Undo adds a reversing entry.</p></section>
+    </div></div>`;
+  }
+
+  function ledgerPanel(t, holder, h, others) {
+    const mode = LEDGER_MODES[state.lgMode] ? state.lgMode : 'gain';
+    const stashTo = holder === 'stash' ? `${t.name}'s bag` : 'the party stash';
+    return `<section class="scr ledger-panel"><div class="lbl">Add to the ledger</div>
+      <form class="form ledger-form" data-mode="${mode}">
+        <div class="seg">${Object.entries(LEDGER_MODES).map(([k, [label]]) => `<button type="button" class="key lg-mode ${k === mode ? 'on' : ''}" data-m="${k}" aria-pressed="${k === mode}">${holder === 'stash' && k === 'stash' ? 'Take' : label}</button>`).join('')}</div>
+        <div class="two-in"><input name="item" list="dl-bag-items" maxlength="60" placeholder="Item, or money like P500" aria-label="Item or money" autocomplete="off"><input name="qty" type="number" min="1" step="1" value="1" inputmode="numeric" aria-label="How many"></div>
+        <div class="lg-to" ${mode === 'give' ? '' : 'hidden'}><select name="to" aria-label="Give to">${others.filter(([id]) => id !== 'stash').map(([id, n]) => `<option value="${esc(id)}">To ${esc(n)}</option>`).join('') || '<option value="">No one else to give to</option>'}</select></div>
+        <p class="small muted lg-stash" ${mode === 'stash' ? '' : 'hidden'}>Moves it to ${esc(stashTo)}.</p>
+        <input name="note" maxlength="120" placeholder="Why, e.g. found on Wildplain grassland" aria-label="Why">
+        <details class="lg-more"><summary class="small">Reason and date</summary>
+          <div class="two-in"><select name="reason" aria-label="Reason">${LEDGER_MODES[mode][1].map(r => `<option>${r}</option>`).join('')}</select><input name="gameDate" type="date" value="${esc(C.gameDate(camp))}" aria-label="In-game date"></div></details>
         <p class="small price-hint muted"></p>
-        <div class="row end"><button class="primary">Add entry</button></div>
-      </form></section>
-      <section class="card"><header class="row wrap"><h2>Trade</h2><span class="spacer"></span>
-        ${holder !== 'stash' ? `<button class="primary start-trade">Trade with someone…</button>` : ''}</header>
-        <p class="muted small">Pokemon, items and money, with another trainer or an NPC. Both sides confirm before anything moves. ${tradesWaiting(t)}</p></section>
-      <section class="card"><h2>Give or move</h2>
-      <form class="form give-form"><div class="two"><label>Item <select name="item"><option value="">Money</option>${[...h.items.keys()].map(n => `<option>${esc(n)}</option>`).join('')}</select></label>
-        <label>Amount <input name="qty" type="number" min="1" step="1" value="1" inputmode="numeric"></label></div>
-        <div class="two"><label>To <select name="to">${others.map(([id, n]) => `<option value="${esc(id)}">${esc(n)}</option>`).join('')}</select></label>
-          <label>Reason <select name="reason"><option>gifted</option><option>traded</option><option>other</option></select></label></div>
-        <div class="row end"><button class="primary" ${others.length ? '' : 'disabled'}>Give</button></div></form></section>` : ''}
-    <section class="card"><h2>History</h2>
-      ${mine.length ? `<ul class="plain ledger">${mine.slice(0, 200).map(e => `<li class="${reversed.has(e.id) ? 'struck' : ''}">
-        <span>${esc(C.describeEntry(e))}${e.note ? ` · ${esc(e.note)}` : ''}</span>
-        <span class="muted small">${esc(e.gameDate || '')} in game · ${new Date(e.at).toLocaleDateString()} · ${esc(e.by)}</span>
-        ${!e.reverses && !e.trade && !reversed.has(e.id) && (camp.isOwner || e.by === me) ? `<button class="undo-entry small" data-id="${esc(e.id)}">Undo</button>` : ''}
-        ${e.trade ? '<a class="small" href="#trades">Trade</a>' : ''}
-        ${reversed.has(e.id) ? '<span class="badge">Undone</span>' : ''}</li>`).join('')}</ul>` : '<p class="muted small">No entries yet.</p>'}
-      <p class="muted small">Entries can't be changed or deleted. Undo adds a reversing entry.</p>
-    </section>`;
+        <button class="primary wide-btn">Add</button>
+        ${holder !== 'stash' ? `<button type="button" class="key start-trade">Trade with someone…</button>` : ''}
+      </form>
+      <datalist id="dl-bag-items">${[...h.items.keys()].map(n => `<option value="${esc(n)}">`).join('')}${[...R.items.keys()].filter(n => !h.items.has(n)).map(n => `<option value="${esc(n)}">`).join('')}</datalist></section>`;
+  }
+
+  /** A short category for an item in the Bag, from its section in the item list (or its name). */
+  function bagCategory(name, row) {
+    const sec = String(row?._section || ''), n = name.toLowerCase();
+    if (D.isTrainerFood(name) || D.isFoodItem(name)) return 'Food';
+    if (/^tm\b|^tr\b/.test(n) || /TM \/ TR/.test(sec)) return 'TMs';
+    if (/Poke Balls/i.test(sec) || / ball$/.test(n)) return 'Poke Balls';
+    if (/Medicine/i.test(sec) || /potion|revive|antidote|heal|elixir|ether/.test(n)) return 'Medicine';
+    if (/Berries/i.test(sec) || /berry$/.test(n)) return 'Berries';
+    if (/Held/i.test(sec)) return 'Held items';
+    if (/Evolution/i.test(sec) || /stone$/.test(n)) return 'Evolution';
+    if (/Mints|Supplements|Candies/i.test(sec)) return 'Boosts';
+    if (/Gear|Phones|Devices/i.test(sec)) return 'Gear';
+    if (/Valuables/i.test(sec)) return 'Valuables';
+    return 'Other';
   }
 
   function tradesWaiting(t) {
@@ -632,12 +789,12 @@ export function mount(root, ctx, param) {
     for (const b of t.badges || []) { const ty = C.badgeType(b); if (ty && !have.has(ty)) have.set(ty, b); }
     const won = C.TYPES.filter(ty => have.has(ty));
     return `<div class="badge-case">${C.TYPES.map(ty => {
-      const [colour, icon] = C.TYPE_LOOK[ty], b = have.get(ty);
+      const b = have.get(ty);
       const tip = b ? `${ty}: ${b.name || `${ty} badge`}${b.gym ? `, ${b.gym}` : ''}${b.date ? `, ${D.shortDate(b.date)}` : ''}` : `${ty}: not yet`;
-      return `<button class="gym-badge ${b ? 'on' : ''}" style="--tc:${colour}" data-type="${ty}" title="${esc(tip)}" aria-label="${esc(tip)}" aria-pressed="${!!b}" ${edit ? '' : 'disabled'}><span>${icon}</span></button>`;
+      return `<button class="gym-badge ${b ? 'on' : ''}" data-type="${ty}" title="${esc(tip)}" aria-label="${esc(tip)}" aria-pressed="${!!b}" ${edit ? '' : 'disabled'}>${badgeSvg(ty, !!b, { label: tip })}<span class="badge-name">${esc(ty)}</span></button>`;
     }).join('')}</div>
     ${won.length ? `<p class="small prog-dates">${won.map(ty => `${esc(ty)} <span class="muted">${esc(have.get(ty).date ? D.shortDate(have.get(ty).date) : '')}</span>`).join(' · ')}</p>` : ''}
-    ${edit ? '<p class="muted small">Tap a type to add its badge, dated today in game, or tap it again to remove it.</p>' : ''}`;
+    ${edit ? '<p class="muted small">Tap a type to add its badge, or again to remove it.</p>' : ''}`;
   }
 
   /** The campaign's contest halls, each with its ribbon's name (the hall's name, for now). */
@@ -647,6 +804,17 @@ export function mount(root, ctx, param) {
       return { id: l.id, town: l.name, name: h.toLowerCase().includes(l.name.toLowerCase()) ? h : `${l.name} ${h}` };
     });
   }
+  /** Asks which category a new ribbon is: resolves a RIBBON_KINDS name, '' for none, or null if closed. */
+  function pickRibbonCategory(hall) {
+    return new Promise(resolve => {
+      let done = false;
+      const m = modal(`${hall} ribbon`, `<p class="small">Which contest category was it?</p>
+        <div class="ribbon-pick">${RIBBON_KINDS.map(k => `<button class="pick-cat" data-k="${k}">${ribbonSvg(k, true, { size: .8 })}<span>${k}</span></button>`).join('')}
+          <button class="pick-cat" data-k="">${ribbonSvg('', true, { size: .8, colour: '#8a6a2a' })}<span>No category</span></button></div>`,
+      { onClose: () => { if (!done) resolve(null); } });
+      m.el.querySelectorAll('.pick-cat').forEach(b => b.onclick = () => { done = true; m.close(); resolve(b.dataset.k); });
+    });
+  }
   /** The ribbon a trainer has from a hall, if any (by its id, or by name for older ribbons). */
   const ribbonFrom = (t, h) => (t.ribbons || []).find(r => r.hallId === h.id || r.name === h.name || (r.hall || '').includes(h.town));
 
@@ -654,78 +822,133 @@ export function mount(root, ctx, param) {
    *  Grand Festival rosette, which lights up for entry at five ribbons. */
   function ribbonCase(t, edit) {
     const ribbons = t.ribbons || [], n = C.RIBBONS_FOR_FESTIVAL, halls = contestHalls();
-    const colours = ['#e0607e', '#4f8fd8', '#f0c43a', '#58b368', '#9b6bd3', '#e98a3c', '#3fb6b0'];
-    const rosette = (cls, colour, star) => `<svg viewBox="0 0 40 54" class="${cls}" aria-hidden="true" style="--rc:${colour}">
-      <path class="tail" d="M13 28 L6 52 L13 47 L18 53 L21 31Z"/><path class="tail" d="M27 28 L34 52 L27 47 L22 53 L19 31Z"/>
-      <circle class="outer" cx="20" cy="19" r="17"/><circle class="inner" cx="20" cy="19" r="10"/>
-      ${star ? '<path class="star" d="M20 11.5l2.3 4.7 5.2.8-3.8 3.6.9 5.1L20 23.3l-4.6 2.4.9-5.1-3.8-3.6 5.2-.8z"/>' : ''}</svg>`;
+    const colours = ['#8a6a2a', '#5b4a8c', '#2f7d3a', '#2563b8', '#b0302a', '#c2410c', '#3d3530'];
     const matched = new Set();
     const slots = halls.map((h, i) => {
       const r = ribbonFrom(t, h);
       if (r) matched.add(r);
-      const tip = r ? `${h.name}${r.date ? `, ${D.shortDate(r.date)}` : ''}` : `${h.name}: not yet`;
-      return `<span class="ribbon-slot"><button class="ribbon hall-ribbon ${r ? 'on' : ''}" data-hall="${esc(h.id)}" title="${esc(tip)}" aria-label="${esc(tip)}" aria-pressed="${!!r}" ${edit ? '' : 'disabled'}>${rosette('', colours[i % colours.length], false)}</button>
+      const tip = r ? `${h.name}${r.category ? ` (${r.category})` : ''}${r.date ? `, ${D.shortDate(r.date)}` : ''}` : `${h.name}: not yet`;
+      return `<span class="ribbon-slot"><button class="ribbon hall-ribbon ${r ? 'on' : ''}" data-hall="${esc(h.id)}" title="${esc(tip)}" aria-label="${esc(tip)}" aria-pressed="${!!r}" ${edit ? '' : 'disabled'}>${ribbonSvg(r?.category || '', !!r, { colour: colours[i % colours.length], label: tip })}</button>
         <span class="ribbon-name small">${esc(h.town)}${r?.date ? `<br><span class="muted">${esc(D.shortDate(r.date))}</span>` : ''}</span></span>`;
     }).join('');
     const others = ribbons.filter(r => !matched.has(r));
     const ready = ribbons.length >= n, won = !!t.grandFestival;
     const tip = won ? 'Grand Festival: won' : ready ? 'Grand Festival: can enter' : `Grand Festival: needs ${n} ribbons`;
     return `<div class="ribbon-case">${slots || '<span class="muted small">No contest halls in this region yet. Add one to a town on the Region screen.</span>'}
-      <span class="ribbon-slot"><button class="ribbon festival ${won ? 'on' : ready ? 'ready' : ''}" title="${esc(tip)}" aria-label="${esc(tip)}${edit && (ready || won) ? ' (tap to mark won or not)' : ''}" aria-pressed="${won}" ${edit && (ready || won) ? '' : 'disabled'}>${rosette('big', '#d4a017', true)}</button>
+      <span class="ribbon-slot"><button class="ribbon festival ${won ? 'on' : ready ? 'ready' : ''}" title="${esc(tip)}" aria-label="${esc(tip)}${edit && (ready || won) ? ' (tap to mark won or not)' : ''}" aria-pressed="${won}" ${edit && (ready || won) ? '' : 'disabled'}>${ribbonSvg('Grand Festival', won, { label: tip })}</button>
         <span class="ribbon-name small">Grand Festival</span></span></div>
-      ${others.length ? `<p class="small">Other ribbons: ${others.map(r => `${esc(r.name || 'Ribbon')}${r.date ? ` <span class="muted">${esc(D.shortDate(r.date))}</span>` : ''}${edit ? ` <button class="icon remove-ribbon" data-i="${ribbons.indexOf(r)}" aria-label="Remove ${esc(r.name || 'ribbon')}">×</button>` : ''}`).join(' · ')}</p>` : ''}
-      ${edit && halls.length ? '<p class="muted small">Tap a hall\'s ribbon to add it, dated today in game, or tap it again to remove it.</p>' : ''}`;
+      ${others.length ? `<p class="small">Other ribbons: ${others.map(r => `${r.category ? ribbonSvg(r.category, true, { size: .5 }) : ''}${esc(r.name || 'Ribbon')}${r.date ? ` <span class="muted">${esc(D.shortDate(r.date))}</span>` : ''}${edit ? ` <button class="icon remove-ribbon" data-i="${ribbons.indexOf(r)}" aria-label="Remove ${esc(r.name || 'ribbon')}">×</button>` : ''}`).join(' · ')}</p>` : ''}
+      ${edit && halls.length ? '<p class="muted small">Tap a hall\'s ribbon to add it.</p>' : ''}`;
   }
 
   function progressTab(t, edit) {
     const ribbons = t.ribbons || [];
     const team = pokemonOf(t.id).filter(p => p.place !== 'box');
-    const withReqs = R.archetypes.filter(a => a.prereq && a.prereq !== 'None' && a.section !== 'Community Archetypes');
-    const list = (key, items, fmt) => items.length ? `<ul class="plain prog">${items.map((x, i) => `<li>${fmt(x)}
-      ${edit ? `<button class="icon remove-prog" data-k="${key}" data-i="${i}" aria-label="Remove">×</button>` : ''}</li>`).join('')}</ul>` : '<p class="muted small">None yet.</p>';
-    return `<section class="card"><h2>Gym badges <span class="badge">${(t.badges || []).length}</span></h2>
+    const badges = (t.badges || []).length;
+    const list = (key, items, fmt) => items.length ? `<div class="sticker-list">${items.map((x, i) => `<span class="chip-i">${fmt(x)}
+      ${edit ? `<button class="icon remove-prog" data-k="${key}" data-i="${i}" aria-label="Remove">×</button>` : ''}</span>`).join('')}</div>` : '<p class="muted small">None yet.</p>';
+    const mineA = (t.archetypes || []).filter(Boolean);
+    const checks = R.archetypes.filter(a => a.section !== 'Community Archetypes' && !mineA.includes(a.name))
+      .map(a => ({ a, c: C.checkArchetype(a.prereq, { ...t, _setting: setting }, team) }));
+    const reach = [...checks.filter(x => x.c.ok === true), ...checks.filter(x => x.c.ok === null), ...checks.filter(x => x.c.ok === false)];
+    const archCard = ({ a, c }) => `<div class="arch-card"><div class="lbl-row"><strong>${esc(a.name)}</strong><span class="small ${c.ok === true ? 'ok-text' : c.ok === false ? 'warn-text' : 'muted'}">${c.ok === true ? '✓ open' : c.ok === false ? 'Not yet' : 'Check by hand'}</span></div>
+      <div class="small muted">${esc(!a.prereq || a.prereq === 'None' ? 'No requirement' : a.prereq)}${c.notes.length ? ` · ${esc(c.notes.join('; '))}` : ''}</div></div>`;
+    return `<div class="prog-grid">
+    <section class="scr prog-badges"><div class="lbl-row"><span class="lbl">Gym badges</span><span class="lbl">${badges} earned</span></div>
       ${badgeCase(t, edit)}
-      <p class="muted small">Each badge usually means a Trainer Level: +3 Skill Points, and more Training Limit at levels 1, 3, 5, 7 and 9.</p></section>
-
-    <section class="card"><h2>Contest Ribbons <span class="badge ${ribbons.length >= C.RIBBONS_FOR_FESTIVAL ? 'safe' : ''}">${ribbons.length}/${C.RIBBONS_FOR_FESTIVAL}</span></h2>
-      <p class="small">${t.grandFestival ? '<strong>Won the Grand Festival.</strong>' : ribbons.length >= C.RIBBONS_FOR_FESTIVAL ? '<strong>Can enter the Grand Festival.</strong>' : `${C.RIBBONS_FOR_FESTIVAL - ribbons.length} more to enter the Grand Festival.`}</p>
-      ${ribbonCase(t, edit)}
 </section>
 
-    <section class="card"><h2>Stickers <span class="badge">${(t.stickers || []).length}</span></h2>
-      <p class="muted small">Register a win with the League for a sticker based on the trainer's ace.</p>
-      ${list('stickers', t.stickers || [], s => `<strong>${esc(s.name)}</strong> <span class="muted small">from ${esc(s.from || '?')}${s.date ? ` · ${esc(s.date)}` : ''}</span>`)}
-      ${edit ? `<form class="row wrap add-prog" data-k="stickers">
-        <input name="name" placeholder="Sticker (their ace)" maxlength="60" required aria-label="Sticker">
-        <input name="from" placeholder="Beaten trainer" maxlength="60" aria-label="Beaten trainer">
-        <input name="date" type="date" value="${esc(C.gameDate(camp))}" aria-label="In-game date"><button>Add sticker</button></form>` : ''}</section>
+    <section class="scr prog-ribbons"><div class="lbl-row"><span class="lbl">Contest Ribbons</span><span class="lbl">${Math.min(ribbons.length, C.RIBBONS_FOR_FESTIVAL)} of ${C.RIBBONS_FOR_FESTIVAL} for the Grand Festival</span></div>
+      ${ribbonCase(t, edit)}
+      ${t.grandFestival ? '<p class="small"><strong>Won the Grand Festival.</strong></p>' : ribbons.length >= C.RIBBONS_FOR_FESTIVAL ? '<p class="small"><strong>Can enter the Grand Festival.</strong></p>' : ''}</section>
 
-    <section class="card"><h2>Fame and Honour</h2>
-      ${fameEditor(t, edit)}
-      <div class="row wrap">${step('honour', +t.honour || 0, edit, { min: 0, label: 'Honour' })}</div></section>
+    <section class="scr prog-fame"><div class="lbl">Fame · three tracks, 0 to 100</div>
+      ${C.FAME_TRACKS.map(([k, label]) => { const v = +t.fame?.[k] || 0, ft = C.fameTier(v);
+        return `<div class="fame-track"><div class="lbl-row"><strong>${label}</strong><span class="small"><strong class="g fame-n">${v}</strong> · Tier ${ft.tier}, ${esc(ft.title)}</span></div>
+          <span class="fame-bar"><span style="width:${Math.max(0, Math.min(100, v))}%"></span></span>
+</div>`; }).join('')}
+      <div class="lcd small">Add your Fame Tier to rolls where fame would help. A Fame Check is 1d10 + Tier.</div>
+      <span class="spacer-v"></span>
+      ${edit ? `<button class="key gain-fame-open wide-btn">Gain Fame: roll the GM's die + ${badges} badge${badges === 1 ? '' : 's'}</button>` : ''}</section>
 
-    <section class="card"><h2>Archetype requirements</h2>
-      ${R.archetypes.length ? `<table class="arch-table"><thead><tr><th>Archetype</th><th>Pre-reqs</th><th></th></tr></thead><tbody>
-      ${withReqs.map(a => { const c = C.checkArchetype(a.prereq, { ...t, _setting: setting }, team);
-        return `<tr><td>${esc(a.name)}${(t.archetypes || []).includes(a.name) ? ' <span class="badge">Has it</span>' : ''}</td><td class="small">${esc(a.prereq)}${c.notes.length ? `<br><span class="muted">${esc(c.notes.join('; '))}</span>` : ''}</td>
-          <td>${c.ok === true ? '<span class="badge safe">Met</span>' : c.ok === false ? '<span class="badge unsafe">Not yet</span>' : '<span class="badge warn">By hand</span>'}</td></tr>`; }).join('')}
-      </tbody></table>
-      <p class="muted small">⚠️ "Rank N" in an archetype's pre-reqs is read as Trainer Level N.</p>` : '<p class="muted small">Load the rules data to check archetypes.</p>'}</section>`;
+    <section class="scr prog-honour"><div class="lbl">Honour</div>
+      <div class="honour-row"><span class="g honour-n">${+t.honour || 0}</span><span class="small">Spend 1 to reroll one of your own dice (not an Advantage die). Gained through selfless, honourable acts, or as the table agrees.</span></div>
+      ${edit ? `<div class="stepper honour-keys" data-step="honour" data-min="0" data-max=""><button class="key c minus">− Spend 1</button><button class="key c plus">+ Gain 1</button></div>` : ''}
+      <div class="lbl-row" style="margin-top:6px"><span class="lbl">Stickers · ${(t.stickers || []).length}</span></div>
+      ${list('stickers', t.stickers || [], x => `<strong>${esc(x.name)}</strong>${x.from ? ` <span class="muted small">from ${esc(x.from)}</span>` : ''}`)}
+      ${edit ? `<form class="add-prog sticker-form" data-k="stickers">
+        <div class="two-in"><input name="name" placeholder="Sticker (their ace)" maxlength="60" required aria-label="Sticker"><input name="from" placeholder="Beaten trainer" maxlength="60" aria-label="Beaten trainer"></div>
+        <div class="two-in"><input name="date" type="date" value="${esc(C.gameDate(camp))}" aria-label="In-game date"><button>Add sticker</button></div></form>` : ''}
+      <p class="small muted">Register a win with the League for a sticker based on the beaten trainer's ace.</p></section>
+
+    <section class="scr prog-arch"><div class="lbl">Archetypes</div>
+      ${mineA.length ? mineA.map(n => `<div class="arch-card current"><div class="lbl">Current</div><strong>${esc(n)}</strong></div>`).join('') : '<div class="arch-card current"><div class="lbl">Current</div><strong>None yet</strong></div>'}
+      ${R.archetypes.length ? `<div class="lbl" style="margin-top:4px">Within reach</div>
+        <div class="arch-list">${reach.slice(0, 5).map(archCard).join('')}</div>
+        ${reach.length > 5 ? `<details><summary class="small">All ${reach.length} others</summary><div class="arch-list">${reach.slice(5).map(archCard).join('')}</div></details>` : ''}
+        <p class="muted small">⚠️ "Rank N" in an archetype's pre-reqs is read as Trainer Level N.</p>` : '<p class="muted small">Load the rules data to check archetypes.</p>'}</section>
+    </div>`;
   }
 
   // ---------------------------------------------------------------- Pokedex
   function dexTab(t, edit) {
-    const owned = new Set(camp.all('pokemon').filter(p => p.trainerId === t.id).map(p => p.species));
+    const mine = camp.all('pokemon').filter(p => p.trainerId === t.id);
+    const owned = new Set(mine.map(p => p.species));
     const caught = new Set([...(t.dex?.caught || []), ...owned]);
     const seen = new Set([...(t.dex?.seen || []), ...caught]);
-    const total = R.dex.size;
-    const chips = (key, items, removable) => items.length ? `<div class="row wrap">${items.map(s => `<span class="badge">${esc(s)}${edit && removable(s) ? ` <button class="icon remove-dex" data-k="${key}" data-s="${esc(s)}" aria-label="Remove ${esc(s)}">×</button>` : ''}</span>`).join('')}</div>` : '<p class="muted small">None yet.</p>';
-    return `<section class="card"><h2>Pokedex</h2>
-      <p>Seen ${seen.size}${total ? ` of ${total}` : ''} · Caught ${caught.size}${total ? ` of ${total}` : ''}</p>
-      ${edit ? `<form class="row wrap add-dex"><input name="s" list="dl-species" placeholder="Species" required aria-label="Species" maxlength="60">
-        <button name="k" value="seen">Mark seen</button><button name="k" value="caught">Mark caught</button></form>` : ''}
-      <h3>Caught</h3>${chips('caught', [...caught].sort(), s => !owned.has(s))}
-      <h3>Seen, not caught</h3>${chips('seen', [...seen].filter(s => !caught.has(s)).sort(), () => true)}
+    const no = name => { const r = R.dex.get(name); const v = String(r?.['Pokedex #'] ?? r?.['Pokedex Number'] ?? '').trim(); return v && v !== '-' ? v : ''; };
+    const num = n => { const x = parseInt(n, 10); return Number.isFinite(x) ? x : 99999; };
+    let names = [...R.dex.keys()];
+    for (const n of seen) if (!R.dex.has(n)) names.push(n);
+    names = [...new Set(names)].sort((a, b) => num(no(a)) - num(no(b)) || a.localeCompare(b));
+    const stateOf = n => caught.has(n) ? 'caught' : seen.has(n) ? 'seen' : 'unknown';
+    const f = state.dexF;
+    const list = names.filter(n => f === 'all' || stateOf(n) === f);
+    if (!state.dexSel || !names.includes(state.dexSel)) state.dexSel = [...caught][0] || [...seen][0] || null;
+    const tile = n => { const st = stateOf(n), info = C.speciesInfo(R.dex.get(n)), known = st !== 'unknown';
+      return `<button class="dex-tile dex-pick ${st} ${n === state.dexSel ? 'sel' : ''}" data-s="${esc(n)}" ${known ? `data-name="${esc(n.toLowerCase())}"` : ''} aria-label="${known ? esc(n) : `Number ${esc(no(n) || '?')}, not seen yet`}">
+        <span class="dex-no">${esc(no(n) || '—')}</span>
+        <span class="dex-mono g" style="background:${known ? typeFill(info?.types || []) : 'var(--key-edge)'}">${known ? esc(n[0]) : '?'}</span>
+        <span class="dex-name">${known ? esc(n) : '???'}</span><span class="dex-state">${{ caught: 'Caught', seen: 'Seen', unknown: 'Unknown' }[st]}</span></button>`; };
+    return `<div class="dex-grid">
+    <section class="scr dex-main">
+      <div class="dex-bar"><button class="chip dex-filter ${f === 'all' ? 'on' : ''}" data-f="all">All · ${names.length}</button>
+        <button class="chip dex-filter ${f === 'caught' ? 'on' : ''}" data-f="caught">Caught · ${caught.size}</button>
+        <button class="chip dex-filter ${f === 'seen' ? 'on' : ''}" data-f="seen">Seen · ${seen.size - caught.size}</button>
+        <span class="spacer"></span><input class="dex-search" type="search" placeholder="Search" aria-label="Search the Pokedex"></div>
+      ${list.length ? `<div class="dex-tiles">${list.map(tile).join('')}</div>` : `<p class="muted">${R.dex.size ? 'None yet.' : 'Load the rules data on the Campaigns screen to see the whole Pokedex.'}</p>`}
+    </section>
+    ${dexPanel(t, edit, state.dexSel, { stateOf, no, mine })}
+    </div>`;
+  }
+
+  function dexPanel(t, edit, name, { stateOf, no, mine }) {
+    const addForm = edit ? `<form class="add-dex dex-add"><input name="s" list="dl-species" placeholder="Species" required aria-label="Species" maxlength="60">
+      <button name="k" value="seen">Mark seen</button><button name="k" value="caught">Mark caught</button></form>` : '';
+    if (!name) return `<section class="scr dex-panel"><p class="muted">Pick a Pokemon, or mark one seen.</p>${addForm}</section>`;
+    const st = stateOf(name), known = st !== 'unknown';
+    const row = R.dex.get(name), info = C.speciesInfo(row);
+    const g = k => String(row?.[k] ?? '').trim();
+    const title = g('Title') || g('The ??? Pokémon');
+    const ownedHere = mine.filter(p => p.species === name);
+    const cell = (l, v) => `<div class="tile"><div class="lbl">${l}</div><strong>${esc(v || '–')}</strong></div>`;
+    return `<section class="scr dex-panel">
+      <div class="dex-hero lcd"><span class="dex-mono big g" style="background:${known ? typeFill(info?.types || []) : 'var(--key-edge)'}">${known ? esc(name[0]) : '?'}</span>
+        <div><div class="small">No. ${esc(no(name) || '?')}${known && title ? ` · ${esc(title)}` : ''} · ${{ caught: 'caught', seen: 'seen', unknown: 'not seen yet' }[st]}</div>
+          <h2>${known ? esc(name) : '???'}</h2>${known ? typeLoz(info?.types || []) : ''}</div></div>
+      ${known && info ? `<div class="three-tiles">${cell('Catch die', info.catchDie)}${cell('Species skill', info.speciesSkill)}${cell('Rarity · size', [info.rarity, g('Size')].filter(Boolean).join(' · '))}</div>
+      <div class="tile"><div class="lbl">Stat dice</div><div class="dex-dice">${C.POKE_STATS.map(([k]) => `<span><span class="lbl">${SHORT[k]}</span><strong>${esc(info.base[k] || '–')}</strong></span>`).join('')}</div></div>
+      <div class="tile"><div class="lbl">Abilities</div><div class="small">${esc([g('Ability 1'), g('Ability 2')].filter(x => x && x !== '-').join(' · ') || '–')}${info.hidden && info.hidden !== '-' ? ` · hidden: ${esc(info.hidden)}` : ''}</div></div>
+      <div class="tile"><div class="lbl">Evolves</div><div class="small">${esc(info.evolution && info.evolution !== '-' ? info.evolution : 'Does not evolve')}</div></div>
+      ${g('Environment') || g('"Home" Region') ? `<div class="tile"><div class="lbl">Found in</div><div class="small">${esc(g('Environment') || g('"Home" Region'))}</div></div>` : ''}`
+      : known ? '<p class="muted small">This species is not in the campaign\'s dex.</p>' : '<p class="muted small">Not seen yet. Mark it seen when the party meets one.</p>'}
+      <span class="spacer-v"></span>
+      ${ownedHere.length ? `<div class="small">${esc(t.name)}'s: ${ownedHere.map(p => `${esc(p.nickname || p.species)} (Rank ${+p.rank || 1})`).join(', ')}</div>` : ''}
+      ${edit ? `<div class="row wrap">${st === 'unknown' ? `<button class="key dex-mark" data-k="seen" data-s="${esc(name)}">Mark seen</button>` : ''}
+        ${st !== 'caught' ? `<button class="key dex-mark" data-k="caught" data-s="${esc(name)}">Mark caught</button>` : ''}
+        ${st === 'caught' && !ownedHere.length ? `<button class="key remove-dex" data-k="caught" data-s="${esc(name)}">Not caught</button>` : ''}
+        ${st !== 'unknown' && !ownedHere.length ? `<button class="key remove-dex" data-k="seen" data-s="${esc(name)}">Not seen</button>` : ''}</div>` : ''}
+      ${addForm}
     </section>`;
   }
 
@@ -814,11 +1037,15 @@ export function mount(root, ctx, param) {
     await camp.put(coll, rec, label);
   }
 
-  function rollNow(expr, why) {
+  function rollNow(expr, why, rec) {
     try {
       const r = roll(expr);
       camp.addRoll({ expr, result: r, why });
-      toast(`${why}: ${formatResult(r)}`);
+      const text = `${why} · ${formatResult(r)}`;
+      const shown = rec && root.querySelector(`.lcd[data-for="${CSS.escape(rec)}"]`);
+      if (rec) state.last[rec] = { n: r.total, text };
+      if (shown) shown.innerHTML = `<span class="n">${r.total}</span><span>${esc(text)}</span>`;
+      else toast(`${why}: ${formatResult(r)}`);
     } catch (e) { toast(e.message, { error: true }); }
   }
 
@@ -877,7 +1104,7 @@ export function mount(root, ctx, param) {
     scope.addEventListener('click', async e => {
       const b = e.target.closest('button');
       if (!b) return;
-      if (b.matches('.roll-btn')) { if (b.dataset.roll) rollNow(b.dataset.roll, b.dataset.why); return; }
+      if (b.matches('.roll-btn')) { if (b.dataset.roll) rollNow(b.dataset.roll, b.dataset.why, b.closest('[data-rec]')?.dataset.rec); return; }
       const stepper = b.closest('[data-step]');
       if (stepper) {
         const r = recOf(b); if (!r) return;
@@ -945,14 +1172,31 @@ export function mount(root, ctx, param) {
     if (!b) return;
     const t = trainerId() && camp.get('trainers', trainerId());
     if (b.matches('.new-trainer')) return newTrainerForm();
-    if (b.matches('.open-trainer')) { state.tab = 'sheet'; return ctx.go(`team/${b.dataset.id}`); }
+    if (b.matches('.open-trainer')) { state.tab = narrow() ? 'trainer' : 'pokemon'; state.selPk = null; return ctx.go(`team/${b.dataset.id}`); }
     if (b.matches('.back')) return ctx.go('team');
-    if (b.matches('.tab')) { state.tab = b.dataset.tab; return draw(); }
+    if (b.matches('.tab') && b.dataset.tab === 'breeding') return ctx.go(`breeding/${trainerId() || ''}`);
+    if (b.matches('.tab') && b.dataset.tab) { state.tab = b.dataset.tab; return draw(); }
+    if (b.matches('.pick-pk')) { state.selPk = b.dataset.id; if (narrow()) { draw(); root.querySelector('.pk-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; } return draw(); }
+    if (b.matches('.go-sheet')) { state.tab = 'sheet'; return draw(); }
+    if (b.matches('.go-box')) { state.tab = 'box'; return draw(); }
+    if (b.matches('.bag-cat')) { state.bagCat = b.dataset.c || ''; return draw(); }
+    if (b.matches('.lg-mode')) {
+      const f = b.closest('form'), m = b.dataset.m;
+      state.lgMode = m; f.dataset.mode = m;
+      f.querySelectorAll('.lg-mode').forEach(x => { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', x === b); });
+      f.querySelector('.lg-to').hidden = m !== 'give';
+      f.querySelector('.lg-stash').hidden = m !== 'stash';
+      f.reason.innerHTML = LEDGER_MODES[m][1].map(r => `<option>${r}</option>`).join('');
+      return;
+    }
+    if (b.matches('.dex-filter')) { state.dexF = b.dataset.f; return draw(); }
+    if (b.matches('.dex-pick')) { state.dexSel = b.dataset.s; draw(); if (narrow()) root.querySelector('.dex-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
     if (b.matches('.open-pk')) { state.openPk = b.dataset.id; return drawPkSheet(); }
     if (!t) return;
     const edit = canEdit(t);
     if (b.matches('.holder')) { state.holder = b.dataset.h || null; return draw(); }
     if (b.matches('.add-pk') && edit) return newPokemonForm(t);
+    if (b.matches('.skill-roll')) return skillRoll(t, b.dataset.skill);
     if (b.matches('.spec-on')) {
       const on = state.specsOn[t.id] ||= new Set();
       if (on.has(b.dataset.key)) on.delete(b.dataset.key); else on.add(b.dataset.key);
@@ -969,15 +1213,41 @@ export function mount(root, ctx, param) {
       delete state.specsOn[t.id];   // the switches are by position, so they're reset
       return save('trainers', t, k === 'specs' ? 'Specialization' : 'Type Specialization');
     }
-    if (b.matches('.gain-fame') && edit) {
-      const die = b.parentElement.querySelector('.fame-die').value, badges = (t.badges || []).length;
-      const expr = `${die} + ${badges}`;
-      const r = roll(expr);
-      await camp.addRoll({ expr, result: r, why: `${t.name}: ${b.dataset.track} Fame` });
-      const k = b.dataset.track;
-      t.fame = { ...(t.fame || {}), [k]: Math.min(100, (+t.fame?.[k] || 0) + r.total) };
-      await save('trainers', t, `${k} Fame +${r.total}`);
-      return toast(`${formatResult(r)}: ${k} Fame is now ${t.fame[k]}.`);
+    if (b.matches('.gain-fame-open') && edit) {
+      const badges = (t.badges || []).length;
+      const m = modal('Gain Fame', `<form class="form fame-form">
+        <div class="lbl">Which track</div>
+        <div class="seg">${C.FAME_TRACKS.map(([k, label], i) => `<label class="key seg-opt"><input type="radio" name="track" value="${k}" ${i ? '' : 'checked'}> ${label} <span class="muted small">${+t.fame?.[k] || 0}</span></label>`).join('')}</div>
+        <div class="lbl">The GM's die</div>
+        <div class="seg">${['d2', 'd3', 'd4', 'd6'].map(d => `<label class="key seg-opt"><input type="radio" name="die" value="${d}" ${d === 'd4' ? 'checked' : ''}> ${d}</label>`).join('')}</div>
+        <p class="small muted">Rolls the die + ${badges} (one per Gym badge) and adds it to the track, up to 100.</p>
+        <div class="row end"><button type="button" class="cancel">Cancel</button><button class="primary">Roll</button></div>
+        <hr><div class="lbl">Or set the track by hand</div>
+        <div class="row"><input name="setv" type="number" min="0" max="100" step="1" inputmode="numeric" aria-label="Set the track to" value="${+t.fame?.league || 0}" style="width:6rem">
+          <button type="button" class="key set-fame">Set it</button><span class="small muted">0 to 100</span></div></form>`);
+      const f = m.el.querySelector('form');
+      m.el.querySelector('.cancel').onclick = m.close;
+      f.addEventListener('change', ev => { if (ev.target.name === 'track') f.setv.value = +t.fame?.[f.track.value] || 0; });
+      m.el.querySelector('.set-fame').onclick = async () => {
+        const k = f.track.value, v = Math.max(0, Math.min(100, Math.trunc(+f.setv.value || 0)));
+        const label = C.FAME_TRACKS.find(x => x[0] === k)?.[1] || k;
+        m.close();
+        t.fame = { ...(t.fame || {}), [k]: v };
+        await save('trainers', t, `${label} Fame set to ${v}`);
+        toast(`${label} Fame is now ${v}.`);
+      };
+      f.onsubmit = async ev => {
+        ev.preventDefault();
+        const k = f.track.value, expr = `${f.die.value} + ${badges}`;
+        const label = C.FAME_TRACKS.find(x => x[0] === k)?.[1] || k;
+        const r = roll(expr);
+        m.close();
+        await camp.addRoll({ expr, result: r, why: `${t.name}: ${label} Fame` });
+        t.fame = { ...(t.fame || {}), [k]: Math.min(100, (+t.fame?.[k] || 0) + r.total) };
+        await save('trainers', t, `${label} Fame +${r.total}`);
+        toast(`${formatResult(r)}: ${label} Fame is now ${t.fame[k]}.`);
+      };
+      return;
     }
     if (b.matches('.gym-badge') && edit) {
       const ty = b.dataset.type;
@@ -1001,7 +1271,9 @@ export function mount(root, ctx, param) {
         t.ribbons = (t.ribbons || []).filter(x => x !== r && !(x.hallId === r.hallId && x.name === r.name && x.date === r.date));
         return save('trainers', t, `Removed the ${h.name} ribbon`);
       }
-      t.ribbons = [...(t.ribbons || []), { name: h.name, hall: h.name, hallId: h.id, date: C.gameDate(camp) }];
+      const category = await pickRibbonCategory(h.name);
+      if (category === null) return;
+      t.ribbons = [...(t.ribbons || []), { name: h.name, hall: h.name, hallId: h.id, category, date: C.gameDate(camp) }];
       await save('trainers', t, `Added the ${h.name} ribbon`);
       return toast(`🎀 ${h.name} ribbon added (${t.ribbons.length}/${C.RIBBONS_FOR_FESTIVAL}).`);
     }
@@ -1011,6 +1283,13 @@ export function mount(root, ctx, param) {
       return save('trainers', t, t.grandFestival ? 'Won the Grand Festival' : 'Grand Festival: not won');
     }
     if (b.matches('.remove-prog') && edit) { t[b.dataset.k].splice(+b.dataset.i, 1); return save('trainers', t, `Removed from ${b.dataset.k}`); }
+    if (b.matches('.dex-mark') && edit) {
+      const k = b.dataset.k, s = b.dataset.s;
+      const dex = { seen: [...(t.dex?.seen || [])], caught: [...(t.dex?.caught || [])] };
+      if (!dex[k].includes(s)) dex[k].push(s);
+      if (k === 'caught' && !dex.seen.includes(s)) dex.seen.push(s);
+      return save('trainers', { ...t, dex }, `Pokedex: ${k} ${s}`);
+    }
     if (b.matches('.remove-dex') && edit) {
       const k = b.dataset.k, s = b.dataset.s;
       const dex = { seen: [...(t.dex?.seen || [])], caught: [...(t.dex?.caught || [])] };
@@ -1063,16 +1342,32 @@ export function mount(root, ctx, param) {
     const holder = state.holder === 'stash' ? 'stash' : t.id;
     if (f.matches('.ledger-form')) {
       if (holder !== 'stash' && !edit) return;
-      const item = matchName(R.items, f.item.value) || f.item.value.trim();
-      const qty = item ? Math.trunc(+f.qty.value || 0) : 0;
-      let money = Math.trunc(+f.money.value || 0);
-      if (f.reason.value === 'bought' && item && !f.money.value) {
-        const price = C.itemPrice(R.items.get(item));
-        if (price) money = -price * Math.abs(qty);
+      const mode = f.dataset.mode || 'gain';
+      const raw = f.item.value.trim();
+      const cash = raw.match(/^P?\s*([\d,]+)$/i);
+      const item = cash ? '' : (matchName(R.items, raw) || raw);
+      const n = Math.max(1, Math.trunc(+f.qty.value || 1));
+      const amount = cash ? +cash[1].replace(/,/g, '') : 0;
+      if (!item && !amount) { toast('Name an item, or an amount of money like P500.', { error: true }); return; }
+      const reason = f.reason.value, note = f.note.value.trim(), gameDate = f.gameDate.value;
+      if (mode === 'gain' || mode === 'spend') {
+        const sign = mode === 'gain' ? 1 : -1;
+        const e = { holder, item, qty: item ? sign * n : 0, money: item ? 0 : sign * amount, reason, note, gameDate };
+        if (mode === 'gain' && reason === 'bought' && item) { const price = C.itemPrice(R.items.get(item)); if (price) e.money = -price * n; }
+        await addLedger(e);
+        toast(`Added: ${C.describeEntry(e)}`);
+      } else {
+        const to = mode === 'stash' ? (holder === 'stash' ? t.id : 'stash') : f.to.value;
+        if (!to) { toast('There is no one else to give it to.', { error: true }); return; }
+        const toName = to === 'stash' ? 'the party stash' : camp.get('trainers', to)?.name;
+        const fromName = holder === 'stash' ? 'the party stash' : t.name;
+        const base = { reason, item, qty: item ? n : 0, money: item ? 0 : amount, gameDate };
+        const transfer = newId();   // both sides are undone together
+        await addLedger({ ...base, holder, qty: -base.qty, money: -base.money, note: [`to ${toName}`, note].filter(Boolean).join(' · '), transfer });
+        await addLedger({ ...base, holder: to, note: [`from ${fromName}`, note].filter(Boolean).join(' · '), transfer });
+        toast(`Moved ${item ? `${n} ${item}` : `P${amount.toLocaleString()}`} to ${toName}.`);
       }
-      if (!qty && !money) { toast('Give a quantity or an amount of money.', { error: true }); return; }
-      await addLedger({ holder, item, qty, money, reason: f.reason.value, note: f.note.value.trim(), gameDate: f.gameDate.value });
-      toast(`Added: ${C.describeEntry({ item, qty, money, reason: f.reason.value })}`);
+      f.item.value = ''; f.note.value = ''; f.qty.value = 1;
       return;
     }
     if (f.matches('.give-form')) {
@@ -1114,11 +1409,16 @@ export function mount(root, ctx, param) {
   });
 
   root.addEventListener('input', e => {
+    if (e.target.matches('.dex-search')) {
+      const q = e.target.value.trim().toLowerCase();
+      root.querySelectorAll('.dex-tile').forEach(x => { x.hidden = !!q && !(x.dataset.name || '').includes(q); });
+      return;
+    }
     const f = e.target.closest('.ledger-form');
     if (!f) return;
     const item = matchName(R.items, f.item.value);
     const price = item && C.itemPrice(R.items.get(item));
-    f.querySelector('.price-hint').textContent = price ? `${item}: P${price.toLocaleString()} each. "Bought" with no money filled in charges P${(price * Math.abs(+f.qty.value || 0)).toLocaleString()}.` : '';
+    f.querySelector('.price-hint').textContent = price ? `${item}: P${price.toLocaleString()} each.${f.dataset.mode === 'gain' ? ` Gaining it as "bought" charges P${(price * Math.abs(+f.qty.value || 1)).toLocaleString()}.` : ''}` : '';
   });
 
   draw();

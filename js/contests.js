@@ -19,7 +19,8 @@
 //   - A die opponent is rolled again for each entrant. A tie on points is left for the judges.
 //
 // Records:
-//   contests/{id}  { title, hallId, hall, gameDate, circuit, skill ('Flair'), judges, talentDC,
+//   contests/{id}  { title, hallId, hall, category (the ribbon's: Cool, Beauty, Cute, Clever, Tough, or ''),
+//                    gameDate, circuit, skill ('Flair'), judges, talentDC,
 //                    entrants [entrant], talent { eid: { check, move } }, rounds [round],
 //                    status 'open'|'done', winners [eid], ribbon { trainerId, at }, by, at }
 //   an entrant     { eid, trainerId, name, pokemonId, pokemonName, moves [], npc: { check, move } }

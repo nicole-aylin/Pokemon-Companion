@@ -357,6 +357,16 @@ const plus = n => (n >= 0 ? ` + ${n}` : ` - ${-n}`);
 /** Advantage and Disadvantage as dice: adv and dis cancel one for one (Rules/01). */
 const advText = (adv, dis) => { const n = adv - dis; return n > 0 ? ` + ${n}adv` : n < 0 ? ` + ${-n}dis` : ''; };
 
+/** The six stats a Pokemon can roll from the battle display, with short labels. */
+export const ROLL_STATS = [['hp', 'HP'], ['atk', 'Atk'], ['def', 'Def'], ['spa', 'Sp. Atk'], ['spd', 'Sp. Def'], ['spe', 'Speed']];
+/** A plain stat roll (Rules/01, Rules/03): the stat's die, exploding, + Rank + that stat's stage
+ *  (HP has none). overTL adds a Disadvantage die for each Pokemon past the trainer's Training Limit
+ *  (🏠 Rules/07); adv and dis add more. */
+export function statExpr(c, k, battle = {}, { overTL = 0, adv = 0, dis = 0 } = {}) {
+  const stage = k === 'hp' ? 0 : +c.stages?.[k] || 0;
+  return `${statDie(c, k, battle)}!${plus((+c.rank || 1) + stage)}${advText(+adv || 0, (+dis || 0) + (+overTL || 0))}`;
+}
+
 /**
  * The attacking and defending roll expressions for a move. opts: { adv, dis, bonus, defAdv, defDis,
  * defBonus, overTL (cumulative Disadvantage, 🏠 Rules/07), defOverTL }. Returns

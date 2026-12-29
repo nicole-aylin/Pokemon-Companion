@@ -8,6 +8,7 @@
 import { connect, firebaseEnabled } from './backend.js';
 import { Campaign } from './store.js';
 import { esc } from './ui.js';
+import { shortDate } from './days.js';
 import * as campaignsView from './views/campaigns.js';
 import * as diceView from './views/dice-view.js';
 import * as lookupView from './views/lookup.js';
@@ -38,7 +39,7 @@ import { toast, modal } from './ui.js';
 const VIEWS = {
   team: { label: 'Team', icon: '☺', mod: teamView, needsCampaign: true },
   battles: { label: 'Battle', icon: '⚔', mod: battleView, needsCampaign: true, sections: ['encounters', 'battles', 'contests'], tabLabel: 'Battles' },
-  calendar: { label: 'Calendar', icon: '▦', mod: calendarView, needsCampaign: true },
+  calendar: { label: 'Calendar', icon: '▦', mod: calendarView, needsCampaign: true, sections: ['calendar', 'travel', 'notes'], tabLabel: 'Calendar' },
   region: { label: 'World', icon: '⌖', mod: regionView, needsCampaign: true, sections: ['region', 'story'], tabLabel: 'Region' },
   marts: { label: 'Shopping', icon: '⛫', mod: martsView, needsCampaign: true },
   campaigns: { label: 'Campaigns', icon: '◫', mod: campaignsView, needsCampaign: false, sections: ['campaigns', 'history'] },
@@ -237,8 +238,9 @@ function renderHeader() {
     ? `Offline${waiting ? ` · ${waiting} change${waiting > 1 ? 's' : ''} to send` : ''}`
     : ({ local: 'This browser only', synced: waiting ? 'Saving…' : 'Synced' }[ctx.backend.status] || '');
   document.getElementById('top').innerHTML = `
-    <a class="brand" href="#campaigns">Tasmere Companion</a>
-    <span class="current">${c ? esc(c.record.name) + (c.isOwner ? ' <span class="badge">Owner</span>' : '') : '<span class="muted">No campaign open</span>'}</span>
+    <span class="lens" aria-hidden="true"></span><span class="lights" aria-hidden="true"><i></i><i></i><i></i></span>
+    <span class="brand-block"><a class="brand" href="#campaigns">Tasmere Companion</a>
+      <span class="current">${c ? `${esc(c.record.name)}${c.today() ? ` · ${esc(shortDate(c.today()))}` : ''}${c.isOwner ? ' · Owner' : ''}` : 'No campaign open'}</span></span>
     <span class="spacer"></span>
     <span class="pop-btns">${Object.entries(POPUPS).filter(([, p]) => !p.needsCampaign || c).map(([k, p]) => `<button class="pop-btn" data-pop="${k}" aria-label="${esc(p.about)}" title="${esc(p.label)}"><span aria-hidden="true">${p.icon}</span><span class="lbl">${esc(p.label)}</span></button>`).join('')}</span>
     <span class="sync ${ctx.backend.status}${waiting ? ' saving' : ''}" title="${ctx.backend.status === 'offline' ? 'No connection. Your changes are saved on this device and sent when the connection returns.' : 'Where your changes are saved'}">${status}</span>

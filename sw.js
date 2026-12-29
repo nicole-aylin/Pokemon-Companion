@@ -6,6 +6,8 @@
 //   from the copy when it doesn't. Each stamped file (js/x.js?v=…) replaces its older copies.
 // - The Firebase scripts (www.gstatic.com/firebasejs/<version>/): their address names the
 //   version, so the copy is used first.
+// - The two web fonts (fonts.googleapis.com and fonts.gstatic.com): copy first, so they work
+//   offline once loaded. Without them the app uses the system fonts.
 // - Nothing else is touched: sign-in and Firestore's own traffic go straight to Google.
 const CACHE = 'tasmere-app';
 const SHELL = new URL('./', self.registration.scope).href;   // the page itself, whatever its #view
@@ -22,6 +24,7 @@ self.addEventListener('fetch', e => {
   const url = new URL(req.url);
   if (url.origin === location.origin) e.respondWith(networkFirst(req, url));
   else if (url.hostname === 'www.gstatic.com' && url.pathname.startsWith('/firebasejs/')) e.respondWith(cacheFirst(req));
+  else if (url.hostname === 'fonts.googleapis.com' || url.hostname === 'fonts.gstatic.com') e.respondWith(cacheFirst(req));
 });
 
 async function networkFirst(req, url) {

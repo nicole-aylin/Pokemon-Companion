@@ -156,6 +156,16 @@ t('prize money: 250 × the loser\'s best Rank, from what they have over P1000', 
   eq(B.prize(4, 1300), { owed: 1000, paid: 300 });
   eq(B.prize(4, 800).paid, 0);
 });
+t('a stat roll: the die, exploding, + Rank + the stage; HP has no stage; past the Training Limit adds Disadvantage', () => {
+  const p = { rank: 3, dice: { hp: 'd6', atk: 'd8', spe: 'd10' }, stages: { atk: 2, spe: -1 } };
+  eq(B.statExpr(p, 'atk'), 'd8! + 5');
+  eq(B.statExpr(p, 'spe'), 'd10! + 2');
+  eq(B.statExpr({ ...p, stages: { atk: -5 } }, 'atk'), 'd8! - 2');
+  eq(B.statExpr(p, 'hp'), 'd6! + 3');
+  eq(B.statExpr(p, 'def'), 'd4! + 3', 'no die on the sheet: d4');
+  eq(B.statExpr(p, 'atk', {}, { overTL: 2 }), 'd8! + 5 + 2dis');
+  eq(B.statExpr(p, 'atk', {}, { adv: 1, overTL: 1 }), 'd8! + 5');
+});
 t('recoil is a third of the damage dealt, rounded up', () => { eq([1, 3, 4, 7].map(B.recoilOf), [1, 1, 2, 3]); });
 
 document.getElementById('sum').textContent = `${pass} passed, ${fail} failed`;

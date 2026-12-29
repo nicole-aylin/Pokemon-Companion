@@ -22,6 +22,7 @@ import * as E from '../encounters.js';
 import { shortDate } from '../days.js';
 import { weatherOn } from '../weather.js';
 import { weatherLine, weatherOf } from '../travel.js';
+import { typeLoz, typeFill } from '../icons.js';
 
 const TABS = [['roll', 'Roll'], ['open', 'Open'], ['loot', 'Loot']];
 const COL_LABEL = Object.fromEntries(COLUMNS);
@@ -326,7 +327,7 @@ export function mount(root, ctx, param = '') {
 
   function wildSummary(w, withLog = false) {
     return `<li class="wild"><div><strong>${esc(w.species)}</strong>${w.shiny ? ' ✨' : ''} <span class="badge">Rank ${esc(w.rank)}</span>
-      ${(w.types || []).map(t => `<span class="badge type">${esc(t)}</span>`).join('')}</div>
+      ${typeLoz(w.types || [])}</div>
       <div class="small muted">${[w.gender, w.nature, w.ability, w.size, w.randomSkill && `Skills: ${w.speciesSkill || '—'}, ${w.randomSkill}`, w.teraType && `Tera ${w.teraType}`, w.eggMoves && `${w.eggMoves} egg move${w.eggMoves > 1 ? 's' : ''}`, `Catch Die ${w.catchDie || '?'}`].filter(Boolean).map(esc).join(' · ')}</div>
       ${withLog && w.log ? `<details class="small"><summary>Rolls</summary>${w.log.map(esc).join('<br>')}</details>` : ''}</li>`;
   }

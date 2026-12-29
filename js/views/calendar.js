@@ -10,7 +10,7 @@
 // #calendar           the current in-game day
 // #calendar/<iso>     that day
 //
-// Below the month, the campaign's notes (notes.js), searchable; a note opens at #notes/<id>.
+// The campaign's notes are on their own tab (Calendar → Notes, notes.js); a note opens at #notes/<id>.
 //
 // Who can do what: any player can record a day for their own trainers, add events and
 // notes, and end the day. Sheets can only be changed by their player and the owner
@@ -22,7 +22,7 @@ import { roll } from '../dice.js';
 import { load as loadRules } from '../rules.js';
 import * as C from '../characters.js';
 import * as D from '../days.js';
-import { notesFor, mount as mountNotes } from './notes.js';
+import { notesFor } from './notes.js';
 import * as LK from '../legendkeeper.js';
 import * as M from '../marts.js';
 import * as S from '../story.js';
@@ -38,12 +38,7 @@ const LK_KEY = LK.KEY_STORE;                         // and so does the LegendKe
 export function mount(root, ctx, param = '') {
   const camp = ctx.campaign;
   // the notes list is part of this screen (feature 3): the calendar draws in its own part, above it
-  const outer = root;
-  root = document.createElement('div');
-  const notesEl = document.createElement('div');
-  notesEl.className = 'cal-notes';
-  outer.append(root, notesEl);
-  const notesPart = mountNotes(notesEl, ctx, '@calendar');
+  // the notes list has its own tab (Calendar → Notes); a day's notes show in its panel here
   const me = camp.me.email;
   const cfg = () => camp.record.config || {};
   const hemi = () => cfg().calendar?.hemisphere || 'southern';
@@ -81,28 +76,24 @@ export function mount(root, ctx, param = '') {
         ${camp.isOwner ? `<form class="row wrap set-date-form"><input type="date" name="d" required style="width:auto"><button class="primary">Start the calendar</button></form>` : '<p class="muted">The campaign owner sets it.</p>'}</section>`;
       return;
     }
-    root.innerHTML = headHtml() + pendingHtml() + monthHtml() + dayHtml(state.sel || today());
+    root.innerHTML = pendingHtml() + `<div class="cal-dash">${monthHtml()}${dayHtml(state.sel || today())}${endHtml()}</div>`;
   }
 
-  function headHtml() {
-    const t = today();
-    const le = lastEnded();
-    return `<section class="card cal-head">
-      <div class="head-row"><div><p class="muted small" style="margin:0">Today in game</p>
-        <h1>${esc(D.longDate(t))}</h1>
-        <p class="muted small" style="margin:0">${esc(D.season(t, hemi()))}${D.weekday(t) === 1 ? ' · Monday: swarm week starts' : ''}</p>
-        <p class="small" style="margin:.2rem 0 0">${headWeather(t)}</p></div>
-        <div class="row wrap"><button class="primary end-day">End the day…</button><a class="button-like" href="#travel">Travel${W.activeJourney(camp) ? ' (on the road)' : ''}</a>
-        ${camp.isOwner ? '<button class="set-date">Set the date…</button>' : ''}</div></div>
-      ${le ? `<p class="small muted">${esc(D.shortDate(le.date))} was ended by ${esc(le.endedBy || 'someone')}. <button class="link undo-end" data-d="${esc(le.date)}">Undo that day end</button></p>` : ''}
-      ${lkHeadHtml()}
-    </section>`;
-  }
-
-  function headWeather(iso) {
+  /** The weather tile at the top of a day: its weather, or a button to roll today's. */
+  function weatherTile(iso) {
     const w = W.weatherOn(camp, iso);
-    if (w) return `${esc(T.weatherLine(w))} <a class="small" href="#travel">Change</a>`;
-    return `<span class="muted">Weather not rolled.</span> <button class="link roll-weather">Roll it</button>${W.partyPlaceId(camp) ? '' : ' <span class="muted">(set where the party is on the <a href="#travel">Travel</a> screen for its biome)</span>'}`;
+    if (w) return `<div class="lcd wx-tile"><div class="g wx-name">${esc(T.weatherLine(w).split(/[.,(]/)[0])}</div><div class="small">${esc(w.placeName || 'from the hex flower')}</div>
+      ${iso === today() ? '<a class="small" href="#travel">Change</a>' : ''}</div>`;
+    if (iso !== today()) return '';
+    return `<div class="lcd wx-tile"><div class="small">Weather not rolled</div><button class="link roll-weather">Roll it</button></div>`;
+  }
+
+  /** Where the party is, for the head of today. */
+  function whereLine() {
+    const id = W.partyPlaceId(camp);
+    const where = id ? W.publicName(camp, id) : '';
+    const j = W.activeJourney(camp);
+    return [where ? `The party is at ${esc(where)}` : 'Set where the party is on the <a href="#travel">Travel</a> screen', j ? 'on the road' : '', esc(D.season(today(), hemi()))].filter(Boolean).join(' · ');
   }
 
   // ---------------------------------------------------------------- LegendKeeper (feature 4)
@@ -243,16 +234,20 @@ export function mount(root, ctx, param = '') {
       const iso = `${state.month}-${String(d).padStart(2, '0')}`;
       const k = marks.get(iso) || {};
       const cls = [iso === today() ? 'today' : '', iso === state.sel ? 'sel' : '', k.ended ? 'ended' : '', iso > today() ? 'future' : ''].join(' ');
-      const dots = ['event', 'activity', 'note', 'bag', 'roll'].filter(x => k[x]).map(x => `<i class="dot d-${x}"></i>`).join('');
+      const dots = ['event', 'activity', 'note'].filter(x => k[x]).map(x => `<i class="dot d-${x}"></i>`).join('') || (k.bag || k.roll ? '<i class="dot d-other"></i>' : '');
       cells.push(`<button class="cal-cell ${cls}" data-day="${iso}" aria-label="${esc(D.longDate(iso))}"><span>${d}</span><span class="dots">${dots}</span></button>`);
     }
-    return `<section class="card cal-month">
-      <div class="row"><button class="icon prev-month" aria-label="Previous month">‹</button>
-        <h2 class="spacer" style="text-align:center;margin:0">${D.MONTHS[m - 1]} ${y}</h2>
-        <button class="icon next-month" aria-label="Next month">›</button></div>
-      <div class="cal-grid">${['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(w => `<span class="cal-wd">${w}</span>`).join('')}${cells.join('')}</div>
-      <p class="muted small cal-key"><i class="dot d-event"></i> event <i class="dot d-activity"></i> day spent <i class="dot d-note"></i> note <i class="dot d-bag"></i> bag <i class="dot d-roll"></i> rolls
-        ${today().slice(0, 7) !== state.month ? ' · <button class="link to-today">Back to today</button>' : ''}</p>
+    return `<section class="scr cal-month">
+      <div class="cal-nav"><button class="key prev-month" aria-label="Previous month">‹</button>
+        <strong class="g">${D.MONTHS[m - 1]} ${y}</strong>
+        <button class="key next-month" aria-label="Next month">›</button></div>
+      <div class="cal-grid">${['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'].map(w => `<span class="lbl">${w}</span>`).join('')}${cells.join('')}</div>
+      <div class="cal-key small"><span><i class="dot d-event"></i> events</span><span><i class="dot d-activity"></i> days spent</span><span><i class="dot d-note"></i> notes</span><span><i class="dot d-other"></i> rolls or Bag</span></div>
+      <div class="small muted">Mon: swarm roll · Sun night: mart restock</div>
+      ${today().slice(0, 7) !== state.month || state.sel !== today() ? '<button class="key to-today">Back to today</button>' : ''}
+      <span class="spacer-v"></span>
+      <div class="cal-tools">${camp.isOwner ? '<button class="key set-date">Set the date…</button>' : ''}<a class="key" href="#travel">Travel${W.activeJourney(camp) ? ' (on the road)' : ''}</a></div>
+      ${lkHeadHtml()}
     </section>`;
   }
   function allDayNotes() {
@@ -269,30 +264,68 @@ export function mount(root, ctx, param = '') {
     const notes = notesFor(camp, 'day', iso);
     const rolls = rollsOn(iso);
     const bag = ledgerOn(iso);
-    return `<section class="card day-card">
-      <h2>${esc(D.longDate(iso))}${isToday ? ' <span class="badge">Today</span>' : ''}${d.ended ? ' <span class="badge muted">Ended</span>' : ''}${iso > today() ? ' <span class="badge muted">Not yet</span>' : ''}</h2>
+    const tag = isToday ? 'Today' : d.ended ? 'Ended' : iso > today() ? 'Not yet' : 'Past day';
+    const happened = [
+      ...(d.events || []).map((ev, i) => `<div class="happened"><span class="bar ev"></span><span class="grow">${esc(ev.text)}</span>
+        <button class="icon remove-event" data-i="${i}" aria-label="Remove event">×</button></div>`),
+      ...notes.map(n => `<div class="happened"><span class="bar nt"></span><span class="grow"><strong>Note</strong> · ${esc(n.title || 'Untitled')}${n.coll !== 'notes' ? ' <span class="muted small">(private)</span>' : ''}</span>
+        <a class="open-link" href="#notes/${esc(n.id)}">Open</a></div>`),
+    ];
+    return `<section class="scr cal-day">
+      <div class="cal-day-head"><div class="grow"><div class="lbl">${tag}</div><h1 class="g">${esc(D.longDate(iso))}</h1>
+        <div class="small">${isToday ? whereLine() : esc(D.season(iso, hemi()))}</div></div>${weatherTile(iso)}</div>
 
-      ${d.weather ? `<p class="small">${esc(T.weatherLine(d.weather))}${d.weather.placeName ? ` <span class="muted">· ${esc(d.weather.placeName)}</span>` : ''}</p>` : ''}
-      <h3>Events</h3>
-      <ul class="plain day-list">${(d.events || []).map((ev, i) => `<li class="row"><span>${esc(ev.text)}</span><span class="spacer"></span>
-        <button class="icon remove-event" data-i="${i}" aria-label="Remove event">×</button></li>`).join('') || '<li class="muted small">No events.</li>'}</ul>
-      <form class="row wrap add-event"><input name="text" placeholder="What happened (players can see this)" maxlength="140" aria-label="Event" style="flex:1 1 14rem;width:auto"><button>Add event</button></form>
+      <div class="lbl">What happened</div>
+      <div class="happened-list">${happened.join('') || '<p class="muted small">Nothing yet.</p>'}</div>
+      <form class="add-event"><input name="text" placeholder="Add an event (players can see this)" maxlength="140" aria-label="Event"><button class="key">Add</button>
+        <a class="key" href="#notes/new/day/${esc(iso)}">+ Note</a></form>
 
-      <h3>How the day was spent</h3>
+      <div class="lbl">How each trainer spent the day</div>
       ${spentHtml(iso, acts)}
 
-      <h3>Notes <a class="small" href="#notes/new/day/${esc(iso)}">+ New note for this day</a> <button class="link small recap">${RC.recapNote(camp, iso) ? 'Daily recap (saved)' : 'Daily recap'}</button></h3>
-      <ul class="plain day-list">${notes.map(n => `<li><a href="#notes/${esc(n.id)}">${esc(n.title || 'Untitled')}</a>${n.coll !== 'notes' ? ' <span class="badge">Private</span>' : ''}</li>`).join('') || '<li class="muted small">No notes.</li>'}</ul>
-
-      <h3>Bag changes</h3>
-      <ul class="plain day-list small">${bag.map(e => `<li class="${e.reverses ? 'muted' : ''}">${esc(holderName(e.holder))}: ${esc(C.describeEntry(e))}${e.note ? ` · ${esc(e.note)}` : ''}</li>`).join('') || '<li class="muted">None.</li>'}</ul>
-
-      <h3>Rolls</h3>
-      ${rolls.length ? `<details><summary class="small">${rolls.length} roll${rolls.length > 1 ? 's' : ''}</summary><ul class="plain day-list small">${rolls.slice(0, 60).map(r =>
-        `<li><strong>${esc(r.result?.total ?? '')}</strong> ${esc(r.why || r.expr || '')} <span class="muted">· ${esc(r.byName || r.by)}</span></li>`).join('')}</ul></details>`
-        : '<p class="muted small">None.</p>'}
-
       ${d.ended && d.end ? endSummaryHtml(d) : ''}
+      <span class="spacer-v"></span>
+      <details class="day-more"><summary class="small">Rolls and Bag changes</summary>
+        <div class="lbl">Bag changes</div>
+        <ul class="plain day-list small">${bag.map(e => `<li class="${e.reverses ? 'muted' : ''}">${esc(holderName(e.holder))}: ${esc(C.describeEntry(e))}${e.note ? ` · ${esc(e.note)}` : ''}</li>`).join('') || '<li class="muted">None.</li>'}</ul>
+        <div class="lbl">Rolls</div>
+        <ul class="plain day-list small">${rolls.slice(0, 60).map(r => `<li><strong>${esc(r.result?.total ?? '')}</strong> ${esc(r.why || r.expr || '')} <span class="muted">· ${esc(r.byName || r.by)}</span></li>`).join('') || '<li class="muted">None.</li>'}</ul></details>
+      <div class="day-foot"><span><strong>${rolls.length}</strong> roll${rolls.length === 1 ? '' : 's'}</span><span><strong>${bag.length}</strong> Bag change${bag.length === 1 ? '' : 's'}</span><span><strong>${notes.length}</strong> note${notes.length === 1 ? '' : 's'}</span>
+        <span class="spacer"></span><button class="key recap">${RC.recapNote(camp, iso) ? 'Daily recap (saved)' : 'Write the daily recap'}</button></div>
+    </section>`;
+  }
+
+  /** The End the day panel: what ending today will do, and the button (the dialog sets the details). */
+  function endHtml() {
+    const iso = today(), next = D.addDays(iso, 1);
+    const wd = D.WEEKDAYS[D.weekday(iso)];
+    const le = lastEnded();
+    const ledger = camp.all('ledger');
+    const food = trainers().map(t => {
+      const { items } = C.holdings(ledger, t.id);
+      const n = [...items].filter(([k]) => D.isTrainerFood(k)).reduce((a, [, q]) => a + q, 0);
+      return `${esc(t.name)} ${n} → ${Math.max(0, n - D.TRAINER_RATIONS)}`;
+    });
+    const where = W.partyPlaceId(camp) ? W.publicName(camp, W.partyPlaceId(camp)) : '';
+    const ready = camp.all('eggs').filter(e => B.canHatch(e, next));
+    const byT = [...new Set(ready.map(e => camp.get('trainers', e.trainerId)?.name).filter(Boolean))];
+    const items = [
+      'rest everyone (8 hours unless you change it)',
+      food.length ? `use ${D.TRAINER_RATIONS} Rations each: ${food.join(', ')}, plus Pokemon food` : '',
+      W.canAutoRoll(camp) ? `roll ${esc(D.WEEKDAYS[D.weekday(next)])}'s weather at ${esc(where)}` : '',
+      D.weekday(next) === 1 ? 'roll the Monday swarm (1d4) and restock the Pokemart' : '',
+      `move the date to ${esc(D.longDate(next).replace(/ \d{4}$/, ''))}`,
+    ].filter(Boolean);
+    return `<section class="scr cal-end">
+      <div class="lbl">End the day</div>
+      <div class="small">Ending ${esc(wd)} will:</div>
+      <ul class="end-list small">${items.map(x => `<li>${x}</li>`).join('')}</ul>
+      ${ready.length ? `<div class="egg-note small">${ready.length} Egg${ready.length > 1 ? 's' : ''} ready to hatch (${byT.map(esc).join(', ')}). <a href="#breeding">Breeding</a></div>` : ''}
+      ${D.weekday(next) === 1 ? '<div class="egg-note small">Monday: the weekly breeding checks are due.</div>' : ''}
+      <span class="spacer-v"></span>
+      <button class="primary end-day big-end">End ${esc(wd)}…</button>
+      ${le ? `<div class="small center">${esc(D.shortDate(le.date))} was ended by ${esc(le.endedBy || 'someone')}. <button class="link undo-end" data-d="${esc(le.date)}">Undo it</button></div>`
+        : '<div class="small muted center">You can undo it while it is the latest day.</div>'}
     </section>`;
   }
 
@@ -867,5 +900,5 @@ export function mount(root, ctx, param = '') {
 
   draw();
   const watched = new Set(['days', 'activities', 'meta', 'trainers', 'pokemon', 'ledger', 'rolls', 'notes', 'campaigns', 'journeys', 'biomes']);
-  return { update: coll => { if (watched.has(coll) || coll.startsWith('private_')) draw(); notesPart.update?.(coll); } };
+  return { update: coll => { if (watched.has(coll) || coll.startsWith('private_')) draw(); } };
 }

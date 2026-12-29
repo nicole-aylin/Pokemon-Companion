@@ -1,8 +1,7 @@
 // Notes (feature 3): Markdown notes with tags, search and links to a trainer, Pokemon, place, item,
 // NPC or calendar day.
 //
-// The list of notes is part of the Calendar screen (mounted there with param '@calendar').
-// #notes                       goes to the Calendar
+// #notes                       the list of notes (Calendar → Notes)
 // #notes/<id>                  one note open
 // #notes/new/<kind>/<ref>      a new note linked to something (kind: day, trainer, pokemon, place)
 //
@@ -35,9 +34,8 @@ export function notesFor(camp, kind, ref) {
 export function mount(root, ctx, param = '') {
   const camp = ctx.campaign;
   // on the Calendar screen: just the list, and a note opens on its own page
-  const embed = param === '@calendar';
+  const embed = param === '@calendar' || !param;   // the list: the Notes tab (or an embed)
   if (embed) param = '';
-  else if (!param) { ctx.go('calendar'); return {}; }
   const me = camp.me.email;
   const mine = privateColl(me);
   const state = { q: '', tag: '', show: 'all', open: null, editing: false, draft: null };
@@ -135,7 +133,7 @@ export function mount(root, ctx, param = '') {
 
   function viewHtml(n) {
     return `<section class="card note-view">
-      <div class="row wrap"><button class="link back">← Calendar</button><span class="spacer"></span>
+      <div class="row wrap"><button class="link back">← Notes</button><span class="spacer"></span>
         ${canEdit(n) ? '<button class="edit-note">Edit</button>' : ''}</div>
       <h1>${esc(n.title || 'Untitled')}</h1>
       <p class="muted small">${n.coll === 'notes' ? 'Shared' : n.coll === mine ? (camp.isOwner ? 'Private (only you)' : 'Private (only you and the campaign owner)') : `Private note of ${esc(n.coll.slice(8))}`}
@@ -236,10 +234,10 @@ export function mount(root, ctx, param = '') {
     if (embed && b.matches('.open-note')) { ctx.go(`notes/${b.dataset.id}`); return; }
     if (b.matches('.new-note')) { state.draft = blank(); state.editing = true; draw(); return; }
     if (b.matches('.open-note')) { state.open = b.dataset.id; history.replaceState(null, '', `#notes/${state.open}`); draw(); return; }
-    if (b.matches('.back')) { ctx.go('calendar'); return; }
+    if (b.matches('.back')) { ctx.go('notes'); return; }
     if (b.matches('.tag-chip')) { state.tag = state.tag === b.dataset.tag ? '' : b.dataset.tag; draw(); return; }
     if (b.matches('.edit-note')) { const n = findNote(state.open); state.draft = JSON.parse(JSON.stringify(n)); state.editing = true; draw(); return; }
-    if (b.matches('.cancel-edit')) { state.editing = false; state.draft = null; document.activeElement?.blur(); if (!embed && !state.open) { ctx.go('calendar'); return; } draw(); return; }
+    if (b.matches('.cancel-edit')) { state.editing = false; state.draft = null; document.activeElement?.blur(); if (!embed && !state.open) { ctx.go('notes'); return; } draw(); return; }
     if (b.matches('.remove-link')) { readForm(); state.draft.links.splice(+b.dataset.i, 1); document.activeElement?.blur(); draw(); return; }
     if (b.matches('.add-link-btn')) {
       readForm();
@@ -257,7 +255,7 @@ export function mount(root, ctx, param = '') {
       if (n && await confirmBox('Delete note', `Delete "${n.title}"? The History screen can bring it back.`, { yes: 'Delete', danger: true })) {
         await camp.del(n.coll, n.id, `Deleted a note: ${n.title}`);
         state.editing = false; state.draft = null; state.open = null;
-        ctx.go('calendar');
+        ctx.go('notes');
       }
     }
   });

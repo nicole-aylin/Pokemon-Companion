@@ -68,7 +68,15 @@ Local-mode campaigns don't move to Firebase on their own. To bring one across, d
 
 ## Hosting
 
-Node isn't installed on this PC, so the Firebase CLI isn't available. GitHub Pages works well, as it does for the Traveller app: publish the `app/` folder as a static site. Hosting hasn't been set up yet.
+The app is published with GitHub Pages from this repository's `main` branch, at https://nicole-aylin.github.io/Pokemon-Companion/. (Node isn't installed on this PC, so the Firebase CLI isn't available.)
+
+### Updates showing straight away
+
+GitHub Pages tells browsers to keep each file for 10 minutes, so after a push a refresh could still show the old app. To stop that, `tools/stamp.py` gives every script and the stylesheet an address with a fingerprint of its contents (`js/days.js?v=…`), through an import map in `index.html`. When a file changes, so does its address, and browsers fetch the new one.
+
+- A git pre-commit hook (`tools/hooks/pre-commit`) runs the stamp and adds `index.html` to every commit, so there's nothing to remember. It was turned on with `git config core.hooksPath tools/hooks`; run that again in a fresh clone.
+- Committing from somewhere the hook doesn't run (GitHub's website)? Run `python tools/stamp.py` first, then commit `index.html` too.
+- `index.html` itself can still be kept for up to 10 minutes on a normal visit. A refresh fetches it again, and then everything that changed comes with it.
 
 ## Backups
 
@@ -88,11 +96,16 @@ Node isn't installed on this PC, so the Firebase CLI isn't available. GitHub Pag
 | `js/characters.js` | Character rules: trainer and Pokemon stats, Health, EXP, natures, generation rolls, archetype checks, the inventory ledger |
 | `js/days.js` | Calendar and day rules: dates and seasons, day types, Training and Care Days, Battle EXP, rest, rations, Fatigue, evolution checks, the day-end message |
 | `js/legendkeeper.js` | LegendKeeper calendar sync: finds the calendar, reads and moves Today, adds and removes day events |
+| `js/marts.js` | Pokemarts: the regional list and its default, town changes, rolling a week's stock, the restock |
+| `js/trades.js` | Trading: offers, checks, the ledger entries, moving Pokemon, trade evolution flags |
 | `js/views/*.js` | One file per screen |
 | `tools/build_data.py` | Turns `Rules/Data/*.md` tables into `App-Import/rules-data.json` |
 | `tools/build_region.py` | Builds the Tasmere region import (`App-Import/tasmere-region.json`) |
 | `tools/serve.py` | Local test server |
+| `tools/stamp.py` | Stamps `index.html` with each file's fingerprint, so updates show straight away |
+| `tools/hooks/pre-commit` | Runs `tools/stamp.py` on every commit |
 | `test/dice.html` | Dice tests: open http://127.0.0.1:8765/test/dice.html |
+| `test/marts.html` | Mart and trade tests: open http://127.0.0.1:8765/test/marts.html |
 | `firestore.rules` | Firestore security rules to paste into the console |
 
 ## The calendar and ending a day
@@ -115,3 +128,26 @@ With the key on the owner's device:
 If a player ends the day, or the sync fails, the owner's Calendar shows "LegendKeeper isn't synced" with **Sync now**. A retry doesn't add the events twice.
 
 LegendKeeper's API won't let a browser edit an event (it blocks PATCH from web pages, and refuses PUT on events). So the app moves Today by adding a new Today event, then deleting the old one. Today gets a new event id each time, and anything that finds it should look it up by name in the Current Date lane. The day's events are added without links to LegendKeeper pages; add a link by hand where one matters. Players can see both lanes, so keep NPC plans and encounters out of a day's events.
+
+## Pokemarts
+
+The **Marts** screen lists every town with a Pokemart (a town or city whose Pokemart service isn't turned off on the Region screen).
+
+- **The regional list** (Marts → Regional list) gives each item a weight (how often it comes up; 0 never), a quantity range, and whether it's **Always** in stock. Always items are on every shelf with no limit. Each week a mart also draws **Items a week** different items by weight. Prices come from the setting's item list. ⚠️ The rules have no mart list, so the default (made on the Marts step of New campaign, or with **Fill from the item list**) is the app's own starting point: Pokeball, Potion, Rations and Pokefood (Basic) always, and medicine, balls, gear and the other shop sections drawn by weight, cheaper items more often. Change it to suit the campaign.
+- **A town's changes** are on its mart page: add an item (a coastal town's Dive Balls), remove one, or change its weight, quantity or price. They're saved on the town, so a hidden town's changes stay hidden.
+- **The restock** happens when **End the day** moves the calendar from Sunday to Monday. Every mart that has no stock for the new week rolls one, and the roll log records it. The latest day end's undo takes the restock back, except at marts someone has bought from since. A mart with no stock this week (a new campaign, or a date set by hand) offers **Roll this week's stock**.
+- **Buying** takes the item off the shelf and writes it, and its cost, to the buyer's Bag. Undoing the purchase in the Bag puts it back on the shelf. Past weeks stay viewable from the week picker.
+- Hidden towns' marts are stored owner-only (`gm_stock`). When a player ends the day, only the marts players can see restock. The owner's Marts screen offers to roll the hidden ones.
+
+## Trading
+
+**Trade with someone…** on a trainer's Bag, or **New trade** on the Trades screen. A trade can include Pokemon, items and money, with another trainer or with an NPC.
+
+- Offering is the first side's confirm. The other trainer's player (or the campaign owner) accepts or declines on the Trades screen, and the offering player can withdraw it until then. The app checks both sides still have what they're giving.
+- On acceptance, items and money move at once, recorded in both Bags as "traded". These entries are undone by trading back, not with Undo. Each Pokemon's sheet moves to its new trainer's team (or box, if the team is full), and goes in their Pokedex as caught.
+- A player's device can only change their own sheets, so the accepting player's device moves their own Pokemon. The other side's Pokemon move the next time that player opens the campaign. The owner's device moves everything at once.
+- **With an NPC**, the player's confirm makes the trade. Pokemon given to the NPC leave the campaign (the History screen can bring a sheet back). Pokemon from the NPC get new sheets with the Rules/04 rolls, logged.
+- 🏠 Companion Points after a trade (Rules/03): a Pokemon with Rage or Fear keeps all of it. Any other has 1 Friendship, including a Pokemon from an NPC.
+- ⚠️ **Trade evolutions:** the dex writes these as "Evolution Rock/Machine", which no rule or item list defines. When a Pokemon with one changes hands, the trade is flagged, and the table decides whether the trade counts.
+
+**Firestore rules:** trading needs the updated `firestore.rules`, which lets a player hand their own Pokemon to another player's trainer. Paste it into the console and publish again (step 4 above).

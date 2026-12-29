@@ -1,15 +1,15 @@
 // New campaign setup (feature 26): a step-by-step screen. #setup starts a new campaign;
 // #setup/copy/<id> starts one from another campaign's setup (its world, not its play history).
 //
-// Steps: Basics, Setting, Calendar, Sync, Players, Region, then a review. Nothing is saved until
-// the last step's Create button. Marts and campaign tables join this screen when those features
-// are built.
+// Steps: Basics, Setting, Calendar, Sync, Players, Region, Marts, then a review. Nothing is saved
+// until the last step's Create button. The campaign tables join this screen when they are built.
 import { esc, toast } from '../ui.js';
 import { Campaign, SETUP_COLLECTIONS } from '../store.js';
 import { fromImport, saveImport, copySetup } from '../region.js';
 import { checkRulesFile, saveRulesFile } from '../rules.js';
+import { defaultList, loadItems, DEFAULT_PICKS } from '../marts.js';
 
-const STEPS = ['Basics', 'Setting', 'Calendar', 'Sync', 'Players', 'Region', 'Review'];
+const STEPS = ['Basics', 'Setting', 'Calendar', 'Sync', 'Players', 'Region', 'Marts', 'Review'];
 const SETTINGS = {
   tasmere: ['Tasmere', 'The TM Dex, Tasmere items and Tasmere archetypes.'],
   standard: ['Standard', 'The full Pokedex and the Standard item list.'],
@@ -38,6 +38,7 @@ export function mount(root, ctx, param = '') {
     regionMode: source ? 'copy' : 'import', importWhat: 'all', copyFrom: source?.id || '',
     importFile: null, importRecs: null, importError: '',
     rulesFile: null, rulesData: null, rulesInfo: null, rulesError: '',
+    martMode: source ? 'copy' : 'default', martFrom: source?.id || '',
   };
 
   function stepHtml() {
@@ -101,6 +102,17 @@ export function mount(root, ctx, param = '') {
             <label class="check"><input type="radio" name="rwhat" value="biomes" ${s.importWhat === 'biomes' ? 'checked' : ''}> Regions and biomes only</label>
           </fieldset>` : ''}
         ${s.regionMode === 'copy' ? `<label>Copy from <select name="copyfrom">${ownCampaigns().map(c => `<option value="${esc(c.id)}" ${s.copyFrom === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>` : ''}`;
+      case 'Marts': return `
+        <fieldset class="choices"><legend>The regional mart list</legend>
+          <label class="choice"><input type="radio" name="mmode" value="default" ${s.martMode === 'default' ? 'checked' : ''}>
+            <span><strong>Start from the item list</strong><br><span class="muted small">Poke Balls, Potions, Rations and basic Pokemon food always in stock, and the setting's medicine, balls, gear and other items drawn by weight each week. ${hasRules() ? '' : '<span class="warn-text">Needs the rules data (the Setting step), or fill it later on the Marts screen.</span>'}</span></span></label>
+          <label class="choice"><input type="radio" name="mmode" value="copy" ${s.martMode === 'copy' ? 'checked' : ''} ${ctx.campaigns.length ? '' : 'disabled'}>
+            <span><strong>Copy from another campaign</strong><br><span class="muted small">Its regional list. Each town's own changes come with the towns, if the region is copied too.</span></span></label>
+          <label class="choice"><input type="radio" name="mmode" value="empty" ${s.martMode === 'empty' ? 'checked' : ''}>
+            <span><strong>Start empty</strong><br><span class="muted small">Build the list on the Marts screen.</span></span></label>
+        </fieldset>
+        ${s.martMode === 'copy' ? `<label>Copy from <select name="martfrom">${ctx.campaigns.map(c => `<option value="${esc(c.id)}" ${s.martFrom === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>` : ''}
+        <p class="muted small">Every Pokemart restocks from this list on Sunday night, in game. A town can add, remove or change items on its own mart.</p>`;
       case 'Review': return `
         <dl class="fields review">
           <dt>Campaign</dt><dd>${esc(s.name || '(no name)')}${s.game ? ` · ${esc(s.game)}` : ''}</dd>
@@ -112,12 +124,14 @@ export function mount(root, ctx, param = '') {
           <dt>Sync</dt><dd>${[s.sync.legendkeeper.on && 'LegendKeeper', s.sync.discord.on && 'Discord'].filter(Boolean).join(' and ') || 'Off'}</dd>
           <dt>Players</dt><dd>${emailList().length ? esc(emailList().join(', ')) : 'Just you for now'}${s.invite ? ', plus an invite link' : ''}</dd>
           <dt>Towns and routes</dt><dd>${esc(regionSummary())}</dd>
+          <dt>Marts</dt><dd>${esc(s.martMode === 'default' ? (hasRules() ? 'Start from the item list' : 'Start from the item list, once the rules data is loaded') : s.martMode === 'copy' ? `Copy from ${ctx.campaigns.find(c => c.id === s.martFrom)?.name || '?'}` : 'Start empty')}</dd>
         </dl>
-        <p class="muted small">Marts and the campaign's tables are added to setup when those features are built.</p>`;
+        <p class="muted small">The campaign's tables are added to setup when that feature is built.</p>`;
     }
     return '';
   }
 
+  const hasRules = () => !!s.rulesData || (s.regionMode === 'copy' && !!ctx.campaigns.find(c => c.id === s.copyFrom)?.rulesBuilt);
   const ownCampaigns = () => ctx.campaigns.filter(c => c.ownerEmail === ctx.backend.me.email);
   const emailList = () => [...new Set(s.emails.split(/[\s,;]+/).map(e => e.trim().toLowerCase()).filter(e => e.includes('@')))];
   const startDay = () => {
@@ -166,6 +180,7 @@ export function mount(root, ctx, param = '') {
         break;
       case 'Players': s.emails = v('emails'); s.invite = f.has('invite') && !local; break;
       case 'Region': s.regionMode = v('rmode') || s.regionMode; s.importWhat = v('rwhat') || s.importWhat; if (f.has('copyfrom')) s.copyFrom = v('copyfrom'); break;
+      case 'Marts': s.martMode = v('mmode') || s.martMode; if (f.has('martfrom')) s.martFrom = v('martfrom'); break;
     }
   }
 
@@ -180,6 +195,9 @@ export function mount(root, ctx, param = '') {
       case 'Region':
         if (s.regionMode === 'import' && !s.importRecs) return 'Pick the region file, or choose another option.';
         if (s.regionMode === 'copy' && !s.copyFrom) return 'Pick a campaign to copy from.';
+        return '';
+      case 'Marts':
+        if (s.martMode === 'copy' && !s.martFrom) return 'Pick a campaign to copy the list from.';
         return '';
     }
     return '';
@@ -215,7 +233,8 @@ export function mount(root, ctx, param = '') {
     };
     try {
       const id = await ctx.backend.createCampaign(rec);
-      const camp = new Campaign(ctx.backend, { ...rec, id }).open();
+      // wait for the new campaign's first (empty) reads, so a late one can't hide what's written next
+      const camp = await new Campaign(ctx.backend, { ...rec, id }).open().whenLoaded();
       if (s.rulesData) {
         btn.textContent = 'Loading the rules data…';
         await saveRulesFile(camp, s.rulesData);
@@ -228,12 +247,27 @@ export function mount(root, ctx, param = '') {
         const srcRec = ctx.campaigns.find(c => c.id === s.copyFrom);
         const src = ctx.campaign?.id === srcRec.id ? ctx.campaign : await new Campaign(ctx.backend, srcRec).open().whenLoaded();
         // a newly picked rules file wins over the copied one
-        await copySetup(src, camp, s.rulesData ? SETUP_COLLECTIONS.filter(c => c !== 'rules') : SETUP_COLLECTIONS);
+        // the mart list is the Marts step's choice
+        await copySetup(src, camp, SETUP_COLLECTIONS.filter(c => c !== 'marts' && !(s.rulesData && c === 'rules')));
         if (!s.rulesData && srcRec.rulesBuilt) await ctx.backend.updateCampaign(id, { rulesBuilt: srcRec.rulesBuilt });
         if (src !== ctx.campaign) src.close();
       }
+      btn.textContent = 'Setting up the marts…';
+      let martNote = '';
+      if (s.martMode === 'copy' && s.martFrom) {
+        const srcRec = ctx.campaigns.find(c => c.id === s.martFrom);
+        const src = ctx.campaign?.id === srcRec?.id ? ctx.campaign : srcRec ? await new Campaign(ctx.backend, srcRec).open().whenLoaded() : null;
+        const list = src?.get('marts', 'regional');
+        if (list) await camp.put('marts', { ...list, id: 'regional' }, `Regional mart list copied from ${srcRec.name}`);
+        else martNote = ` ${srcRec?.name || 'That campaign'} has no mart list, so the list starts empty.`;
+        if (src && src !== ctx.campaign) src.close();
+      } else if (s.martMode === 'default') {
+        const items = await loadItems(camp);
+        if (items.size) await camp.put('marts', { id: 'regional', items: defaultList(items), picks: DEFAULT_PICKS }, 'Regional mart list: the default');
+        else martNote = ' The mart list starts empty until the rules data is loaded (then fill it on the Marts screen).';
+      }
       camp.close();
-      toast(`${s.name} is ready.`);
+      toast(`${s.name} is ready.${martNote}`);
       const wait = setInterval(() => { if (ctx.campaigns.some(c => c.id === id)) { clearInterval(wait); ctx.openCampaign(id, { view: 'region' }); } }, 100);
       setTimeout(() => clearInterval(wait), 8000);
     } catch (e) {
@@ -260,7 +294,7 @@ export function mount(root, ctx, param = '') {
     if (n === 'rulesfile' && e.target.files[0]) { readRules(e.target.files[0]); return; }
     if (n === 'rwhat' && s.importData) { collect(); s.importRecs = fromImport(s.importData, s.importWhat); render(); return; }
     // these change which fields the step shows
-    if (['setting', 'lk', 'dc', 'rmode'].includes(n)) { collect(); render(); }
+    if (['setting', 'lk', 'dc', 'rmode', 'mmode'].includes(n)) { collect(); render(); }
   });
 
   render();

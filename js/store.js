@@ -21,14 +21,17 @@ import { newId } from './backend.js';
 // trainers, pokemon: character sheets (each carries an `owner` email; only that player and the
 // campaign owner may change it). ledger: the inventory ledger, append-only.
 // days, activities: the calendar's days and what each trainer spent them on (features 4 and 31)
+// marts: the regional mart list; stock: each mart's weekly stock (feature 5). trades (feature 36)
 export const SHARED = ['rolls', 'history', 'notes', 'rules', 'regions', 'biomes', 'locations', 'swarms', 'meta',
-  'trainers', 'pokemon', 'ledger', 'days', 'activities'];
-// Owner only: hidden places, GM notes on places, and the history of changes to those
-export const GM_ONLY = ['gm_history', 'gm_locations', 'gm_notes'];
+  'trainers', 'pokemon', 'ledger', 'days', 'activities', 'marts', 'stock', 'trades'];
+// Owner only: hidden places, GM notes on places, hidden towns' mart stock, and the history of changes to those
+export const GM_ONLY = ['gm_history', 'gm_locations', 'gm_notes', 'gm_stock'];
 export const COLLECTIONS = [...SHARED, ...GM_ONLY];
-const UNTRACKED = new Set(['rolls', 'history', 'gm_history', 'rules', 'ledger']);   // not recorded change by change
+// not recorded change by change. Mart stock is recorded by the roll log (restocks) and the ledger
+// (purchases), and undoing a purchase in the Bag puts it back on the shelf.
+const UNTRACKED = new Set(['rolls', 'history', 'gm_history', 'rules', 'ledger', 'stock', 'gm_stock']);
 // What "Copy setup" copies into a new campaign: the world, not the play
-export const SETUP_COLLECTIONS = ['rules', 'regions', 'biomes', 'locations', 'meta', 'gm_locations', 'gm_notes'];
+export const SETUP_COLLECTIONS = ['rules', 'regions', 'biomes', 'locations', 'meta', 'gm_locations', 'gm_notes', 'marts'];
 export const privateColl = email => `private_${String(email || '').toLowerCase()}`;
 export const isPrivateColl = coll => coll.startsWith('private_');
 export const historyCollFor = coll => (coll.startsWith('gm_') ? 'gm_history' : isPrivateColl(coll) ? coll : 'history');

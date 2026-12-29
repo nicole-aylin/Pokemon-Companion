@@ -1,0 +1,9 @@
+#!/bin/sh
+# Stamps index.html before each commit, so the online app's files update as soon as they're pushed
+# (tools/stamp.py). Installed with:  git config core.hooksPath tools/hooks
+cd "$(git rev-parse --show-toplevel)" || exit 1
+PY=python
+command -v "$PY" >/dev/null 2>&1 || PY=py
+command -v "$PY" >/dev/null 2>&1 || PY=python3
+"$PY" tools/stamp.py || { echo "pre-commit: tools/stamp.py failed, so nothing was committed" >&2; exit 1; }
+git add index.html

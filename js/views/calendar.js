@@ -1,7 +1,8 @@
 // Calendar (features 4, 21 and 31): the in-game date, a month of days, and for each day its
 // events, notes, rolls, bag changes and what each trainer spent it on. Everything here is in-game. Ending a day
 // rests everyone, subtracts rations, recharges Tera Orbs, moves the date on and fires that day's
-// timed events (the Monday swarm roll). A day end can be undone while it is the latest one.
+// timed events (the Monday swarm roll and the Sunday night mart restock). A day end can be undone
+// while it is the latest one.
 //
 // #calendar           the current in-game day
 // #calendar/<iso>     that day
@@ -18,6 +19,7 @@ import * as C from '../characters.js';
 import * as D from '../days.js';
 import { notesFor } from './notes.js';
 import * as LK from '../legendkeeper.js';
+import * as M from '../marts.js';
 
 const WEBHOOK_KEY = cid => `utt:webhook:${cid}`;   // the Discord webhook stays on the owner's device
 const LK_KEY = LK.KEY_STORE;                         // and so does the LegendKeeper API key
@@ -302,6 +304,7 @@ export function mount(root, ctx, param = '') {
     const fed = (e.rations || []).filter(r => r.fed);
     if (fed.length) lines.push(`Fed, no rations used: ${fed.map(r => esc(r.trainer)).join(', ')}.`);
     if (e.swarm) lines.push(`Monday swarm roll: ${e.swarm}${e.swarm === 4 ? ' (a swarm occurs)' : ''}.`);
+    if (e.restocked?.length) lines.push(`Sunday night restock: ${e.restocked.length} mart${e.restocked.length > 1 ? 's' : ''} rolled new stock.`);
     if (e.careDue?.length) lines.push(`Care Day due again: ${e.careDue.map(esc).join(', ')}.`);
     if (e.pending?.length) lines.push(`Rest still to apply: ${e.pending.map(id => esc(camp.get('trainers', id)?.name || '?')).join(', ')}.`);
     return `<h3>Day end</h3><ul class="plain small day-list">${lines.map(l => `<li>${l}</li>`).join('')}</ul>`;
@@ -540,7 +543,7 @@ export function mount(root, ctx, param = '') {
         ⚠️ Team Pokemon only (the box is fed by the PC): the rules don't say either way.</p>
 
       <h3>What happens next</h3>
-      <ul class="small">${D.weekday(next) === 1 ? '<li>It\'s Monday: the weekly swarm roll (1d4, a 4 means a swarm somewhere in the region) is rolled and logged.</li>' : ''}
+      <ul class="small">${D.weekday(next) === 1 ? '<li>It\'s Monday: the weekly swarm roll (1d4, a 4 means a swarm somewhere in the region) is rolled and logged.</li><li>Sunday night: every Pokemart rolls a new week\'s stock, logged in the roll log.</li>' : ''}
         <li>Asleep and Frozen end${C.teraOn(camp) ? ', Tera Orbs recharge, and "Terastallized this battle" is cleared' : ''}.</li>
         ${sync.discord?.on ? `<li>Discord: ${camp.isOwner ? 'the day-end message is posted with the webhook saved on this device.' : 'the campaign owner posts the message.'}</li>` : ''}
         ${sync.legendkeeper?.on ? `<li>LegendKeeper: ${camp.isOwner ? `today's events go to the ${LK.EVENTS_LANE} lane, and Today moves to ${esc(D.shortDate(next))}.` : 'the campaign owner\'s device moves Today and adds the events.'}</li>` : ''}</ul>
@@ -637,13 +640,18 @@ export function mount(root, ctx, param = '') {
       await camp.addRoll({ expr: '1d4', result: r, why: 'Weekly swarm roll (Rules/12): a 4 means a swarm', gameDate: next });
       swarm = r.total;
     }
-    // (Pokemarts restock on Sunday night here once they are built: feature 5.)
+    // Sunday night: every mart players can see rolls a new week's stock (the owner's device also
+    // rolls the hidden towns'). A mart that already has this week's stock keeps it.
+    let restocked = [];
+    if (D.weekday(next) === 1 && camp.get('marts', 'regional')?.items?.length) {
+      try { restocked = await M.restock(camp, next, { gameDate: next }); } catch (err) { console.error('restock', err); }
+    }
     const careDue = camp.all('pokemon').filter(p => D.lastCare(p) && D.daysBetween(D.lastCare(p), next) === 7)
       .map(p => `${pkName(p)} (${camp.get('trainers', p.trainerId)?.name || '?'})`);
 
     const day = dayDoc(iso);
     day.ended = true; day.endedBy = me; day.endedAt = Date.now();
-    day.end = { next, hours: opts.hours, center: opts.center, snapshot, ledgerIds, rations: rationLog, swarm, careDue, pending };
+    day.end = { next, hours: opts.hours, center: opts.center, snapshot, ledgerIds, rations: rationLog, swarm, careDue, pending, restocked };
     await camp.put('days', day, `Ended ${D.shortDate(iso)}`);
     await camp.put('meta', { id: 'calendar', current: next }, `Calendar: ${D.shortDate(next)}`);
     if (camp.isOwner) await camp.backend.updateCampaign(camp.id, { config: { ...cfg(), calendar: { ...(cfg().calendar || {}), current: next } } }).catch(() => {});
@@ -662,6 +670,7 @@ export function mount(root, ctx, param = '') {
         ${rationLog.some(r => r.fed) ? `<li>Fed, no rations used: ${rationLog.filter(r => r.fed).map(r => esc(r.trainer)).join(', ')}.</li>` : ''}
         ${swarm !== null ? `<li><strong>Swarm roll: ${swarm}.</strong> ${swarm === 4 ? 'A swarm occurs somewhere in the region. Start it on the Region screen (a route\'s sheet → Start a swarm).' : 'No swarm this week.'}</li>` : ''}
         ${careDue.length ? `<li>Care Day available again: ${careDue.map(esc).join(', ')}.</li>` : ''}
+        ${restocked.length ? `<li>Sunday night restock: ${restocked.length} mart${restocked.length > 1 ? 's have' : ' has'} new stock (Marts screen).</li>` : ''}
         ${lkMsg ? `<li class="${lkMsg.includes('not synced') ? 'warn-text' : ''}">${esc(lkMsg)}</li>` : ''}
         ${posted ? `<li>${esc(posted)}</li>` : ''}
       </ul>
@@ -704,7 +713,7 @@ export function mount(root, ctx, param = '') {
     const d = camp.get('days', iso);
     if (!d?.end || today() !== d.end.next) return;
     const lkDone = d.end.lk?.synced || (d.end.lk?.eventIds || []).length;
-    const ok = await confirmBox('Undo the day end', `Move the calendar back to ${D.longDate(iso)} and undo the night's rest and rations? Rolls stay in the roll log${d.end.swarm !== null && d.end.swarm !== undefined ? ', including the swarm roll' : ''}.${lkDone ? ' In LegendKeeper, Today moves back and the day\'s events are removed.' : ''}${d.end.posted ? ' The Discord message stays posted: delete it there if it should go.' : ''}`, { yes: 'Undo it' });
+    const ok = await confirmBox('Undo the day end', `Move the calendar back to ${D.longDate(iso)} and undo the night's rest and rations? Rolls stay in the roll log${d.end.swarm !== null && d.end.swarm !== undefined ? ', including the swarm roll' : ''}.${d.end.restocked?.length ? ' The Sunday night restock is taken back, except at marts bought from since.' : ''}${lkDone ? ' In LegendKeeper, Today moves back and the day\'s events are removed.' : ''}${d.end.posted ? ' The Discord message stays posted: delete it there if it should go.' : ''}`, { yes: 'Undo it' });
     if (!ok) return;
     const skipped = [];
     const changed = [];
@@ -721,6 +730,13 @@ export function mount(root, ctx, param = '') {
       const e = camp.get('ledger', id);
       if (e && !camp.all('ledger').some(x => x.reverses === id)) await camp.put('ledger', { id: newId(), at: Date.now(), ...C.reversal(e, me) });
     }
+    // take back the restock, except at marts someone has bought from since
+    const kept = [];
+    for (const { coll, id } of d.end.restocked || []) {
+      const st = camp.get(coll, id);
+      if (!st) continue;
+      if (M.untouched(st)) await camp.del(coll, id); else kept.push(st.town);
+    }
     const lkBack = await unsyncLK(d);
     const { end, ended, endedBy, endedAt, ...rest } = d;
     await camp.put('days', { ...rest, undoneEnds: [...(d.undoneEnds || []), { by: me, at: Date.now() }] }, `Undid the end of ${D.shortDate(iso)}`);
@@ -729,7 +745,8 @@ export function mount(root, ctx, param = '') {
     state.sel = iso; state.month = iso.slice(0, 7);
     draw();
     toast([`Back to ${D.shortDate(iso)}.`, changed.length ? `Changed since the night, and put back anyway: ${changed.join(', ')}.` : '',
-      skipped.length ? `Only their player or the owner can undo: ${skipped.join(', ')}.` : '', lkBack].filter(Boolean).join(' '), { error: lkBack.includes("wasn't") });
+      skipped.length ? `Only their player or the owner can undo: ${skipped.join(', ')}.` : '',
+      kept.length ? `Bought from since, so this week's stock stays: ${kept.join(', ')}.` : '', lkBack].filter(Boolean).join(' '), { error: lkBack.includes("wasn't") });
   }
 
   function setDateDialog() {

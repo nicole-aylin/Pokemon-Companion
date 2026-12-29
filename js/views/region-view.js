@@ -186,7 +186,7 @@ export function mount(root, ctx, param = '') {
     add('Local type', esc(p.localType));
     if (p.services) {
       const s = p.services;
-      const list = [s.pokemart && 'Pokemart', s.pokemonCenter && 'Pokemon Center', s.gym && `${esc(s.gym.type)} Gym${s.gym.leader ? ` (Leader: ${esc(s.gym.leader)})` : ''}`, s.contestHall && esc(s.contestHall)].filter(Boolean);
+      const list = [s.pokemart !== false && `<a href="#marts/${esc(p.id)}">Pokemart</a>`, s.pokemonCenter && 'Pokemon Center', s.gym && `${esc(s.gym.type)} Gym${s.gym.leader ? ` (Leader: ${esc(s.gym.leader)})` : ''}`, s.contestHall && esc(s.contestHall)].filter(Boolean);
       add('Services', list.join(', ') || 'None');
     }
     if (p.route) {
@@ -271,7 +271,7 @@ export function mount(root, ctx, param = '') {
         <div class="two"><label>Gym type <input name="gymType" maxlength="20" value="${esc(s.gym?.type || '')}" placeholder="None"></label>
           <label>Gym leader <input name="gymLeader" maxlength="60" value="${esc(s.gym?.leader || '')}"></label></div>
         <label>Contest hall <input name="contestHall" maxlength="60" value="${esc(s.contestHall || '')}" placeholder="None, or e.g. Contest Hall"></label>
-        <p class="muted small">Mart tweaks for this town are set here once Pokemarts are built.</p>` : ''}
+        <p class="muted small">This town's mart stock and its changes to the regional mart list are on the Marts screen${p ? ` (<a href="#marts/${esc(p.id)}">open this mart</a>)` : ''}.</p>` : ''}
       ${kind === 'route' || kind === 'ferry' ? `<div class="two"><label>From ${placeSelect('end0', p?.route?.ends?.[0])}</label><label>To ${placeSelect('end1', p?.route?.ends?.[1])}</label></div>
         <div class="two">
           ${kind === 'route' ? `<label>Safety <select name="safe">${opt('1', 'Safe Route', p?.route?.safe)}${opt('0', 'Unsafe Route', p && !p.route?.safe)}</select></label>` : ''}

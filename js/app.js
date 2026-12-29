@@ -1,5 +1,5 @@
 // App shell: connects storage, keeps the campaign list, opens the current campaign and shows
-// one view at a time. The view is the URL hash (#campaigns, #team, #calendar, #notes, #dice, #lookup, #history…).
+// one view at a time. The view is the URL hash (#campaigns, #team, #calendar, #notes, #dice, #marts, #trades, #lookup, #history…).
 //
 // Each view module exports mount(root, ctx) and returns { update(coll), unmount() }.
 // update() is called when the open campaign's data changes, so a view can redraw only what it
@@ -16,6 +16,9 @@ import * as regionView from './views/region-view.js';
 import * as teamView from './views/team.js';
 import * as calendarView from './views/calendar.js';
 import * as notesView from './views/notes.js';
+import * as martsView from './views/marts.js';
+import * as tradesView from './views/trades.js';
+import { settleMine } from './trades.js';
 import { toast } from './ui.js';
 
 const VIEWS = {
@@ -26,6 +29,8 @@ const VIEWS = {
   calendar: { label: 'Calendar', icon: '▦', mod: calendarView, needsCampaign: true },
   notes: { label: 'Notes', icon: '✎', mod: notesView, needsCampaign: true },
   region: { label: 'Region', icon: '⌖', mod: regionView, needsCampaign: true },
+  marts: { label: 'Marts', icon: '⛫', mod: martsView, needsCampaign: true },
+  trades: { label: 'Trades', mod: tradesView, needsCampaign: true, hidden: true },
   lookup: { label: 'Rules', icon: '❖', mod: lookupView, needsCampaign: false },
   history: { label: 'History', icon: '↺', mod: historyView, needsCampaign: true },
   setup: { label: 'New campaign', mod: setupView, needsCampaign: false, hidden: true },
@@ -70,6 +75,13 @@ function openCampaign(id, { quiet = false, view = 'team' } = {}) {
   ctx.campaign?.close();
   ctx.campaign = new Campaign(ctx.backend, rec).open();
   ctx.campaign.onChange(coll => mounted?.view.update?.(coll));
+  // finish my part of any accepted trade (moving my Pokemon), whichever screen is open
+  const camp = ctx.campaign;
+  camp.whenLoaded().then(() => {
+    const settle = () => { if (ctx.campaign === camp) settleMine(camp).catch(e => console.error('trade', e)); };
+    settle();
+    camp.onChange(coll => { if (coll === 'trades') settle(); });
+  });
   localStorage.setItem(CURRENT, id);
   renderHeader();
   if (!quiet) go(view); else route();

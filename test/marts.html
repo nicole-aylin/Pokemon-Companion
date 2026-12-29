@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Mart and trade tests</title>
+<style>body{font:14px system-ui;padding:1rem} .ok{color:#2f7a3d} .bad{color:#a3302a;font-weight:700}</style></head>
+<body><h1>Mart and trade tests</h1><ol id="out"></ol><p id="sum"></p>
+<script type="module">
+import * as M from '../js/marts.js';
+import * as T from '../js/trades.js';
+const out = document.getElementById('out');
+let pass = 0, fail = 0;
+const t = (name, fn) => { try { fn(); pass++; out.insertAdjacentHTML('beforeend', `<li class="ok">${name}</li>`); }
+  catch (e) { fail++; out.insertAdjacentHTML('beforeend', `<li class="bad">${name}: ${e.message}</li>`); } };
+const eq = (a, b, m = '') => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${m} expected ${JSON.stringify(b)}, got ${JSON.stringify(a)}`); };
+const seq = list => { let i = 0; return () => list[i++ % list.length]; };
+
+// ---------------------------------------------------------------- weeks
+t('a mart week starts on Monday', () => {
+  eq(M.weekOf('1996-09-02'), '1996-09-02');   // Monday
+  eq(M.weekOf('1996-09-04'), '1996-09-02');   // Wednesday
+  eq(M.weekOf('1996-09-08'), '1996-09-02');   // Sunday is still the week before the restock
+  eq(M.weekOf('1996-09-09'), '1996-09-09');   // Monday: new week
+  eq(M.weekOf('1996-08-31'), '1996-08-26');   // the Tasmere start date, a Saturday
+});
+t('towns have a mart unless it is turned off', () => {
+  eq(M.hasMart({ kind: 'town' }), true);
+  eq(M.hasMart({ kind: 'city', services: { pokemart: true } }), true);
+  eq(M.hasMart({ kind: 'town', services: { pokemart: false } }), false);
+  eq(M.hasMart({ kind: 'route' }), false);
+});
+
+// ---------------------------------------------------------------- default list
+const items = new Map([
+  ['Pokeball', { Cost: '200', _section: 'Poke Balls' }],
+  ['Potion', { Cost: '100', _section: 'Medicine' }],
+  ['Rations', { Cost: '25', _section: 'Gear and Travel Items' }],
+  ['Max Revive', { Cost: '4000', _section: 'Medicine' }],
+  ['Great Ball', { Cost: '600', _section: 'Poke Balls' }],
+  ['Master Ball', { Cost: '-', _section: 'Poke Balls' }],
+  ['Gold Bar', { Cost: '5000', _section: 'Valuables' }],
+  ['Dive Ball', { Cost: '1000', _section: 'Poke Balls' }],
+]);
+t('the default list: basics always, no-price and valuables left out', () => {
+  const l = M.defaultList(items);
+  const by = Object.fromEntries(l.map(r => [r.item, r]));
+  eq(by.Pokeball.always, true); eq(by.Potion.always, true); eq(by.Rations.always, true);
+  eq(by['Master Ball'], undefined); eq(by['Gold Bar'], undefined);
+  eq(by['Great Ball'].always, false);
+  if (!(by['Great Ball'].weight > by['Max Revive'].weight / 4)) throw new Error('weights');
+  eq([by['Max Revive'].min, by['Max Revive'].max], [1, 1]);
+});
+
+// ---------------------------------------------------------------- tweaks
+const regional = { items: [
+  { item: 'Potion', weight: 0, min: 1, max: 1, always: true },
+  { item: 'Great Ball', weight: 6, min: 2, max: 5, always: false },
+  { item: 'Max Revive', weight: 4, min: 1, max: 1, always: false },
+], picks: 2 };
+t('a town can add, remove and change items', () => {
+  const l = M.townList(regional, [
+    { item: 'Dive Ball', op: 'add', weight: 5, min: 1, max: 3 },
+    { item: 'Max Revive', op: 'remove' },
+    { item: 'Great Ball', op: 'change', price: 550, weight: null },
+  ], items);
+  const by = Object.fromEntries(l.map(r => [r.item, r]));
+  eq(by['Max Revive'], undefined);
+  eq(by['Dive Ball'].price, 1000); eq(by['Dive Ball'].weight, 5);
+  eq(by['Great Ball'].price, 550); eq(by['Great Ball'].weight, 6, 'blank keeps the regional weight');
+  eq(by.Potion.price, 100);
+});
+t('"add" on an item already on the list changes it, keeping what is left blank', () => {
+  const by = Object.fromEntries(M.townList(regional, [{ item: 'great ball', op: 'add', weight: 1, min: null, max: null }], items).map(r => [r.item, r]));
+  eq([by['Great Ball'].weight, by['Great Ball'].min, by['Great Ball'].max], [1, 2, 5]);
+});
+
+// ---------------------------------------------------------------- rolling stock
+t('stock: every always item, then distinct weighted picks with quantities in range', () => {
+  const list = M.townList(regional, [{ item: 'Dive Ball', op: 'add', weight: 5, min: 1, max: 3 }], items);
+  for (let n = 0; n < 200; n++) {
+    const { items: shelf } = M.rollStock(list, 2);
+    const names = shelf.map(i => i.item);
+    if (!names.includes('Potion')) throw new Error('no Potion');
+    eq(shelf.find(i => i.item === 'Potion').qty, null, 'always = no limit');
+    eq(new Set(names).size, names.length, 'no repeats');
+    eq(shelf.length, 3);
+    for (const i of shelf.filter(x => x.qty !== null)) {
+      const r = list.find(x => x.item === i.item);
+      if (i.qty < r.min || i.qty > r.max || i.left !== i.qty) throw new Error(`${i.item} qty ${i.qty}`);
+    }
+  }
+});
+t('stock: weights steer the picks (rng 0 takes the first weighted item)', () => {
+  const list = M.townList(regional, [], items);
+  const { items: shelf } = M.rollStock(list, 1, seq([0, 0]));
+  eq(shelf.map(i => i.item), ['Potion', 'Great Ball']);
+  eq(shelf[1].qty, 2);
+});
+t('stock: weight 0 and no price never roll; more picks than items is fine', () => {
+  const list = [{ item: 'A', weight: 0, min: 1, max: 1, always: false, price: 10 }, { item: 'B', weight: 3, min: 1, max: 1, always: false, price: null },
+    { item: 'C', weight: 1, min: 1, max: 1, always: false, price: 10 }];
+  eq(M.rollStock(list, 10).items.map(i => i.item), ['C']);
+});
+t('untouched: nothing bought yet', () => {
+  eq(M.untouched({ items: [{ qty: null, left: null }, { qty: 3, left: 3 }] }), true);
+  eq(M.untouched({ items: [{ qty: 3, left: 2 }] }), false);
+});
+
+// ---------------------------------------------------------------- trades
+const camp = (ledger = [], pokemon = []) => ({
+  me: { email: 'p1@x' }, isOwner: false,
+  all: c => (c === 'ledger' ? ledger : []),
+  get: (c, id) => (c === 'pokemon' ? pokemon.find(p => p.id === id) || null : null),
+});
+const tr = {
+  id: 'T1', npc: '',
+  a: { trainerId: 'ta', owner: 'p1@x', name: 'Ash', pokemon: [{ id: 'pk1', name: 'Sparky', species: 'Pikachu', rank: 3 }], items: [{ item: 'Potion', qty: 2 }], money: 300 },
+  b: { trainerId: 'tb', owner: 'p2@x', name: 'Misty', pokemon: [{ id: 'pk2', name: 'Kadabra', species: 'Kadabra', rank: 5 }], items: [], money: 0 },
+};
+t('the ledger: each side out, the other side in, all marked as the trade', () => {
+  const e = T.ledgerEntries(tr, 'p2@x', '1996-09-03');
+  eq(e.length, 4);
+  eq(e.filter(x => x.holder === 'ta').map(x => [x.item, x.qty, x.money]), [['Potion', -2, 0], ['', 0, -300]]);
+  eq(e.filter(x => x.holder === 'tb').map(x => [x.item, x.qty, x.money]), [['Potion', 2, 0], ['', 0, 300]]);
+  eq(e.every(x => x.trade === 'T1' && x.reason === 'traded'), true);
+});
+t('with an NPC only the player\'s side is in the ledger', () => {
+  const n = { ...tr, npc: 'Old Man', b: { trainerId: null, owner: null, name: 'Old Man', pokemon: [], items: [{ item: 'Rare Candy', qty: 1 }], money: 0 } };
+  eq(T.ledgerEntries(n, 'p1@x', '').map(x => [x.holder, x.item, x.qty]), [['ta', 'Potion', -2], ['ta', '', 0], ['ta', 'Rare Candy', 1]]);
+});
+t('shortfalls: missing items, money and Pokemon', () => {
+  const c = camp([{ holder: 'ta', item: 'Potion', qty: 1 }, { holder: 'ta', money: 100 }], [{ id: 'pk1', trainerId: 'tz' }]);
+  const s = T.shortfalls(c, tr.a);
+  eq(s.length, 3, s.join('; '));
+  const ok = camp([{ holder: 'ta', item: 'Potion', qty: 5 }, { holder: 'ta', money: 1000 }], [{ id: 'pk1', trainerId: 'ta' }]);
+  eq(T.shortfalls(ok, tr.a), []);
+});
+t('an offer needs something in it and a partner', () => {
+  const c = camp();
+  const empty = { npc: '', a: { trainerId: 'ta', items: [], pokemon: [], money: 0 }, b: { trainerId: 'tb', items: [], pokemon: [], money: 0 } };
+  if (!T.checkOffer(c, empty).some(p => /something/.test(p))) throw new Error('empty allowed');
+  if (!T.checkOffer(c, { ...empty, b: { ...empty.b, trainerId: 'ta' } }).some(p => /themselves/.test(p))) throw new Error('self trade allowed');
+});
+t('who can act: a side\'s player, or the owner', () => {
+  eq(T.canActFor(camp(), tr.a), true); eq(T.canActFor(camp(), tr.b), false);
+  eq(T.canActFor({ ...camp(), isOwner: true }, tr.b), true);
+  eq(T.canAnswer(camp(), tr), false); eq(T.canAnswer(camp(), { ...tr, npc: 'Old Man' }), true);
+});
+t('trade evolutions are flagged for an Evolution Rock/Machine', () => {
+  const dex = new Map([['Kadabra', { 'Pokemon Name': 'Kadabra', 'Evolution Rank': 'Rank 5 + Evolution Rock/Machine - Alakazam' }],
+    ['Pikachu', { 'Pokemon Name': 'Pikachu', 'Evolution Rank': 'Rank 4 + Thunder Stone - Raichu' }]]);
+  const f = T.evolutionFlags(tr, dex);
+  eq(f.length, 1);
+  if (!/Kadabra/.test(f[0]) || !/Alakazam/.test(f[0]) || !/Ash/.test(f[0])) throw new Error(f[0]);
+});
+t('a traded Pokemon keeps Rage or Fear; any other has 1 Friendship', () => {
+  eq(T.tradedCompanion({ kind: 'friendship', points: 7 }), { kind: 'friendship', points: 1 });
+  eq(T.tradedCompanion({ kind: 'friendship', points: 0 }), { kind: 'friendship', points: 1 });
+  eq(T.tradedCompanion({ kind: 'rage', points: 4 }), { kind: 'rage', points: 4 });
+  eq(T.tradedCompanion({ kind: 'fear', points: 2 }), { kind: 'fear', points: 2 });
+  eq(T.tradedCompanion({ kind: 'rage', points: 0 }), { kind: 'friendship', points: 1 });
+  eq(T.tradedCompanion(null), { kind: 'friendship', points: 1 });
+});
+t('a side as text', () => eq(T.sideText(tr.a), 'Sparky (Pikachu) R3, 2 Potion, P300'));
+
+document.getElementById('sum').innerHTML = `<strong class="${fail ? 'bad' : 'ok'}">${pass} passed, ${fail} failed</strong>`;
+</script></body></html>

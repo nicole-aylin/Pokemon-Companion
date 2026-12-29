@@ -583,6 +583,9 @@ export function mount(root, ctx, param) {
         <p class="small price-hint muted"></p>
         <div class="row end"><button class="primary">Add entry</button></div>
       </form></section>
+      <section class="card"><header class="row wrap"><h2>Trade</h2><span class="spacer"></span>
+        ${holder !== 'stash' ? `<button class="primary start-trade">Trade with someone…</button>` : ''}</header>
+        <p class="muted small">Pokemon, items and money, with another trainer or an NPC. Both sides confirm before anything moves. ${tradesWaiting(t)}</p></section>
       <section class="card"><h2>Give or move</h2>
       <form class="form give-form"><div class="two"><label>Item <select name="item"><option value="">Money</option>${[...h.items.keys()].map(n => `<option>${esc(n)}</option>`).join('')}</select></label>
         <label>Amount <input name="qty" type="number" min="1" step="1" value="1" inputmode="numeric"></label></div>
@@ -593,10 +596,16 @@ export function mount(root, ctx, param) {
       ${mine.length ? `<ul class="plain ledger">${mine.slice(0, 200).map(e => `<li class="${reversed.has(e.id) ? 'struck' : ''}">
         <span>${esc(C.describeEntry(e))}${e.note ? ` · ${esc(e.note)}` : ''}</span>
         <span class="muted small">${esc(e.gameDate || '')} in game · ${new Date(e.at).toLocaleDateString()} · ${esc(e.by)}</span>
-        ${!e.reverses && !reversed.has(e.id) && (camp.isOwner || e.by === me) ? `<button class="undo-entry small" data-id="${esc(e.id)}">Undo</button>` : ''}
+        ${!e.reverses && !e.trade && !reversed.has(e.id) && (camp.isOwner || e.by === me) ? `<button class="undo-entry small" data-id="${esc(e.id)}">Undo</button>` : ''}
+        ${e.trade ? '<a class="small" href="#trades">Trade</a>' : ''}
         ${reversed.has(e.id) ? '<span class="badge">Undone</span>' : ''}</li>`).join('')}</ul>` : '<p class="muted small">No entries yet.</p>'}
       <p class="muted small">Entries can't be changed or deleted. Undo adds a reversing entry.</p>
     </section>`;
+  }
+
+  function tradesWaiting(t) {
+    const open = camp.all('trades').filter(x => x.status === 'offered' && (x.a?.trainerId === t.id || x.b?.trainerId === t.id));
+    return open.length ? `<a href="#trades">${open.length} open trade${open.length > 1 ? 's' : ''}</a>.` : '<a href="#trades">All trades</a>.';
   }
 
   async function addLedger(entry) {
@@ -983,14 +992,23 @@ export function mount(root, ctx, param) {
       await addLedger({ holder, item: b.dataset.item, qty: +b.dataset.q, reason: b.dataset.r });
       return;
     }
+    if (b.matches('.start-trade')) return ctx.go(`trades/new/${t.id}`);
     if (b.matches('.undo-entry')) {
       const entry = camp.get('ledger', b.dataset.id);
       if (!entry) return;
       const reversed = C.reversedIds(ledger());
       const group = entry.transfer ? ledger().filter(e => e.transfer === entry.transfer && !reversed.has(e.id)) : [entry];
       const what = entry.transfer ? `the gift "${C.describeEntry(entry)}" (both sides)` : `"${C.describeEntry(entry)}"`;
-      if (await confirmBox('Undo', `Undo ${what}? This adds a reversing entry; the original stays in the history.`, { yes: 'Undo' })) {
+      const shelf = entry.mart && camp.get(entry.mart.coll, entry.mart.id);
+      const shelfNote = shelf ? ` ${entry.qty} ${entry.item} goes back on the shelf at ${shelf.town}.` : '';
+      if (entry.trade) { toast('This is part of a trade. A trade is undone by trading back.', { error: true }); return; }
+      if (await confirmBox('Undo', `Undo ${what}? This adds a reversing entry; the original stays in the history.${shelfNote}`, { yes: 'Undo' })) {
         for (const e of group) await addLedger(C.reversal(e, me));
+        // a purchase from a mart: back on the shelf (its line keeps its limit)
+        if (shelf) {
+          const line = shelf.items.find(i => i.item === entry.mart.item);
+          if (line && line.qty !== null) { line.left = Math.min(line.qty, (+line.left || 0) + (+entry.qty || 0)); await camp.put(entry.mart.coll, shelf); }
+        }
       }
       return;
     }
@@ -1076,7 +1094,7 @@ export function mount(root, ctx, param) {
   return {
     update(coll) {
       if (coll === 'rules') return loadData();
-      if (['trainers', 'pokemon', 'ledger', 'locations', 'campaigns'].includes(coll)) draw();
+      if (['trainers', 'pokemon', 'ledger', 'locations', 'campaigns', 'trades'].includes(coll)) draw();
     },
     unmount() { state.pkSheet?.close(); },
   };

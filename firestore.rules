@@ -14,7 +14,10 @@ rules_version = '2';
 // - Collections named private_<email> belong to that person. The owner can read them too.
 // - rules (the dex, moves, items...) can be read by every member and changed only by the owner.
 // - trainers and pokemon (character sheets) carry an `owner` email: every member can read them,
-//   and only that player or the campaign owner can create, change or delete one.
+//   and only that player or the campaign owner can create, change or delete one. A player can
+//   hand their own Pokemon to another player's trainer (a trade): the change may set a new owner.
+// - marts, stock and trades (feature 5 and 36) are shared like the region: any member can write.
+//   gm_stock (hidden towns' marts) is owner-only, as every gm_ collection is.
 // - rolls, history and ledger (the inventory ledger) are append-only: nobody can change or delete an entry, except the owner
 //   deleting the whole campaign.
 service cloud.firestore {
@@ -56,7 +59,7 @@ service cloud.firestore {
 
         allow read: if isOwner() || playerMay();
         allow create: if isOwner() || (playerWrite() && (!sheets() || ownsNew()));
-        allow update: if !appendOnly() && (isOwner() || (playerWrite() && (!sheets() || (ownsOld() && ownsNew()))));
+        allow update: if !appendOnly() && (isOwner() || (playerWrite() && (!sheets() || (ownsOld() && (ownsNew() || coll == 'pokemon')))));
         allow delete: if (appendOnly() && isOwner())
           || (!appendOnly() && (isOwner() || (playerWrite() && (!sheets() || ownsOld()))));
       }

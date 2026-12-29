@@ -140,9 +140,19 @@ function gate(message, { button = true, error = false } = {}) {
 
 async function firebaseBackend() {
   gate('Connecting…', { button: false });
-  const [A, Au, Fs] = await Promise.all([
-    import(CDN + 'firebase-app.js'), import(CDN + 'firebase-auth.js'), import(CDN + 'firebase-firestore.js'),
-  ]);
+  // never sit on "Connecting…" without saying why
+  const slow = setTimeout(() => gate("Still connecting. Firebase hasn't answered yet. Check the internet connection. If you use an ad blocker or tracking protection, allow this site and firebaseapp.com, then reload the page.", { button: false, error: true }), 12000);
+  let A, Au, Fs;
+  try {
+    [A, Au, Fs] = await Promise.all([
+      import(CDN + 'firebase-app.js'), import(CDN + 'firebase-auth.js'), import(CDN + 'firebase-firestore.js'),
+    ]);
+  } catch (e) {
+    clearTimeout(slow);
+    console.error(e);
+    gate("Couldn't load Firebase from www.gstatic.com. Check the internet connection, or allow that site in your ad blocker, then reload the page.", { button: false, error: true });
+    throw e;
+  }
   const app = A.initializeApp(FIREBASE_CONFIG);
   const auth = Au.getAuth(app);
   await Au.setPersistence(auth, Au.browserLocalPersistence).catch(() => {});
@@ -160,16 +170,14 @@ async function firebaseBackend() {
     'auth/internal-error': 'Sign-in hit a problem inside Firebase. Try again; if it keeps happening, try another browser.',
   };
   const signinError = e => SIGNIN_ERRORS[e?.code] || `Sign-in failed: ${e?.message || e}${e?.code ? ` (${e.code})` : ''}`;
-  // a redirect started by an older version of the app may still come back here
-  let redirectError = null;
-  try { await Au.getRedirectResult(auth); } catch (e) { console.error(e); redirectError = e; }
+  // No getRedirectResult(): the app doesn't use redirect sign-in, and in browsers that block
+  // cross-site storage, finishing an old redirect can wait forever.
 
   const user = await new Promise(resolve => {
     Au.onAuthStateChanged(auth, u => {
+      clearTimeout(slow);
       if (u) { resolve(u); return; }
-      const el = redirectError
-        ? gate(signinError(redirectError), { error: true })
-        : gate('Sign in with your Google account to open your campaigns.');
+      const el = gate('Sign in with your Google account to open your campaigns.');
       el.querySelector('.signin-btn').onclick = async () => {
         const btn = el.querySelector('.signin-btn');
         btn.disabled = true;

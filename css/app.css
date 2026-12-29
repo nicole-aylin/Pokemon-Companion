@@ -342,3 +342,32 @@ i.dot.d-roll { background: var(--line); border: 1px solid var(--muted); }
 .add-link select.link-kind { flex: 0 1 8rem; }
 details.preview { margin: -.4rem 0 .8rem; }
 .preview-body { border: 1px dashed var(--line); border-radius: 8px; padding: .2rem .8rem; margin-top: .3rem; }
+
+/* specialization switches on the skills table */
+.spec-toggles { margin: .2rem 0 .5rem; gap: .35rem; }
+.spec-toggles .chip { min-height: 30px; padding: .15rem .6rem; }
+
+/* gym badge case: one slot per type, dim until won */
+.badge-case { display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); gap: .4rem; margin: .4rem 0 .6rem; max-width: 480px; }
+.gym-badge { aspect-ratio: 1; min-height: 0; min-width: 0; padding: 0; border: 2px dashed var(--line); background: transparent;
+  clip-path: polygon(30% 0, 70% 0, 100% 30%, 100% 70%, 70% 100%, 30% 100%, 0 70%, 0 30%); display: grid; place-items: center; }
+.gym-badge span { font-size: 1.15rem; filter: grayscale(1); opacity: .28; }
+.gym-badge.on { border: 0; background: radial-gradient(circle at 35% 30%, #fff8 0, transparent 45%), var(--tc); box-shadow: inset 0 -3px 0 #0003; }
+.gym-badge.on span { filter: none; opacity: 1; text-shadow: 0 1px 2px #0005; }
+.gym-badge:disabled { cursor: default; opacity: 1; }
+
+/* contest ribbons: five rosettes and a larger Grand Festival one */
+.ribbon-case { display: flex; align-items: flex-end; gap: .5rem; flex-wrap: wrap; margin: .4rem 0 .6rem; }
+.ribbon { display: inline-block; padding: 0; border: 0; background: none; min-height: 0; min-width: 0; }
+.ribbon svg { width: 34px; height: 46px; display: block; }
+.ribbon svg.big { width: 58px; height: 78px; }
+.ribbon .outer, .ribbon .tail { fill: var(--line); }
+.ribbon .inner { fill: var(--card); }
+.ribbon .star { fill: var(--line); }
+.ribbon.on .outer, .ribbon.on .tail { fill: var(--rc); }
+.ribbon.on .inner { fill: #fff9; }
+.ribbon.on .star { fill: var(--rc); }
+.ribbon.on svg { filter: drop-shadow(0 1px 2px #0004); }
+.ribbon.festival { margin-left: .4rem; }
+.ribbon.festival.ready .outer { fill: none; stroke: #d4a017; stroke-width: 2; stroke-dasharray: 4 3; }
+.ribbon.festival:disabled { cursor: default; opacity: 1; }

@@ -10,8 +10,9 @@
 //
 // Records:
 //   trainers/{id}  { owner (email), name, archetypes [], stats {FORT,PHY,EDU,AWR,CHA}, level,
-//                    skills {skill: points}, typeSpecs [{type, points}], health, honour,
-//                    fame {league, contest, public}, badges [], ribbons [], stickers [],
+//                    skills {skill: points}, typeSpecs [{type, points}], specs [{name, points}]
+//                    (🏠 non-type specializations), health, honour, fame {league, contest, public},
+//                    badges [{type, name, gym, date}], ribbons [], grandFestival, stickers [],
 //                    teraOrb, fatigue, dex {seen [], caught []}, status [] }
 //   pokemon/{id}   { owner, trainerId, place 'team'|'box', order, species, nickname, rank, exp,
 //                    growth, types [], teraType, base {hp,atk,def,spa,spd,spe}, nature, vitamins [],
@@ -48,12 +49,13 @@ export const SKILLS = [
   ['Medicine', ['EDU']], ['Persuade', ['AWR', 'CHA']], ['Pokemon Lore', ['EDU']],
   ['Observe', ['AWR']], ['Stealth', ['PHY']], ['Subtlety', ['PHY', 'AWR']],
   ['Technology', ['EDU']], ['Tracking', ['AWR', 'EDU']],
-];
+].sort((a, b) => a[0].localeCompare(b[0]));   // alphabetical (the Rules/02 table puts Observe after Pokemon Lore)
 export const SKILL_MAX = 10;
 /** Skill Points to spend: 6 at creation, plus 3 per Trainer Level. */
 export const skillPointsAvailable = level => 6 + 3 * (+level || 0);
 export const skillPointsSpent = t =>
-  Object.values(t.skills || {}).reduce((n, v) => n + (+v || 0), 0) + (t.typeSpecs || []).reduce((n, s) => n + (+s.points || 0), 0);
+  Object.values(t.skills || {}).reduce((n, v) => n + (+v || 0), 0)
+  + [...(t.typeSpecs || []), ...(t.specs || [])].reduce((n, s) => n + (+s.points || 0), 0);
 
 export const trainerMaxHealth = t => 5 + dieMax(t.stats?.PHY);
 export const trainerDeathAt = t => -Math.floor(dieMax(t.stats?.PHY) / 2);
@@ -74,6 +76,13 @@ export function fameTier(score) {
 }
 
 export const RIBBONS_FOR_FESTIVAL = 5;
+
+/** A badge's type: its own field, else the "(Type)" at the end of its gym, as older badges were saved. */
+export function badgeType(b) {
+  if (b?.type) return b.type;
+  const m = String(b?.gym || '').match(/\(([A-Za-z]+)\)\s*$/);
+  return m && TYPES.includes(m[1]) ? m[1] : '';
+}
 
 /**
  * Checks an archetype's Pre-reqs against the trainer. Returns { ok: true|false|null, notes [] }:
@@ -117,6 +126,14 @@ export const POKE_STATS = [
 export const TYPES = ['Normal', 'Fire', 'Water', 'Electric', 'Grass', 'Ice', 'Fighting', 'Poison', 'Ground',
   'Flying', 'Psychic', 'Bug', 'Rock', 'Ghost', 'Dragon', 'Dark', 'Steel', 'Fairy'];
 export const TERA_TYPES = [...TYPES, 'Stellar'];
+/** Colour and symbol for each type, for the badge case. */
+export const TYPE_LOOK = {
+  Normal: ['#a8a77a', '⭐'], Fire: ['#ee8130', '🔥'], Water: ['#6390f0', '💧'], Electric: ['#f7d02c', '⚡'],
+  Grass: ['#7ac74c', '🌿'], Ice: ['#96d9d6', '❄️'], Fighting: ['#c22e28', '👊'], Poison: ['#a33ea1', '☠️'],
+  Ground: ['#e2bf65', '⛰️'], Flying: ['#a98ff3', '🕊️'], Psychic: ['#f95587', '🔮'], Bug: ['#a6b91a', '🐛'],
+  Rock: ['#b6a136', '🗿'], Ghost: ['#735797', '👻'], Dragon: ['#6f35fc', '🐉'], Dark: ['#705746', '🌙'],
+  Steel: ['#b7b7ce', '⚙️'], Fairy: ['#d685ad', '✨'],
+};
 
 // Natures (Rules/03): first d6 raises that stat one size, second d6 lowers one
 const NATURE_ORDER = ['hp', 'atk', 'def', 'spa', 'spd', 'spe'];

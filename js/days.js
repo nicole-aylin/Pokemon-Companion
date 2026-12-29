@@ -157,18 +157,84 @@ export const growthTable = p => GROWTH[p.growth] || GROWTH.Standard;
 
 // ------------------------------------------------------------------ size and rations (Rules/03, 12)
 export const SIZE_CLASSES = ['Small', 'Medium', 'Large', 'Huge', 'Massive'];
-/** Size category from the dex: the Standard Pokedex has Size; the TM Dex has Height in metres. */
+// 🏠 Rules/03 Size Variance: the d100 size roll multiplies the species' height and weight
+export const HEIGHT_MULTIPLIER = { Pygmy: 0.75, 'Below Average': 0.9, Average: 1, 'Above Average': 1.25, Alpha: 1.5, King: 1.75 };
+/** Rules/03 size table: the largest height (m) for each category; above 4.5 m is Massive. */
+export function sizeFromHeight(h) {
+  return h <= 0.75 ? 'Small' : h <= 1.5 ? 'Medium' : h <= 3 ? 'Large' : h <= 4.5 ? 'Huge' : 'Massive';
+}
+/**
+ * A Pokemon's size category. The Size set on its sheet wins. Otherwise the TM Dex height (metres)
+ * times its size variance, or the Standard Pokedex's Size column. Medium if neither is known.
+ * ⚠️ The Standard Pokedex gives a category, not a height, so size variance can't move it: set the
+ * Size on the sheet if a roll should change it. Long Pokemon (Onix, Arbok) are the table's call
+ * (Rules/03 says halve their height): set those on the sheet too.
+ */
 export function sizeClassOf(p, dexRow) {
   if (p.sizeClass) return p.sizeClass;
+  const h = parseFloat(dexRow?.Height);
+  if (Number.isFinite(h)) return sizeFromHeight(h * (HEIGHT_MULTIPLIER[p.size] || 1));
   const size = String(dexRow?.Size || '').trim();
   if (size) return SIZE_CLASSES.find(s => size.toLowerCase().startsWith(s.toLowerCase())) || 'Medium';
+  return 'Medium';
+}
+/**
+ * How a Pokemon's size is worked out, for showing on its sheet:
+ * { base (dex height in m, or null), mult, height (adjusted m, or null), weightBase and weight (dex
+ *   and adjusted kg, or null), dexClass (from the dex and
+ *   size roll), category (what's used: the sheet's own setting if any), set (true if set on the sheet) }
+ */
+export function sizeDetails(p, dexRow) {
+  const mult = HEIGHT_MULTIPLIER[p.size] || 1;
   const h = parseFloat(dexRow?.Height);
-  if (!Number.isFinite(h)) return 'Medium';
-  return h <= 0.75 ? 'Small' : h <= 1.5 ? 'Medium' : h <= 3 ? 'Large' : h <= 4.5 ? 'Huge' : 'Massive';
+  const base = Number.isFinite(h) ? h : null;
+  const height = base === null ? null : Math.round(base * mult * 100 + 1e-6) / 100;
+  const w = parseFloat(dexRow?.Weight);
+  const weightBase = Number.isFinite(w) ? w : null;
+  // 🏠 Rules/03: the size roll's multiplier applies to weight as well as height
+  const weight = weightBase === null ? null : Math.round(weightBase * mult * 10 + 1e-6) / 10;
+  const dexClass = sizeClassOf({ size: p.size }, dexRow);
+  return { base, mult, height, weightBase, weight, dexClass, category: p.sizeClass || dexClass, set: !!p.sizeClass,
+    fromCategory: base === null && !!String(dexRow?.Size || '').trim(), known: base !== null || !!String(dexRow?.Size || '').trim() };
 }
 /** Rations a day (Rules/12): Medium or smaller 1, Large 2, Huge or bigger 3. */
 export const rationsFor = size => (size === 'Large' ? 2 : size === 'Huge' || size === 'Massive' ? 3 : 1);
-export const isFoodItem = name => /pok[eé]\s*food|ration|pokefood/i.test(name || '');
+/**
+ * Pokemon food: Pokefood (Basic), Pokemon Food (any type) and Gourmet Pokemon Food. Not "Rations"
+ * (trainer food, "sustains a human") and not Pokemon Snacks.
+ * ⚠️ Rules/12 counts Pokemon food in "rations" without naming an item: these are the items read as one.
+ */
+export const isFoodItem = name => /pok[eé](mon)?\s*food/i.test(name || '');
+/** 🏠 Trainer food: each trainer eats 1 of the "Rations" item a day (Rules/12). */
+export const TRAINER_RATIONS = 1;
+export const isTrainerFood = name => /^rations?$/i.test(String(name || '').trim());
+
+/**
+ * Plans where a trainer's rations come from: the chosen item first, then the trainer's other
+ * food (most first), then that food in the party stash. `isFood` says which items count: Pokemon
+ * food by default, or isTrainerFood for the trainer's own ration. `stash` (Map item → qty) is
+ * reduced as it's used, so trainers planned one after another share it.
+ * Returns { takes [{ holder, item, qty }], short }.
+ */
+export function planRations(need, first, own, stash, ownHolder, isFood = isFoodItem) {
+  let left = Math.max(0, +need || 0);
+  const takes = [];
+  const take = (holder, item, pool) => {
+    if (!left || !item) return;
+    const n = Math.min(left, pool.get(item) || 0);
+    if (n <= 0) return;
+    const prev = takes.find(t => t.holder === holder && t.item === item);
+    if (prev) prev.qty += n; else takes.push({ holder, item, qty: n });
+    pool.set(item, (pool.get(item) || 0) - n);
+    left -= n;
+  };
+  const mine = new Map(own);
+  const byMost = pool => [...pool.keys()].filter(isFood).sort((a, b) => (pool.get(b) || 0) - (pool.get(a) || 0) || a.localeCompare(b));
+  take(ownHolder, first, mine);
+  for (const item of byMost(mine)) take(ownHolder, item, mine);
+  for (const item of byMost(stash)) take('stash', item, stash);
+  return { takes, short: left };
+}
 
 // ------------------------------------------------------------------ rest (Rules/06, 13)
 export const UNTIL_REST = ['Asleep', 'Frozen'];   // 🏠 Rules/13: these last until the Pokemon rests
@@ -194,7 +260,7 @@ export function dayEndMessage(ending, { hemisphere = 'southern', careDue = [], s
   const d = toDate(next);
   const lines = [`📅 **${WEEKDAYS[d.getUTCDay()]}, ${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}** (${season(next, hemisphere)})`, '',
     '🌦️ Roll for today\'s weather.',
-    '🍖 Rations were subtracted for yesterday: 1 per Pokemon that is Medium or smaller, 2 per Large, 3 per Huge or bigger.'];
+    '🍖 Rations were subtracted for yesterday: 1 per trainer, and 1 per Pokemon that is Medium or smaller, 2 per Large, 3 per Huge or bigger (not for anyone fed at a Pokemon Center).'];
   if (weekday(next) === 1) {
     lines.push(swarm === null ? '🐾 It\'s Monday: roll 1d4 for a swarm. On a 4, one occurs somewhere in the region.'
       : `🐾 It's Monday: the swarm roll was ${swarm}.${swarm === 4 ? ' A swarm occurs somewhere in the region.' : ' No swarm this week.'}`);

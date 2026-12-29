@@ -17,8 +17,10 @@ import { load as loadRules } from '../rules.js';
 import * as C from '../characters.js';
 import * as D from '../days.js';
 import { notesFor } from './notes.js';
+import * as LK from '../legendkeeper.js';
 
 const WEBHOOK_KEY = cid => `utt:webhook:${cid}`;   // the Discord webhook stays on the owner's device
+const LK_KEY = LK.KEY_STORE;                         // and so does the LegendKeeper API key
 
 export function mount(root, ctx, param = '') {
   const camp = ctx.campaign;
@@ -31,7 +33,8 @@ export function mount(root, ctx, param = '') {
   const state = { sel: /^\d{4}-\d{2}-\d{2}$/.test(param) ? param : today(), month: '' };
   state.month = (state.sel || '1996-01-01').slice(0, 7);
 
-  loadRules(camp).then(data => {
+  // sizes (for rations) come from the dex, so End the day waits for it
+  const dexReady = loadRules(camp).then(data => {
     for (const e of data.entries) if (e.kind === `pokemon-${setting}`) dex.set(e.name, e.row);
   }).catch(() => {});
 
@@ -71,7 +74,115 @@ export function mount(root, ctx, param = '') {
         <div class="row wrap"><button class="primary end-day">End the day…</button>
         ${camp.isOwner ? '<button class="set-date">Set the date…</button>' : ''}</div></div>
       ${le ? `<p class="small muted">${esc(D.shortDate(le.date))} was ended by ${esc(le.endedBy || 'someone')}. <button class="link undo-end" data-d="${esc(le.date)}">Undo that day end</button></p>` : ''}
+      ${lkHeadHtml()}
     </section>`;
+  }
+
+  // ---------------------------------------------------------------- LegendKeeper (feature 4)
+  const lkOn = () => !!cfg().sync?.legendkeeper?.on;
+  const lkKey = () => (localStorage.getItem(LK_KEY(camp.id)) || '').trim();
+  /** Ended days whose LegendKeeper sync hasn't gone through yet. */
+  const lkUnsynced = () => camp.all('days').filter(d => d.ended && d.end?.lk && !d.end.lk.synced).sort((a, b) => a.date.localeCompare(b.date));
+  function lkHeadHtml() {
+    if (!lkOn() || !camp.isOwner) return '';
+    const todo = lkUnsynced();
+    if (!todo.length) return '';
+    const last = todo[todo.length - 1].end.lk;
+    return `<p class="small warn-text">LegendKeeper isn't synced for ${todo.map(d => esc(D.shortDate(d.date))).join(', ')}${last.error ? ` (${esc(last.error)})` : ''}.
+      <button class="link lk-sync">${lkKey() ? 'Sync now' : 'Add the API key and sync'}</button></p>`;
+  }
+
+  /**
+   * Adds an ended day's events to the Events lane and moves Today to the current in-game date.
+   * Runs on the owner's device with the key saved there. Steps already done aren't repeated.
+   * Returns a line for the person.
+   */
+  async function syncLK(iso) {
+    const d = camp.get('days', iso);
+    if (!lkOn() || !d?.end) return '';
+    const lk = { ...(d.end.lk || {}) };
+    if (!camp.isOwner || !lkKey()) {
+      if (!lk.synced) { lk.pending = true; await saveDay(iso, x => { x.end.lk = lk; }, 'LegendKeeper sync waiting'); }
+      return camp.isOwner ? 'LegendKeeper: no API key on this device, so Today wasn\'t moved. Use Sync now on the Calendar once it\'s added.'
+        : 'LegendKeeper: the campaign owner\'s device syncs this day end.';
+    }
+    try {
+      const c = await LK.connect(lkKey(), cfg().sync.legendkeeper);
+      const texts = (d.events || []).map(e => e.text).filter(Boolean);
+      if (!lk.eventsAdded) {
+        lk.eventIds = [...(lk.eventIds || []), ...await LK.addEvents(c, iso, texts.slice((lk.eventIds || []).length))];
+        lk.eventsAdded = true;
+      }
+      const to = today();
+      lk.todayId = await LK.moveToday(c, to);
+      const check = await LK.readToday(c);
+      if (check.iso !== to) throw new Error(`Today reads ${check.iso || 'nothing'} after the move, not ${to}`);
+      Object.assign(lk, { synced: Date.now(), to, from: lk.from || iso, pending: false, error: '' });
+      await saveDay(iso, x => { x.end.lk = lk; }, `LegendKeeper: Today moved to ${D.shortDate(to)}`);
+      return `LegendKeeper: Today moved to ${D.shortDate(to)}${texts.length ? `, and ${texts.length} event${texts.length > 1 ? 's' : ''} added to ${c.name}` : ''}.`;
+    } catch (err) {
+      console.error(err);
+      Object.assign(lk, { pending: true, error: err.message || String(err) });
+      await saveDay(iso, x => { x.end.lk = lk; }, 'LegendKeeper sync failed').catch(() => {});
+      return `LegendKeeper: not synced. ${lk.error}`;
+    }
+  }
+
+  /** Puts LegendKeeper back for an undone day end: removes its events and moves Today back. */
+  async function unsyncLK(d) {
+    const lk = d.end?.lk;
+    if (!lk?.synced && !(lk?.eventIds || []).length) return '';
+    if (!camp.isOwner || !lkKey()) return 'LegendKeeper wasn\'t put back: only the owner\'s device with the API key can. Move Today back and remove the day\'s events there by hand.';
+    try {
+      const c = await LK.connect(lkKey(), cfg().sync.legendkeeper);
+      await LK.deleteEvents(c, lk.eventIds);
+      await LK.moveToday(c, d.date);
+      return `LegendKeeper: Today moved back to ${D.shortDate(d.date)}${(lk.eventIds || []).length ? ' and the day\'s events removed' : ''}.`;
+    } catch (err) {
+      console.error(err);
+      return `LegendKeeper wasn't put back (${err.message || err}). Fix it there by hand.`;
+    }
+  }
+
+  async function lkSyncNow() {
+    if (!lkKey()) {
+      const m = modal('LegendKeeper API key', `<form class="form">${lkKeyField(true)}<div class="row end"><button type="button" class="cancel">Cancel</button><button class="primary">Save and sync</button></div></form>`);
+      m.el.querySelector('.cancel').onclick = m.close;
+      m.el.querySelector('form').onsubmit = async e => { e.preventDefault(); saveLkKey(m.el.querySelector('form')); m.close(); if (lkKey()) await lkSyncNow(); };
+      return;
+    }
+    const msgs = [];
+    for (const d of lkUnsynced()) msgs.push(await syncLK(d.date));
+    toast(msgs.filter(Boolean).join(' ') || 'Nothing to sync.', { error: msgs.some(m => m.includes('not synced')) });
+  }
+
+  function lkKeyField(open) {
+    return `<details ${open || !lkKey() ? 'open' : ''}><summary class="small">LegendKeeper API key (kept on this device only)</summary>
+      <label>API key <input name="lkkey" type="password" autocomplete="off" value="${esc(lkKey())}" placeholder="From LegendKeeper: Project Settings → Developers → API Keys"></label></details>`;
+  }
+  function saveLkKey(f) {
+    if (!f.lkkey) return;
+    const k = f.lkkey.value.trim();
+    if (k) localStorage.setItem(LK_KEY(camp.id), k); else localStorage.removeItem(LK_KEY(camp.id));
+  }
+
+  /** In a dialog: reads Today from LegendKeeper and says whether it matches the app's date. */
+  async function lkDateCheck(el, onUse) {
+    if (!el) return;
+    if (!lkKey()) { el.textContent = 'Add the API key below to check the date against LegendKeeper.'; return; }
+    el.textContent = 'Checking the date in LegendKeeper…';
+    try {
+      const c = await LK.connect(lkKey(), cfg().sync.legendkeeper);
+      const { iso, count } = await LK.readToday(c);
+      if (!iso) { el.textContent = `There's no Today event in ${c.name}'s "${LK.TODAY_LANE}" lane. Ending the day adds one.`; el.className = 'small warn-text lk-check'; return; }
+      if (iso === today()) { el.textContent = `LegendKeeper agrees: Today is ${D.shortDate(iso)} in ${c.name}.${count > 1 ? ` ⚠️ There are ${count} Today events; the others should be deleted.` : ''}`; el.className = 'small muted lk-check'; return; }
+      el.innerHTML = `LegendKeeper's Today is <strong>${esc(D.longDate(iso))}</strong>, not ${esc(D.shortDate(today()))}. <button type="button" class="link use-lk">Use LegendKeeper's date</button>`;
+      el.className = 'small warn-text lk-check';
+      el.querySelector('.use-lk').onclick = () => onUse(iso);
+    } catch (err) {
+      el.textContent = `LegendKeeper: ${err.message || err}`;
+      el.className = 'small warn-text lk-check';
+    }
   }
 
   /** Rest from a day end that this person still has to apply to their own trainers. */
@@ -179,11 +290,17 @@ export function mount(root, ctx, param = '') {
       ${isToday ? '' : '<p class="muted small">Days are spent on the current in-game day.</p>'}`;
   }
 
+  const shortText = r => `${esc(r.trainer)} (${r.short}${r.of ? ` ${esc(r.of)}` : ''})`;
+
   function endSummaryHtml(d) {
     const e = d.end;
     const lines = [];
     lines.push(`Ended by ${esc(d.endedBy || '')}. The night: ${e.center ? 'at a Pokemon Center (everyone fully healed)' : `${e.hours} hours of rest`}.`);
-    if (e.rations?.length) lines.push(`Rations: ${e.rations.map(r => `${esc(r.trainer)} −${r.qty} ${esc(r.item)}`).join(', ')}.`);
+    const used = (e.rations || []).filter(r => r.qty), short = (e.rations || []).filter(r => r.short);
+    if (used.length) lines.push(`Rations: ${used.map(r => `${esc(r.trainer)} −${r.qty} ${esc(r.item)}`).join(', ')}.`);
+    if (short.length) lines.push(`Short of food: ${short.map(shortText).join(', ')}.`);
+    const fed = (e.rations || []).filter(r => r.fed);
+    if (fed.length) lines.push(`Fed, no rations used: ${fed.map(r => esc(r.trainer)).join(', ')}.`);
     if (e.swarm) lines.push(`Monday swarm roll: ${e.swarm}${e.swarm === 4 ? ' (a swarm occurs)' : ''}.`);
     if (e.careDue?.length) lines.push(`Care Day due again: ${e.careDue.map(esc).join(', ')}.`);
     if (e.pending?.length) lines.push(`Rest still to apply: ${e.pending.map(id => esc(camp.get('trainers', id)?.name || '?')).join(', ')}.`);
@@ -372,8 +489,23 @@ export function mount(root, ctx, param = '') {
       const team = teamOf(t.id);
       const need = team.reduce((n, p) => n + D.rationsFor(D.sizeClassOf(p, dex.get(p.species))), 0);
       const { items } = C.holdings(ledger, t.id);
-      const food = [...items.keys()].filter(D.isFoodItem);
-      return { t, team, need, items, food, pick: food[0] || '' };
+      // the Pokemon food there is most of first; "Rations" (trainer food) only if picked by hand
+      const food = [...items.keys()].filter(D.isFoodItem).sort((a, b) => items.get(b) - items.get(a));
+      return { t, team, need, tneed: D.TRAINER_RATIONS, items, food, pick: food[0] || '' };
+    });
+  }
+  const stashItems = () => C.holdings(camp.all('ledger'), 'stash').items;
+  /** Where each trainer's rations come from, in order (the stash is shared, so it's planned in turn). */
+  function planAll(rows, f) {
+    const stash = new Map(stashItems());
+    return rows.map((r, i) => {
+      const need = Math.max(0, +f[`need${i}`].value || 0), first = f[`item${i}`].value;
+      const tneed = Math.max(0, +f[`tneed${i}`].value || 0);
+      if (f[`fed${i}`].checked) return { r, need, tneed, takes: [], short: 0, ttakes: [], tshort: 0, skipped: true, fed: true };
+      if (first === '-') return { r, need, tneed, takes: [], short: 0, ttakes: [], tshort: 0, skipped: true };
+      const pk = D.planRations(need, first, r.items, stash, r.t.id);
+      const tr = D.planRations(tneed, '', r.items, stash, r.t.id, D.isTrainerFood);
+      return { r, need, tneed, ...pk, ttakes: tr.takes, tshort: tr.short };
     });
   }
 
@@ -391,45 +523,59 @@ export function mount(root, ctx, param = '') {
 
       <h3>The night</h3>
       <div class="two"><label>Hours of rest <input name="hours" type="number" min="0" max="24" value="8" inputmode="numeric"></label>
-        <label class="check" style="margin-top:1.8rem"><input type="checkbox" name="center"> At a Pokemon Center</label></div>
+        <label class="check" style="margin-top:1.8rem"><input type="checkbox" name="center"> At a Pokemon Center <span class="muted small">(also ticks "Fed" below)</span></label></div>
       <p class="muted small">Each hour heals 1 Health and removes one status condition (a fainted creature heals every 2 hours). A Pokemon Center heals everyone fully. Asleep and Frozen end, ${C.teraOn(camp) ? 'Tera Orbs recharge, ' : ''}and each trainer who rested loses 1 Fatigue.
         ⚠️ The rules don't say how many hours a Night's sleep is: 8 is a default, so change it if the table agrees on another.</p>
       ${night.length ? `<p class="small warn-text">${night.map(t => esc(t.name)).join(', ')} used the night as another Day: they don't rest, and gain 1 Fatigue. Their Pokemon still rest in their balls.</p>` : ''}
 
       <h3>Rations</h3>
-      <table class="items"><thead><tr><th>Trainer</th><th>Needs</th><th>Food from the bag</th></tr></thead><tbody>
+      <table class="items rations"><thead><tr><th>Trainer</th><th>Fed</th><th>Rations</th><th>Pokemon food</th><th>Pokemon food from the bag</th></tr></thead><tbody>
       ${rows.map((r, i) => `<tr><td>${esc(r.t.name)}<br><span class="muted small">${r.team.map(p => `${esc(pkName(p))} ${esc(D.sizeClassOf(p, dex.get(p.species)))}`).join(', ') || 'no team'}</span></td>
-        <td><input name="need${i}" type="number" min="0" value="${r.need}" class="pts" inputmode="numeric" aria-label="Rations needed"></td>
-        <td><select name="item${i}" aria-label="Food item"><option value="">Don't subtract</option>${[...r.items.keys()].map(k => `<option ${k === r.pick ? 'selected' : ''}>${esc(k)}</option>`).join('')}</select>
-          <span class="small have" data-i="${i}"></span></td></tr>`).join('') || '<tr><td colspan="3" class="muted">No trainers.</td></tr>'}</tbody></table>
-      <p class="muted small">Rules/12: 1 ration a day for a Pokemon that is Medium or smaller, 2 for Large, 3 for Huge or bigger. Team Pokemon only; the box is fed by the PC. Sizes come from the dex (TM Dex height in metres), or from the Size set on a Pokemon's sheet.</p>
+        <td><label class="check small"><input type="checkbox" name="fed${i}" class="fed" aria-label="${esc(r.t.name)} and their team are fed at a Pokemon Center or similar"> Fed</label></td>
+        <td><input name="tneed${i}" type="number" min="0" value="${r.tneed}" class="pts" inputmode="numeric" aria-label="Rations for ${esc(r.t.name)}"></td>
+        <td><input name="need${i}" type="number" min="0" value="${r.need}" class="pts" inputmode="numeric" aria-label="Pokemon food needed"></td>
+        <td><select name="item${i}" aria-label="Food item"><option value="">Pokemon food, most first</option>${[...r.items.keys()].filter(k => !D.isTrainerFood(k)).map(k => `<option ${k === r.pick ? 'selected' : ''}>${esc(k)}</option>`).join('')}<option value="-">Don't subtract</option></select>
+          <span class="small have" data-i="${i}"></span></td></tr>`).join('') || '<tr><td colspan="5" class="muted">No trainers.</td></tr>'}</tbody></table>
+      <p class="muted small">Rules/12: each trainer eats 1 Rations a day, from their bag and then the party stash. Each team Pokemon eats 1 Pokemon food a day if it is Medium or smaller, 2 if Large, 3 if Huge or bigger. Pokemon food comes from the picked item first, then the trainer's other Pokemon food, then Pokemon food in the party stash. Tick <strong>Fed</strong> for a trainer whose meals and team's meals are provided (a Pokemon Center or similar): nothing is subtracted for them. "Don't subtract" skips both the trainer's ration and their team's food. Sizes come from the TM Dex height in metres times the size roll (Pygmy ×0.75 … King ×1.75), or the Standard Pokedex's size, or the Size category set on a Pokemon's sheet.
+        ⚠️ Team Pokemon only (the box is fed by the PC): the rules don't say either way.</p>
 
       <h3>What happens next</h3>
       <ul class="small">${D.weekday(next) === 1 ? '<li>It\'s Monday: the weekly swarm roll (1d4, a 4 means a swarm somewhere in the region) is rolled and logged.</li>' : ''}
         <li>Asleep and Frozen end${C.teraOn(camp) ? ', Tera Orbs recharge, and "Terastallized this battle" is cleared' : ''}.</li>
         ${sync.discord?.on ? `<li>Discord: ${camp.isOwner ? 'the day-end message is posted with the webhook saved on this device.' : 'the campaign owner posts the message.'}</li>` : ''}
-        ${sync.legendkeeper?.on ? '<li>LegendKeeper: ⚠️ the app can\'t move the Today event itself yet. Move it, or run <code>day_end.py</code>, as before.</li>' : ''}</ul>
+        ${sync.legendkeeper?.on ? `<li>LegendKeeper: ${camp.isOwner ? `today's events go to the ${LK.EVENTS_LANE} lane, and Today moves to ${esc(D.shortDate(next))}.` : 'the campaign owner\'s device moves Today and adds the events.'}</li>` : ''}</ul>
+      ${sync.legendkeeper?.on && camp.isOwner ? `<p class="small muted lk-check"></p>${lkKeyField(false)}` : ''}
       ${sync.discord?.on && camp.isOwner ? `<details ${localStorage.getItem(WEBHOOK_KEY(camp.id)) ? '' : 'open'}><summary class="small">Discord webhook (kept on this device only)</summary>
         <label>Webhook URL <input name="webhook" type="password" autocomplete="off" value="${esc(localStorage.getItem(WEBHOOK_KEY(camp.id)) || '')}" placeholder="https://discord.com/api/webhooks/…"></label></details>` : ''}
       <div class="row end"><button type="button" class="cancel">Cancel</button><button class="primary">End the day</button></div></form>`);
     m.el.querySelector('.modal').classList.add('wide');
     const f = m.el.querySelector('form');
     m.el.querySelector('.cancel').onclick = m.close;
-    const showHave = () => rows.forEach((r, i) => {
-      const item = f[`item${i}`].value, need = +f[`need${i}`].value || 0, have = r.items.get(item) || 0;
+    const showHave = () => planAll(rows, f).forEach((pl, i) => {
       const el = f.querySelector(`.have[data-i="${i}"]`);
-      el.textContent = item ? `has ${have}${have < need ? `, ${need - have} short` : ''}` : (need ? 'no food subtracted' : '');
-      el.className = `small have ${item && have < need ? 'warn-text' : 'muted'}`;
+      const from = [...pl.ttakes, ...pl.takes].map(t => `${t.qty} ${t.item}${t.holder === 'stash' ? ' (stash)' : ''}`).join(', ');
+      const shorts = [pl.tshort && `${pl.tshort} Rations short`, pl.short && `${pl.short} Pokemon food short`].filter(Boolean).join(', ');
+      el.textContent = pl.fed ? 'fed: nothing subtracted' : pl.skipped ? (pl.need || pl.tneed ? 'nothing subtracted' : '')
+        : !pl.need && !pl.tneed ? '' : `takes ${from || 'nothing'}${shorts ? `: ${shorts}` : ''}`;
+      el.className = `small have ${!pl.skipped && (pl.short || pl.tshort) ? 'warn-text' : 'muted'}`;
+      for (const k of [`need${i}`, `tneed${i}`, `item${i}`]) f[k].disabled = !!pl.fed;
     });
+    f.center.addEventListener('change', () => { f.querySelectorAll('input.fed').forEach(c => { c.checked = f.center.checked; }); showHave(); });
     f.addEventListener('change', showHave); f.addEventListener('input', showHave);
     showHave();
+    if (sync.legendkeeper?.on && camp.isOwner) {
+      const check = () => lkDateCheck(f.querySelector('.lk-check'), async iso => { m.close(); await setDate(iso); toast(`The calendar now matches LegendKeeper: ${D.shortDate(iso)}.`); });
+      check();
+      f.lkkey.addEventListener('change', () => { saveLkKey(f); check(); });
+    }
     f.onsubmit = async e => {
       e.preventDefault();
       const btn = f.querySelector('button.primary'); btn.disabled = true;
       try {
         const opts = { hours: Math.max(0, Math.min(24, +f.hours.value || 0)), center: f.center.checked };
-        const rations = rows.map((r, i) => ({ t: r.t, item: f[`item${i}`].value, qty: Math.min(+f[`need${i}`].value || 0, r.items.get(f[`item${i}`].value) || 0), short: Math.max(0, (+f[`need${i}`].value || 0) - (r.items.get(f[`item${i}`].value) || 0)) }));
+        const rations = planAll(rows, f).filter(pl => !pl.skipped || pl.fed).map(pl => ({ t: pl.r.t, fed: !!pl.fed, takes: pl.takes, short: pl.short, ttakes: pl.ttakes, tshort: pl.tshort }));
         if (f.webhook) { const w = f.webhook.value.trim(); if (w) localStorage.setItem(WEBHOOK_KEY(camp.id), w); else localStorage.removeItem(WEBHOOK_KEY(camp.id)); }
+        saveLkKey(f);
         m.close();
         await endDay(iso, opts, rations);
       } catch (err) { console.error(err); toast(err.message || String(err), { error: true }); btn.disabled = false; }
@@ -473,11 +619,16 @@ export function mount(root, ctx, param = '') {
       else pending.push(t.id);
     }
     for (const r of rations) {
-      if (!r.item || !r.qty) continue;
-      const entry = { id: newId(), at: Date.now(), by: me, gameDate: iso, holder: r.t.id, item: r.item, qty: -r.qty, money: 0, reason: 'used', note: `Rations for ${D.shortDate(iso)}` };
-      await camp.put('ledger', entry);
-      ledgerIds.push(entry.id);
-      rationLog.push({ trainer: r.t.name, item: r.item, qty: r.qty, short: r.short });
+      if (r.fed) { rationLog.push({ trainer: r.t.name, item: '', qty: 0, short: 0, fed: true }); continue; }
+      for (const [tk, whose] of [...r.ttakes.map(x => [x, r.t.name]), ...r.takes.map(x => [x, `${r.t.name}'s team`])]) {
+        const entry = { id: newId(), at: Date.now(), by: me, gameDate: iso, holder: tk.holder, item: tk.item, qty: -tk.qty, money: 0, reason: 'used',
+          note: `Rations for ${D.shortDate(iso)}${tk.holder === 'stash' ? `: ${whose}` : ''}` };
+        await camp.put('ledger', entry);
+        ledgerIds.push(entry.id);
+        rationLog.push({ trainer: r.t.name, item: tk.item + (tk.holder === 'stash' ? ' (stash)' : ''), qty: tk.qty, short: 0 });
+      }
+      if (r.tshort) rationLog.push({ trainer: r.t.name, item: '', qty: 0, short: r.tshort, of: 'Rations' });
+      if (r.short) rationLog.push({ trainer: r.t.name, item: '', qty: 0, short: r.short, of: 'Pokemon food' });
     }
     // timed events of the new day
     let swarm = null;
@@ -499,16 +650,19 @@ export function mount(root, ctx, param = '') {
     state.sel = next; state.month = next.slice(0, 7);
     draw();
 
+    const lkMsg = await syncLK(iso);
     const msg = D.dayEndMessage(iso, { hemisphere: hemi(), careDue, swarm });
     const posted = await postDiscord(msg, iso);
     const short = rationLog.filter(r => r.short);
     const res = modal(`It's ${D.shortDate(next)}`, `<p>${esc(D.longDate(next))}, ${esc(D.season(next, hemi()))}.</p>
       <ul class="small">
         <li>${snapshot.length} sheet${snapshot.length === 1 ? '' : 's'} rested${pending.length ? `; rest waits for ${pending.map(id => esc(camp.get('trainers', id)?.name)).join(', ')} (their player applies it from the Calendar)` : ''}.</li>
-        ${rationLog.length ? `<li>Rations: ${rationLog.map(r => `${esc(r.trainer)} −${r.qty} ${esc(r.item)}`).join(', ')}.</li>` : '<li>No rations subtracted.</li>'}
-        ${short.length ? `<li class="warn-text">Short of food: ${short.map(r => `${esc(r.trainer)} (${r.short})`).join(', ')}.</li>` : ''}
+        ${rationLog.some(r => r.qty) ? `<li>Rations: ${rationLog.filter(r => r.qty).map(r => `${esc(r.trainer)} −${r.qty} ${esc(r.item)}`).join(', ')}.</li>` : '<li>No rations subtracted.</li>'}
+        ${short.length ? `<li class="warn-text">Short of food: ${short.map(shortText).join(', ')}.</li>` : ''}
+        ${rationLog.some(r => r.fed) ? `<li>Fed, no rations used: ${rationLog.filter(r => r.fed).map(r => esc(r.trainer)).join(', ')}.</li>` : ''}
         ${swarm !== null ? `<li><strong>Swarm roll: ${swarm}.</strong> ${swarm === 4 ? 'A swarm occurs somewhere in the region. Start it on the Region screen (a route\'s sheet → Start a swarm).' : 'No swarm this week.'}</li>` : ''}
         ${careDue.length ? `<li>Care Day available again: ${careDue.map(esc).join(', ')}.</li>` : ''}
+        ${lkMsg ? `<li class="${lkMsg.includes('not synced') ? 'warn-text' : ''}">${esc(lkMsg)}</li>` : ''}
         ${posted ? `<li>${esc(posted)}</li>` : ''}
       </ul>
       ${cfg().sync?.discord?.on && !posted?.startsWith('Posted') ? `<details><summary class="small">Day-end message to copy</summary><textarea rows="6" readonly>${esc(msg)}</textarea></details>` : ''}
@@ -549,7 +703,8 @@ export function mount(root, ctx, param = '') {
   async function undoEnd(iso) {
     const d = camp.get('days', iso);
     if (!d?.end || today() !== d.end.next) return;
-    const ok = await confirmBox('Undo the day end', `Move the calendar back to ${D.longDate(iso)} and undo the night's rest and rations? Rolls stay in the roll log${d.end.swarm !== null && d.end.swarm !== undefined ? ', including the swarm roll' : ''}.`, { yes: 'Undo it' });
+    const lkDone = d.end.lk?.synced || (d.end.lk?.eventIds || []).length;
+    const ok = await confirmBox('Undo the day end', `Move the calendar back to ${D.longDate(iso)} and undo the night's rest and rations? Rolls stay in the roll log${d.end.swarm !== null && d.end.swarm !== undefined ? ', including the swarm roll' : ''}.${lkDone ? ' In LegendKeeper, Today moves back and the day\'s events are removed.' : ''}${d.end.posted ? ' The Discord message stays posted: delete it there if it should go.' : ''}`, { yes: 'Undo it' });
     if (!ok) return;
     const skipped = [];
     const changed = [];
@@ -566,6 +721,7 @@ export function mount(root, ctx, param = '') {
       const e = camp.get('ledger', id);
       if (e && !camp.all('ledger').some(x => x.reverses === id)) await camp.put('ledger', { id: newId(), at: Date.now(), ...C.reversal(e, me) });
     }
+    const lkBack = await unsyncLK(d);
     const { end, ended, endedBy, endedAt, ...rest } = d;
     await camp.put('days', { ...rest, undoneEnds: [...(d.undoneEnds || []), { by: me, at: Date.now() }] }, `Undid the end of ${D.shortDate(iso)}`);
     await camp.put('meta', { id: 'calendar', current: iso }, `Calendar: ${D.shortDate(iso)}`);
@@ -573,16 +729,37 @@ export function mount(root, ctx, param = '') {
     state.sel = iso; state.month = iso.slice(0, 7);
     draw();
     toast([`Back to ${D.shortDate(iso)}.`, changed.length ? `Changed since the night, and put back anyway: ${changed.join(', ')}.` : '',
-      skipped.length ? `Only their player or the owner can undo: ${skipped.join(', ')}.` : ''].filter(Boolean).join(' '));
+      skipped.length ? `Only their player or the owner can undo: ${skipped.join(', ')}.` : '', lkBack].filter(Boolean).join(' '), { error: lkBack.includes("wasn't") });
   }
 
   function setDateDialog() {
+    const lk = lkOn() && camp.isOwner;
     const m = modal('Set the in-game date', `<form class="form"><label>Date <input type="date" name="d" value="${esc(today())}" required></label>
       <p class="muted small">This moves the calendar without ending any days: no rest, rations or timed events. Use End the day for normal play.</p>
+      ${lk ? `<p class="small muted lk-check"></p><label class="check"><input type="checkbox" name="movelk"> Also move Today in LegendKeeper to this date</label>${lkKeyField(false)}` : ''}
       <div class="row end"><button type="button" class="cancel">Cancel</button><button class="primary">Set</button></div></form>`);
     const f = m.el.querySelector('form');
     m.el.querySelector('.cancel').onclick = m.close;
-    f.onsubmit = async e => { e.preventDefault(); await setDate(f.d.value); m.close(); };
+    if (lk) {
+      const check = () => lkDateCheck(f.querySelector('.lk-check'), iso => { f.d.value = iso; f.movelk.checked = false; });
+      check();
+      f.lkkey.addEventListener('change', () => { saveLkKey(f); check(); });
+    }
+    f.onsubmit = async e => {
+      e.preventDefault();
+      if (lk) saveLkKey(f);
+      const iso = f.d.value;
+      m.close();
+      await setDate(iso);
+      if (lk && f.movelk.checked) {
+        try {
+          if (!lkKey()) throw new Error('no API key on this device');
+          const c = await LK.connect(lkKey(), cfg().sync.legendkeeper);
+          await LK.moveToday(c, iso);
+          toast(`Set to ${D.shortDate(iso)}, and Today moved in LegendKeeper.`);
+        } catch (err) { toast(`Set to ${D.shortDate(iso)}, but LegendKeeper wasn't moved: ${err.message || err}`, { error: true }); }
+      }
+    };
   }
   async function setDate(iso) {
     if (!iso) return;
@@ -604,9 +781,10 @@ export function mount(root, ctx, param = '') {
         const d = new Date(Date.UTC(y, m - 1 + (b.matches('.prev-month') ? -1 : 1), 1));
         state.month = D.isoOf(d).slice(0, 7); draw();
       } else if (b.matches('.to-today')) selectDay(today());
-      else if (b.matches('.end-day')) endDialog();
+      else if (b.matches('.end-day')) { await dexReady; endDialog(); }
       else if (b.matches('.set-date')) setDateDialog();
       else if (b.matches('.undo-end')) await undoEnd(b.dataset.d);
+      else if (b.matches('.lk-sync')) await lkSyncNow();
       else if (b.matches('.apply-rest')) await applyPendingRest(b.dataset.d, b.dataset.t);
       else if (b.matches('.spend')) spendDialog(camp.get('trainers', b.dataset.t));
       else if (b.matches('.battle-exp')) battleDialog(camp.get('trainers', b.dataset.t));

@@ -87,6 +87,7 @@ Node isn't installed on this PC, so the Firebase CLI isn't available. GitHub Pag
 | `js/region.js` | Region builder rules: the campaign's dex, wild Pokemon markers and checks, region import |
 | `js/characters.js` | Character rules: trainer and Pokemon stats, Health, EXP, natures, generation rolls, archetype checks, the inventory ledger |
 | `js/days.js` | Calendar and day rules: dates and seasons, day types, Training and Care Days, Battle EXP, rest, rations, Fatigue, evolution checks, the day-end message |
+| `js/legendkeeper.js` | LegendKeeper calendar sync: finds the calendar, reads and moves Today, adds and removes day events |
 | `js/views/*.js` | One file per screen |
 | `tools/build_data.py` | Turns `Rules/Data/*.md` tables into `App-Import/rules-data.json` |
 | `tools/build_region.py` | Builds the Tasmere region import (`App-Import/tasmere-region.json`) |
@@ -96,10 +97,21 @@ Node isn't installed on this PC, so the Firebase CLI isn't available. GitHub Pag
 
 ## The calendar and ending a day
 
-The in-game date is kept in the campaign (`meta/calendar`), so any player can end a day. **End the day** on the Calendar screen rests everyone overnight, subtracts rations from each trainer's bag, recharges Tera Orbs (in campaigns with Terastallization turned on), ends Asleep and Frozen, moves the date on, and rolls the weekly swarm die on Mondays. The latest day end can be undone from the Calendar screen.
+The in-game date is kept in the campaign (`meta/calendar`), so any player can end a day. **End the day** on the Calendar screen rests everyone overnight, subtracts rations (each trainer's Pokemon food, then the party stash's), recharges Tera Orbs (in campaigns with Terastallization turned on), ends Asleep and Frozen, moves the date on, and rolls the weekly swarm die on Mondays. The latest day end can be undone from the Calendar screen.
 
 Only a sheet's player and the campaign owner can change it. When a player ends the day, the rest for other players' trainers waits on the Calendar screen until their player (or the owner) applies it.
 
 **Discord:** with Discord sync turned on for a campaign, the owner pastes the channel's webhook URL into the End the day dialog once. It's saved in that browser only, never in the campaign. The app then posts the day-end message itself. On other devices, the message is shown to copy.
 
-**LegendKeeper:** the app doesn't move the Today event yet. Keep moving it by hand or with `Tasmere/Day-End/day_end.py`.
+**LegendKeeper:** turn it on in the campaign's **Options** (or the Sync step of New campaign), and give the calendar's name (for the Wednesday game, `Campaign Calendar`). Give the world or folder it's in (`Pokemon (Wed)`) only if more than one resource has that name. The calendar is a LegendKeeper timeline with a **Current Date** lane holding one event named **Today**, and an **Events** lane. The owner pastes a LegendKeeper API key (Project Settings → Developers → API Keys) into the End the day dialog once. Like the webhook, it's saved in that browser only.
+
+With the key on the owner's device:
+
+- **End the day** first checks the app's date against Today in LegendKeeper, and offers to switch to LegendKeeper's date if they differ.
+- After the day ends, the day's events go to the Events lane on the day that ended, and Today moves to the new day. The app then reads Today back to check it moved. After that, the Discord message is posted.
+- **Undo that day end** removes those events and moves Today back. A Discord post can't be undone, so delete it in Discord if it should go.
+- **Set the date** can move Today too.
+
+If a player ends the day, or the sync fails, the owner's Calendar shows "LegendKeeper isn't synced" with **Sync now**. A retry doesn't add the events twice.
+
+LegendKeeper's API won't let a browser edit an event (it blocks PATCH from web pages, and refuses PUT on events). So the app moves Today by adding a new Today event, then deleting the old one. Today gets a new event id each time, and anything that finds it should look it up by name in the Current Date lane. The day's events are added without links to LegendKeeper pages; add a link by hand where one matters. Players can see both lanes, so keep NPC plans and encounters out of a day's events.

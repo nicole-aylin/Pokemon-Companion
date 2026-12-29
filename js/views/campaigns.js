@@ -203,13 +203,25 @@ export function mount(root, ctx) {
         };
       }
       else if (b.classList.contains('options')) {
+        const lk = c.config?.sync?.legendkeeper || {}, dc = c.config?.sync?.discord || {};
         const m = modal('Campaign options', `<form class="form">
           <label class="check"><input type="checkbox" name="tera" ${c.config?.tera === true ? 'checked' : ''}> Terastallization</label>
           <p class="muted small">Off by default. When it's on, trainers have Tera Orbs and Pokemon have Tera Types (Rules/07). Turning it off hides them; nothing is deleted.</p>
+          <h3>Sync</h3>
+          <label class="check"><input type="checkbox" name="lk" ${lk.on ? 'checked' : ''}> Sync days to LegendKeeper</label>
+          <div class="indent two"><label>World or folder <input name="lkworld" value="${esc(lk.world || '')}" placeholder="e.g. Pokemon (Wed)"></label>
+            <label>Calendar <input name="lkcal" value="${esc(lk.calendar || '')}" placeholder="e.g. Campaign Calendar"></label></div>
+          <p class="muted small">The calendar is a LegendKeeper timeline with a "Current Date" lane holding a Today event, and an "Events" lane. The world (the folder it's in) is only needed if more than one resource has that name. The API key is entered in End the day, and stays on your device.</p>
+          <label class="check"><input type="checkbox" name="dc" ${dc.on ? 'checked' : ''}> Post the day-end message to Discord</label>
+          <div class="indent"><label>Channel <input name="dcchan" value="${esc(dc.channel || '')}" placeholder="Channel name (a reminder; the webhook decides)"></label></div>
           <div class="row end"><button class="primary">Save</button></div></form>`);
         m.el.querySelector('form').onsubmit = async ev => {
           ev.preventDefault();
-          await ctx.backend.updateCampaign(c.id, { config: { ...(c.config || {}), tera: new FormData(ev.target).has('tera') } });
+          const f = new FormData(ev.target), v = k => String(f.get(k) || '').trim();
+          const sync = { ...(c.config?.sync || {}),
+            legendkeeper: { ...lk, on: f.has('lk'), world: v('lkworld'), calendar: v('lkcal') },
+            discord: { ...dc, on: f.has('dc'), channel: v('dcchan') } };
+          await ctx.backend.updateCampaign(c.id, { config: { ...(c.config || {}), tera: f.has('tera'), sync } });
           m.close();
         };
       }

@@ -15,6 +15,7 @@
     --adv: #78c487; --dis: #e07a73; --boom: #f0b04a; --top: #0f131a; }
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 body { margin: 0; min-height: 100vh; padding-bottom: calc(64px + env(safe-area-inset-bottom)); }
 h1 { font-size: 1.35rem; margin: 0 0 .75rem; }
 h2 { font-size: 1.1rem; margin: 0 0 .5rem; }
@@ -290,3 +291,54 @@ details summary { cursor: pointer; }
   table.stats .stepper button { min-width: 28px; min-height: 32px; }
   table.stats select { min-width: 4.2rem; padding-left: .3rem; padding-right: 1.2rem; }
 }
+
+.gsi-slot { display: flex; justify-content: center; min-height: 44px; margin-top: .5rem; }
+
+/* navigation scrolls sideways on narrow phones, now that there are nine screens */
+@media (max-width: 719px) {
+  #nav { overflow-x: auto; scrollbar-width: none; }
+  #nav::-webkit-scrollbar { display: none; }
+  #nav a { flex: 1 0 4.1rem; }
+}
+
+/* calendar */
+.cal-head h1 { margin: .1rem 0; }
+.cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: .25rem; margin-top: .6rem; }
+.cal-wd { text-align: center; font-size: .75rem; color: var(--muted); }
+.cal-cell { min-height: 3.1rem; padding: .2rem; display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: .15rem; border-radius: 8px; font-variant-numeric: tabular-nums; }
+.cal-cell.pad { border: 0; }
+.cal-cell.future { opacity: .55; }
+.cal-cell.ended { background: var(--bg); }
+.cal-cell.today { border: 2px solid var(--accent); font-weight: 700; }
+.cal-cell.sel { background: var(--accent-soft); }
+.cal-cell .dots { display: flex; flex-wrap: wrap; gap: 2px; justify-content: center; }
+i.dot { display: inline-block; width: .45rem; height: .45rem; border-radius: 50%; background: var(--muted); }
+i.dot.d-event { background: var(--warn); }
+i.dot.d-activity { background: var(--ok); }
+i.dot.d-note { background: #7a52a8; }
+i.dot.d-bag { background: var(--boom); }
+i.dot.d-roll { background: var(--line); border: 1px solid var(--muted); }
+.cal-key i.dot { margin-left: .4rem; }
+.day-card h3 { font-size: 1rem; margin: 1.1rem 0 .35rem; }
+.day-card h3 a { font-weight: 400; margin-left: .4rem; }
+.day-list li { padding: .25rem 0; }
+.day-list .icon { font-size: 1.1rem; min-height: 28px; min-width: 28px; }
+.day-card form.row { margin-top: .3rem; }
+.spent > li { padding: .5rem 0; border-top: 1px solid var(--line); }
+.spent > li:first-child { border-top: 0; }
+.spent .act { gap: .3rem; padding: .2rem 0; }
+.pick-list li { padding: .15rem 0; }
+.end-form table input.pts { width: 4rem !important; }
+.end-form table select { width: 100%; }
+
+/* notes */
+.md h3, .md h4, .md h5 { margin: 1rem 0 .4rem; }
+.md blockquote { margin: .5rem 0; padding: .3rem .8rem; border-left: 3px solid var(--line); color: var(--muted); }
+.md ul, .md ol { padding-left: 1.4rem; }
+.md code { background: var(--bg); padding: 0 .25rem; border-radius: 4px; }
+.note-list .row-btn .sub { width: 100%; }
+.links li { padding: .2rem 0; gap: .5rem; }
+.add-link select, .add-link input { flex: 1 1 10rem; width: auto; }
+.add-link select.link-kind { flex: 0 1 8rem; }
+details.preview { margin: -.4rem 0 .8rem; }
+.preview-body { border: 1px dashed var(--line); border-radius: 8px; padding: .2rem .8rem; margin-top: .3rem; }

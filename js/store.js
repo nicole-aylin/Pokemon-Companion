@@ -10,21 +10,28 @@
 //
 // Collections named gm_<something> are owner-only (firestore.rules). Players never load them, and
 // changes to them are recorded in gm_history, so a GM note never shows up in the shared history.
+//
+// Collections named private_<email> belong to one player (private notes); the owner can read them
+// too. Changes to one are recorded in that same collection, as entries marked `_h`, so a private
+// note never shows up in the shared history either.
 import { newId } from './backend.js';
 
 // Shared with every member of the campaign
 // rules: the rules data (dex, moves, items...), loaded by the owner; players can read it, not change it
 // trainers, pokemon: character sheets (each carries an `owner` email; only that player and the
 // campaign owner may change it). ledger: the inventory ledger, append-only.
+// days, activities: the calendar's days and what each trainer spent them on (features 4 and 31)
 export const SHARED = ['rolls', 'history', 'notes', 'rules', 'regions', 'biomes', 'locations', 'swarms', 'meta',
-  'trainers', 'pokemon', 'ledger'];
+  'trainers', 'pokemon', 'ledger', 'days', 'activities'];
 // Owner only: hidden places, GM notes on places, and the history of changes to those
 export const GM_ONLY = ['gm_history', 'gm_locations', 'gm_notes'];
 export const COLLECTIONS = [...SHARED, ...GM_ONLY];
 const UNTRACKED = new Set(['rolls', 'history', 'gm_history', 'rules', 'ledger']);   // not recorded change by change
 // What "Copy setup" copies into a new campaign: the world, not the play
 export const SETUP_COLLECTIONS = ['rules', 'regions', 'biomes', 'locations', 'meta', 'gm_locations', 'gm_notes'];
-export const historyCollFor = coll => (coll.startsWith('gm_') ? 'gm_history' : 'history');
+export const privateColl = email => `private_${String(email || '').toLowerCase()}`;
+export const isPrivateColl = coll => coll.startsWith('private_');
+export const historyCollFor = coll => (coll.startsWith('gm_') ? 'gm_history' : isPrivateColl(coll) ? coll : 'history');
 const HISTORY_MERGE_MS = 10000;
 
 // a time that always goes up, so entries made in the same millisecond still sort in order
@@ -39,7 +46,7 @@ export class Campaign {
     this.backend = backend;
     this.record = record;
     this.id = record.id;
-    this.data = new Map(COLLECTIONS.map(c => [c, new Map()]));
+    this.data = new Map([...COLLECTIONS, ...this.privateColls].map(c => [c, new Map()]));
     this.listeners = new Set();
     this.unsubs = [];
     this.pendingHistory = new Map(); // `${coll}/${docId}` -> { entry, timer }
@@ -49,8 +56,21 @@ export class Campaign {
   get me() { return this.backend.me; }
   get isOwner() { return this.record.ownerEmail === this.me.email; }
 
+  /** Private collections this person can read: their own, and every member's for the owner. */
+  get privateColls() {
+    const mine = privateColl(this.me.email);
+    if (this.record.ownerEmail !== this.me.email) return [mine];
+    return [...new Set([mine, ...(this.record.members || []).map(privateColl)])];
+  }
+
   /** The collections this person can read: players don't load the owner-only ones. */
-  get readable() { return this.isOwner ? COLLECTIONS : SHARED; }
+  get readable() { return [...(this.isOwner ? COLLECTIONS : SHARED), ...this.privateColls]; }
+
+  /** The in-game date (ISO): the shared calendar, else the campaign's start date. */
+  today() {
+    const cal = this.get('meta', 'calendar');
+    return cal?.current || this.record.config?.calendar?.current || this.record.config?.calendar?.start || '';
+  }
 
   open() {
     for (const c of this.readable) {
@@ -119,7 +139,7 @@ export class Campaign {
       return;
     }
     if (p) this.flushHistory(key);
-    const entry = { id: newId(), coll, docId, before: clone(before), after: clone(after), by: this.me.email, at: stamp(), label, ...extra };
+    const entry = { id: newId(), coll, docId, before: clone(before), after: clone(after), by: this.me.email, at: stamp(), label, _h: true, gameDate: this.today(), ...extra };
     // show it at once; it is saved when the merge window closes
     const hc = historyCollFor(coll);
     this.data.get(hc).set(entry.id, entry);
@@ -150,7 +170,7 @@ export class Campaign {
     await this.backend.setMany(this.id, coll, list);
     if (label && (!UNTRACKED.has(coll) || coll === 'rules')) {
       const entry = { id: newId(), coll, docId: null, before: null, after: null, bulk: list.length,
-        by: this.me.email, at: stamp(), label };
+        by: this.me.email, at: stamp(), label, _h: true };
       const hc = historyCollFor(coll);
       this.data.get(hc).set(entry.id, entry);
       this.emit(hc);
@@ -165,7 +185,7 @@ export class Campaign {
     this.emit(coll);
     for (const id of ids) await this.backend.remove(this.id, coll, id);
     if (label && !UNTRACKED.has(coll)) {
-      const entry = { id: newId(), coll, docId: null, before: null, after: null, bulk: ids.length, by: this.me.email, at: stamp(), label };
+      const entry = { id: newId(), coll, docId: null, before: null, after: null, bulk: ids.length, by: this.me.email, at: stamp(), label, _h: true };
       const hc = historyCollFor(coll);
       this.data.get(hc).set(entry.id, entry); this.emit(hc);
       await this.backend.set(this.id, hc, entry.id, entry);
@@ -184,6 +204,7 @@ export class Campaign {
   historyEntries() {
     const all = this.all('history');
     if (this.isOwner) all.push(...this.all('gm_history'));
+    for (const c of this.privateColls) all.push(...this.all(c).filter(d => d._h));
     return all.sort((a, b) => b.at - a.at);
   }
 
@@ -217,7 +238,7 @@ export class Campaign {
 
   // ------------------------------------------------------------ rolls (append-only)
   async addRoll(roll) {
-    const r = { ...clone(roll), id: newId(), by: this.me.email, byName: this.me.name, at: stamp() };
+    const r = { gameDate: this.today(), ...clone(roll), id: newId(), by: this.me.email, byName: this.me.name, at: stamp() };
     this.data.get('rolls').set(r.id, r);
     this.emit('rolls');
     await this.backend.set(this.id, 'rolls', r.id, r);
@@ -253,7 +274,7 @@ export async function importCollections(backend, cid, backup, onProgress) {
   const total = Object.values(cols).reduce((n, list) => n + list.length, 0);
   let done = 0;
   for (const [c, list] of Object.entries(cols)) {
-    if (!COLLECTIONS.includes(c)) continue;
+    if (!COLLECTIONS.includes(c) && !isPrivateColl(c)) continue;
     await backend.setMany(cid, c, list.map(d => ({ ...d, id: d.id || newId() })));
     done += list.length;
     onProgress?.(done, total);

@@ -5,13 +5,14 @@ import { describe } from '../store.js';
 
 export function mount(root, ctx) {
   const camp = ctx.campaign;
-  const state = { who: 'all', coll: 'all' };
+  const state = { who: 'all', coll: 'all', day: '' };
 
   root.innerHTML = `
     <section class="card">
       <header class="row wrap"><h1>History</h1><span class="spacer"></span>
         <select class="who" aria-label="Whose changes"></select>
         <select class="coll" aria-label="What changed"></select>
+        <input type="date" class="day" aria-label="In-game day" title="Only changes made on this in-game day" style="width:auto">
       </header>
       <p class="muted small">Every change to this campaign, newest first. Undo puts back what was there before, and is recorded here too. Rolls are in the roll log and can't be undone.</p>
       <ol class="plain entries"></ol>
@@ -31,12 +32,12 @@ export function mount(root, ctx) {
     const entries = camp.historyEntries();
     const undone = new Set(entries.filter(e => e.undoOf).map(e => e.undoOf));
     const list = entries
-      .filter(e => (state.who === 'all' || e.by === state.who) && (state.coll === 'all' || e.coll === state.coll))
+      .filter(e => (state.who === 'all' || e.by === state.who) && (state.coll === 'all' || e.coll === state.coll) && (!state.day || e.gameDate === state.day))
       .slice(0, 300);
     $('.entries').innerHTML = list.map(e => `
       <li class="entry ${undone.has(e.id) ? 'undone' : ''}">
-        <div><strong>${esc(e.label || describe(e))}</strong> <span class="muted small">${esc(e.coll)}</span>${e.coll.startsWith('gm_') ? ' <span class="badge">GM only</span>' : ''}${e.bulk ? ` <span class="badge muted">${e.bulk} records</span>` : ''}</div>
-        <div class="muted small">${esc(e.by)} · ${esc(when(e.at))}${undone.has(e.id) ? ' · undone' : ''}</div>
+        <div><strong>${esc(e.label || describe(e))}</strong> <span class="muted small">${esc(e.coll.startsWith('private_') ? 'private note' : e.coll)}</span>${e.coll.startsWith('gm_') ? ' <span class="badge">GM only</span>' : ''}${e.coll.startsWith('private_') ? ' <span class="badge">Private</span>' : ''}${e.bulk ? ` <span class="badge muted">${e.bulk} records</span>` : ''}</div>
+        <div class="muted small">${esc(e.by)} · ${esc(when(e.at))}${e.gameDate ? ` · in game ${esc(e.gameDate)}` : ''}${undone.has(e.id) ? ' · undone' : ''}</div>
         ${changes(e)}
         ${camp.canUndo(e) && !undone.has(e.id) ? `<button class="undo" data-id="${esc(e.id)}">Undo</button>` : ''}
       </li>`).join('') || '<li class="muted">No changes yet.</li>';
@@ -54,7 +55,7 @@ export function mount(root, ctx) {
   root.addEventListener('click', async ev => {
     const b = ev.target.closest('.undo');
     if (!b) return;
-    const entry = camp.get('history', b.dataset.id) || camp.get('gm_history', b.dataset.id);
+    const entry = camp.historyEntries().find(x => x.id === b.dataset.id);
     try {
       let res = await camp.undo(entry);
       if (res === 'conflict') {
@@ -67,7 +68,8 @@ export function mount(root, ctx) {
   });
   $('.who').addEventListener('change', e => { state.who = e.target.value; render(); });
   $('.coll').addEventListener('change', e => { state.coll = e.target.value; render(); });
+  $('.day').addEventListener('change', e => { state.day = e.target.value; render(); });
 
   render();
-  return { update: coll => { if (coll === 'history' || coll === 'gm_history') render(); } };
+  return { update: coll => { if (coll === 'history' || coll === 'gm_history' || coll.startsWith('private_')) render(); } };
 }

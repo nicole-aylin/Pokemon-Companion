@@ -16,7 +16,7 @@
 // A campaign record holds: id, name, region, setting, game, ownerEmail, members (lower-case emails,
 // owner included), archived, created. Inside a campaign every document is stored as one JSON
 // string (Firestore can't hold arrays of arrays), with `by` and `updated` beside it.
-import { FIREBASE_CONFIG } from './firebase-config.js';
+import { FIREBASE_CONFIG, GOOGLE_CLIENT_ID } from './firebase-config.js';
 
 // On this computer (localhost), adding ?local to the address runs this-browser-only mode even when
 // Firebase is set up: for testing without signing in. It does nothing on the hosted app.
@@ -138,6 +138,46 @@ function gate(message, { button = true, error = false } = {}) {
   return el;
 }
 
+// Google's own sign-in button (Google Identity Services). Its window talks straight back to this
+// page, so it works on any host listed in the client ID's Authorized JavaScript origins. The Google
+// token it returns signs in to Firebase with signInWithCredential: no firebaseapp.com hand-over.
+function loadScript(src) {
+  return new Promise((resolve, reject) => {
+    if (document.querySelector(`script[src="${src}"]`)) { resolve(); return; }
+    const sc = Object.assign(document.createElement('script'), { src, async: true });
+    sc.onload = resolve; sc.onerror = () => reject(new Error(`Couldn't load ${src}`));
+    document.head.append(sc);
+  });
+}
+
+async function googleButton(el, Au, auth, signinError) {
+  const old = el.querySelector('.signin-btn');
+  old.hidden = true;
+  let slot = el.querySelector('.gsi-slot');
+  if (!slot) { slot = Object.assign(document.createElement('div'), { className: 'gsi-slot' }); old.after(slot); }
+  try {
+    await loadScript('https://accounts.google.com/gsi/client');
+  } catch (e) {
+    console.error(e);
+    gate("Couldn't load Google's sign-in button from accounts.google.com. Check the internet connection, or allow that site in your ad blocker, then reload.", { button: false, error: true });
+    return;
+  }
+  google.accounts.id.initialize({
+    client_id: GOOGLE_CLIENT_ID,
+    auto_select: false,
+    cancel_on_tap_outside: true,
+    callback: async resp => {
+      gate('Signing in…', { button: false });
+      slot.hidden = true;
+      try { await Au.signInWithCredential(auth, Au.GoogleAuthProvider.credential(resp.credential)); }
+      catch (e) { console.error(e); gate(signinError(e), { button: false, error: true }); slot.hidden = false; }
+    },
+  });
+  slot.hidden = false;
+  slot.innerHTML = '';
+  google.accounts.id.renderButton(slot, { type: 'standard', theme: 'filled_blue', size: 'large', text: 'signin_with', shape: 'pill' });
+}
+
 async function firebaseBackend() {
   gate('Connecting…', { button: false });
   // never sit on "Connecting…" without saying why
@@ -168,6 +208,8 @@ async function firebaseBackend() {
     'auth/network-request-failed': "Couldn't reach Google. Check the internet connection and try again.",
     'auth/operation-not-allowed': 'Google sign-in is turned off for this Firebase project. Turn it on under Authentication → Sign-in method.',
     'auth/internal-error': 'Sign-in hit a problem inside Firebase. Try again; if it keeps happening, try another browser.',
+    'auth/invalid-credential': "Firebase didn't accept the Google sign-in. Check that GOOGLE_CLIENT_ID in js/firebase-config.js is this Firebase project's Web client ID.",
+    'auth/invalid-idp-response': "Firebase didn't accept the Google sign-in. Check that GOOGLE_CLIENT_ID in js/firebase-config.js is this Firebase project's Web client ID.",
   };
   const signinError = e => SIGNIN_ERRORS[e?.code] || `Sign-in failed: ${e?.message || e}${e?.code ? ` (${e.code})` : ''}`;
   // No getRedirectResult(): the app doesn't use redirect sign-in, and in browsers that block
@@ -178,6 +220,7 @@ async function firebaseBackend() {
       clearTimeout(slow);
       if (u) { resolve(u); return; }
       const el = gate('Sign in with your Google account to open your campaigns.');
+      if (GOOGLE_CLIENT_ID) { googleButton(el, Au, auth, signinError); return; }
       el.querySelector('.signin-btn').onclick = async () => {
         const btn = el.querySelector('.signin-btn');
         btn.disabled = true;
@@ -206,7 +249,7 @@ async function firebaseBackend() {
 
   const backend = {
     kind: 'firebase', status: 'synced', me,
-    signOut: async () => { await Au.signOut(auth); location.reload(); },
+    signOut: async () => { try { window.google?.accounts.id.disableAutoSelect(); } catch {} await Au.signOut(auth); location.reload(); },
     watchCampaigns(cb) {
       const q = Fs.query(Fs.collection(fs, 'campaigns'), Fs.where('members', 'array-contains', email));
       return Fs.onSnapshot(q, { includeMetadataChanges: true }, snap => {

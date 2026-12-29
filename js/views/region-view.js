@@ -9,7 +9,7 @@ import {
   KINDS, GROUPS, COLUMNS, emptyLists, loadDex, checkSlot, effectiveLists, findPlace, placeName,
 } from '../region.js';
 
-export function mount(root, ctx) {
+export function mount(root, ctx, param = '') {
   const camp = ctx.campaign;
   const owner = camp.isOwner;
   const setting = camp.record.config?.dex || (camp.record.setting === 'standard' ? 'standard' : 'tasmere');
@@ -519,6 +519,8 @@ export function mount(root, ctx) {
   loadNames();
 
   render();
+  // #region/<place id>: open that place's sheet (used by links from notes)
+  if (param && findPlace(camp, param)) sheet('place', param);
   const watched = new Set(['regions', 'biomes', 'locations', 'gm_locations', 'gm_notes', 'swarms', 'meta']);
   return {
     update(coll) {

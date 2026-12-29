@@ -6,7 +6,7 @@ import { load, search, FILTERS, NoRulesError, saveRulesFile } from '../rules.js'
 
 const PLURAL = { Pokemon: 'Pokemon', Ability: 'Abilities' };
 
-export function mount(root, ctx) {
+export function mount(root, ctx, param = '') {
   const camp = ctx.campaign;
   const cfg = camp?.record.config || {};
   const setting = cfg.dex || (camp?.record.setting === 'standard' ? 'standard' : camp ? 'tasmere' : null);
@@ -95,6 +95,8 @@ export function mount(root, ctx) {
     catch (err) { toast(err instanceof SyntaxError ? "That file isn't valid JSON." : err.message, { error: true }); noRules(); }
   });
 
+  // #lookup/<name>: open with that search (used by links from notes)
+  if (param) { state.q = decodeURIComponent(param); $('.q').value = state.q; }
   refresh();
   $('.q').focus();
   return { update: coll => { if (coll === 'rules') refresh(); } };

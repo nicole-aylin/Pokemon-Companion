@@ -51,6 +51,9 @@ The Huonwood–Laurelbourne ferry that `build_region_map.py` draws is left out, 
 4. In **Firestore → Rules**, paste the whole of `app/firestore.rules` and click **Publish**. Do this again whenever `firestore.rules` changes.
 5. In **Project settings → Your apps**, add a **Web app**. You don't need Firebase Hosting. Copy the `firebaseConfig` values into `app/js/firebase-config.js`. Paste only the values between the braces, and keep the file's `export const FIREBASE_CONFIG =` line: the app can't read the console's `const firebaseConfig =` form.
 6. In **Authentication → Settings → Authorized domains**, add the domain the app will be hosted on (for example `yourname.github.io`). `localhost` is already listed.
+7. Set up Google's sign-in button. Firebase's own sign-in pop-up breaks in many browsers when the app isn't hosted on Firebase (the pop-up closes and nothing happens), so the app uses Google's button instead:
+   - In **Authentication → Sign-in method → Google**, open **Web SDK configuration** and copy the **Web client ID** (it ends in `.apps.googleusercontent.com`). Paste it into `GOOGLE_CLIENT_ID` in `app/js/firebase-config.js`.
+   - In the Google Cloud console (https://console.cloud.google.com, same project), go to **APIs & Services → Credentials** and open that client ("Web client (auto created by Google Service)"). Under **Authorized JavaScript origins**, add every address the app runs on: `https://yourname.github.io`, and `http://localhost:8765` and `http://localhost` for testing. Click **Save**. It can take a few minutes to start working.
 
 The config values aren't secret: anyone can see them in a web page. Access is controlled by sign-in and the rules:
 
@@ -83,9 +86,20 @@ Node isn't installed on this PC, so the Firebase CLI isn't available. GitHub Pag
 | `js/rules.js` | Loads the rules data into a campaign, and searches it |
 | `js/region.js` | Region builder rules: the campaign's dex, wild Pokemon markers and checks, region import |
 | `js/characters.js` | Character rules: trainer and Pokemon stats, Health, EXP, natures, generation rolls, archetype checks, the inventory ledger |
+| `js/days.js` | Calendar and day rules: dates and seasons, day types, Training and Care Days, Battle EXP, rest, rations, Fatigue, evolution checks, the day-end message |
 | `js/views/*.js` | One file per screen |
 | `tools/build_data.py` | Turns `Rules/Data/*.md` tables into `App-Import/rules-data.json` |
 | `tools/build_region.py` | Builds the Tasmere region import (`App-Import/tasmere-region.json`) |
 | `tools/serve.py` | Local test server |
 | `test/dice.html` | Dice tests: open http://127.0.0.1:8765/test/dice.html |
 | `firestore.rules` | Firestore security rules to paste into the console |
+
+## The calendar and ending a day
+
+The in-game date is kept in the campaign (`meta/calendar`), so any player can end a day. **End the day** on the Calendar screen rests everyone overnight, subtracts rations from each trainer's bag, recharges Tera Orbs, ends Asleep and Frozen, moves the date on, and rolls the weekly swarm die on Mondays. The latest day end can be undone from the Calendar screen.
+
+Only a sheet's player and the campaign owner can change it. When a player ends the day, the rest for other players' trainers waits on the Calendar screen until their player (or the owner) applies it.
+
+**Discord:** with Discord sync turned on for a campaign, the owner pastes the channel's webhook URL into the End the day dialog once. It's saved in that browser only, never in the campaign. The app then posts the day-end message itself. On other devices, the message is shown to copy.
+
+**LegendKeeper:** the app doesn't move the Today event yet. Keep moving it by hand or with `Tasmere/Day-End/day_end.py`.

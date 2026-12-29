@@ -13,6 +13,7 @@ import { newId } from '../backend.js';
 import { roll, formatResult } from '../dice.js';
 import { load as loadRules } from '../rules.js';
 import * as C from '../characters.js';
+import * as D from '../days.js';
 
 const TABS = [['sheet', 'Trainer'], ['pokemon', 'Pokemon'], ['bag', 'Bag'], ['progress', 'Progress'], ['dex', 'Pokedex']];
 
@@ -195,11 +196,13 @@ export function mount(root, ctx, param) {
     </section>
 
     <section class="card">
-      <h2>Honour, Fame and Tera Orb</h2>
+      <h2>Honour, Fame, Tera Orb and Fatigue</h2>
       <div class="row wrap">${step('honour', +t.honour || 0, edit, { min: 0, label: 'Honour' })}
         <span class="muted small">Spend 1 to reroll one of your own dice (not an Advantage die).</span></div>
       ${fameEditor(t, edit)}
       <label class="check"><input type="checkbox" data-f="teraOrb" data-t="bool" ${t.teraOrb !== false ? 'checked' : ''} ${dis(edit)}> Tera Orb charged <span class="muted small">(recharges overnight)</span></label>
+      <div class="row wrap">${step('fatigue', +t.fatigue || 0, edit, { min: 0, label: 'Fatigue' })}
+        <span class="muted small">Each level is −1 Training Limit (now ${D.effectiveTL(t)}). Using a night as a Day adds one; a full Night removes one.${D.exhausted(t) ? ' <strong class="neg">Exhausted</strong> until a Night.' : ''}</span></div>
     </section>
 
     <section class="card">
@@ -260,7 +263,7 @@ export function mount(root, ctx, param) {
       const max = C.pokemonMaxHealth(p), hp = p.health ?? max, ei = C.expInfo(p);
       return `<li class="card pk-row"><button class="open-pk row-btn" data-id="${esc(p.id)}">
         <span class="name">${esc(p.nickname || p.species || 'Unnamed')}${p.nickname && p.species ? ` <span class="muted small">${esc(p.species)}</span>` : ''}${p.shiny ? ' ✦' : ''}</span>
-        <span class="small">${(p.types || []).map(ty => `<span class="badge type">${esc(ty)}</span>`).join(' ')} Rank ${+p.rank || 1}${ei.canRankUp ? ' <span class="badge safe">Can Rank up</span>' : ''}</span>
+        <span class="small">${(p.types || []).map(ty => `<span class="badge type">${esc(ty)}</span>`).join(' ')} Rank ${+p.rank || 1}${ei.canRankUp ? ' <span class="badge safe">Can Rank up</span>' : ''}${D.evolutionStatus(p, R.dex.get(p.species)).ready.length ? ' <span class="badge safe">Can evolve</span>' : ''}${p.movesPending ? ' <span class="badge warn">New moves</span>' : ''}</span>
         <span class="row small">${healthBar(hp, max)} ${hp}/${max}${hp <= 0 ? ' <span class="badge unsafe">Fainted</span>' : ''} ${(p.status || []).map(s => `<span class="badge status">${esc(s)}</span>`).join(' ')}</span>
       </button></li>`;
     };
@@ -385,6 +388,7 @@ export function mount(root, ctx, param) {
         <label>Random skill ${sel('randomSkill', p.randomSkill, ['', ...C.RANDOM_SKILLS], edit)}</label>
       </div>
       <p class="muted small">A skill the Pokemon has adds +1 to its own roll, or to its trainer's roll when it helps.</p>
+      <label>Size category <span class="muted small">(rations and riding)</span> ${sel('sizeClass', p.sizeClass || '', [['', `From the dex: ${D.sizeClassOf({}, R.dex.get(p.species))}`], ...D.SIZE_CLASSES], edit)}</label>
     </section>
 
     <section class="card">
@@ -397,6 +401,9 @@ export function mount(root, ctx, param) {
       <p class="small">${ei.next === null ? 'Rank 10 is the highest Rank.' : `${p.exp || 0} of ${ei.next} EXP for Rank ${(+p.rank || 1) + 1}.`}
         ${ei.canRankUp ? '<strong>It can Rank up.</strong>' : ''}
         ${(+p.rank || 1) > (+t.level || 0) + 1 ? ' <span class="neg">More than 1 above its trainer\'s level: it stops obeying.</span>' : ''}</p>
+      ${evoLine(p)}
+      ${p.movesPending ? `<p class="small note warn-note">Ranked up to ${+p.rank || 1}: it may replace any of its moves with moves from its new Rank. ${edit ? '<button class="small moves-done">Moves picked</button>' : ''}</p>` : ''}
+      ${careLine(p)}
       ${edit ? `<div class="row wrap">
         <span class="muted small">Add EXP${below ? ' (doubled: Rank below Trainer Level)' : ''}:</span>
         ${[0.5, 1, 2, 4].map(n => `<button class="add-exp small" data-n="${n}">+${n * (below ? 2 : 1)}</button>`).join('')}
@@ -450,6 +457,23 @@ export function mount(root, ctx, param) {
   }
 
   const statName = k => (C.POKE_STATS.find(s => s[0] === k) || [k, k])[1];
+
+  function evoLine(p) {
+    const st = D.evolutionStatus(p, R.dex.get(p.species));
+    if (!st.options.length) return '';
+    if (st.blocked) return `<p class="small muted">Evolution: ${esc(st.blocked)}</p>`;
+    if (!st.ready.length) {
+      const next = Math.min(...st.options.map(o => o.rank).filter(n => n !== null));
+      return Number.isFinite(next) ? `<p class="small muted">Can evolve from Rank ${next}.</p>` : '';
+    }
+    return `<p class="small"><strong class="ok-text">Can evolve</strong>: ${st.ready.map(o => `${esc(o.into || 'its next form')}${o.needs ? ` (needs ${esc(o.needs)})` : ''}`).join('; ')}. To evolve, change the species above.</p>`;
+  }
+  function careLine(p) {
+    const last = D.lastCare(p);
+    if (!last) return '';
+    const until = D.friendshipUntil(p), today = C.gameDate(camp);
+    return `<p class="small muted">Last Care Day ${esc(D.shortDate(last))}${today && today <= until ? `: can gain Friendship until ${esc(D.shortDate(until))}` : ''}. Next Care Day from ${esc(D.shortDate(D.addDays(last, 7)))}.</p>`;
+  }
 
   function moveRow(p, i, dice, edit) {
     const name = p.moves?.[i] || '';
@@ -712,6 +736,11 @@ export function mount(root, ctx, param) {
       if (f === 'species' && r.coll === 'pokemon') {
         const name = matchName(R.dex, v) || v.trim();
         const info = C.speciesInfo(R.dex.get(name));
+        // evolving: the old species' dex entry names the new one (a Pokemon must Rank up between evolutions)
+        const evo = D.evolutionOptions(C.speciesInfo(R.dex.get(r.rec.species))?.evolution);
+        // (the Standard Pokedex names only the Rank, so there any new species at that Rank counts)
+        if (name !== r.rec.species && evo.some(o => o.into ? name.toLowerCase().startsWith(o.into.toLowerCase().replace(/\s*\(.*\)$/, ''))
+          : o.rank !== null && (+r.rec.rank || 1) >= o.rank)) r.rec.evolvedAtRank = +r.rec.rank || 1;
         r.rec.species = name;
         if (info && await confirmBox('Change species', `Take ${name}'s types, stat dice, abilities and species skill from the dex? Nature, Vitamins, moves and Rank stay the same.`, { yes: 'Use the dex', no: 'Only the name' })) {
           Object.assign(r.rec, { types: info.types, base: info.base, speciesSkill: info.speciesSkill || r.rec.speciesSkill });
@@ -769,12 +798,14 @@ export function mount(root, ctx, param) {
         const r = recOf(b); if (!r) return;
         const was = C.pokemonMaxHealth(r.rec);
         r.rec.rank = Math.min(10, (+r.rec.rank || 1) + 1);
+        r.rec.movesPending = true;
         r.rec.health = (r.rec.health ?? was) + (C.pokemonMaxHealth(r.rec) - was);
         await save(r.coll, r.rec, `Ranked up to ${r.rec.rank}`);
         const info = C.speciesInfo(R.dex.get(r.rec.species));
         toast(`${r.rec.nickname || r.rec.species} is now Rank ${r.rec.rank}.${info?.evolution && info.evolution !== '-' ? ` Evolves: ${info.evolution}.` : ''}`);
         return;
       }
+      if (b.matches('.moves-done')) { const r = recOf(b); if (r) { r.rec.movesPending = false; await save(r.coll, r.rec, 'Moves picked'); } return; }
       if (b.matches('.move-place')) {
         const r = recOf(b); if (!r) return;
         const toTeam = r.rec.place === 'box';

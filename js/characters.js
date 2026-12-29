@@ -12,11 +12,13 @@
 //   trainers/{id}  { owner (email), name, archetypes [], stats {FORT,PHY,EDU,AWR,CHA}, level,
 //                    skills {skill: points}, typeSpecs [{type, points}], health, honour,
 //                    fame {league, contest, public}, badges [], ribbons [], stickers [],
-//                    teraOrb, dex {seen [], caught []}, status [] }
+//                    teraOrb, fatigue, dex {seen [], caught []}, status [] }
 //   pokemon/{id}   { owner, trainerId, place 'team'|'box', order, species, nickname, rank, exp,
 //                    growth, types [], teraType, base {hp,atk,def,spa,spd,spe}, nature, vitamins [],
 //                    ability, moves [4], gender, shiny, size, speciesSkill, randomSkill,
-//                    companion {kind, points}, heldItem, health, status [], teraUsed, notes }
+//                    companion {kind, points}, heldItem, health, status [], teraUsed, notes,
+//                    sizeClass (for rations; blank = from the dex), careDays [iso], evolvedAtRank,
+//                    movesPending (Ranked up: may swap moves) }
 //   ledger/{id}    { holder (trainer id or 'stash'), item, qty, money, reason, note, gameDate,
 //                    reverses (id), by, at }  append-only: undo writes a reversing entry
 
@@ -285,8 +287,8 @@ export function itemPrice(row) {
   return n ? n : null;
 }
 
-/** The campaign's in-game date (ISO), from the calendar settings. */
-export const gameDate = camp => camp?.record.config?.calendar?.current || camp?.record.config?.calendar?.start || '';
+/** The campaign's in-game date (ISO): the shared calendar (meta/calendar), else the start date. */
+export const gameDate = camp => camp?.today?.() || camp?.record.config?.calendar?.current || camp?.record.config?.calendar?.start || '';
 
 // Status conditions (Rules/13). Fainted is shown from Health, not picked.
 export const STATUSES = ['Asleep', 'Blinded', 'Bound', 'Burned', 'Confused', 'Flinched', 'Frozen',

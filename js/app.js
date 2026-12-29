@@ -1,5 +1,5 @@
 // App shell: connects storage, keeps the campaign list, opens the current campaign and shows
-// one view at a time. The view is the URL hash (#campaigns, #dice, #lookup, #history).
+// one view at a time. The view is the URL hash (#campaigns, #team, #calendar, #notes, #dice, #lookup, #history…).
 //
 // Each view module exports mount(root, ctx) and returns { update(coll), unmount() }.
 // update() is called when the open campaign's data changes, so a view can redraw only what it
@@ -14,14 +14,18 @@ import * as historyView from './views/history.js';
 import * as setupView from './views/setup.js';
 import * as regionView from './views/region-view.js';
 import * as teamView from './views/team.js';
+import * as calendarView from './views/calendar.js';
+import * as notesView from './views/notes.js';
 import { toast } from './ui.js';
 
 const VIEWS = {
   campaigns: { label: 'Campaigns', icon: '◫', mod: campaignsView, needsCampaign: false },
   team: { label: 'Team', icon: '☺', mod: teamView, needsCampaign: true },
   bag: { label: 'Bag', icon: '⛁', mod: { mount: (root, ctx) => teamView.mount(root, ctx, '@bag') }, needsCampaign: true },
-  region: { label: 'Region', icon: '⌖', mod: regionView, needsCampaign: true },
   dice: { label: 'Dice', icon: '⚄', mod: diceView, needsCampaign: true },
+  calendar: { label: 'Calendar', icon: '▦', mod: calendarView, needsCampaign: true },
+  notes: { label: 'Notes', icon: '✎', mod: notesView, needsCampaign: true },
+  region: { label: 'Region', icon: '⌖', mod: regionView, needsCampaign: true },
   lookup: { label: 'Rules', icon: '❖', mod: lookupView, needsCampaign: false },
   history: { label: 'History', icon: '↺', mod: historyView, needsCampaign: true },
   setup: { label: 'New campaign', mod: setupView, needsCampaign: false, hidden: true },

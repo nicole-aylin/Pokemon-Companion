@@ -21,6 +21,8 @@ import * as tradesView from './views/trades.js';
 import * as oracleView from './views/oracle.js';
 import * as storyView from './views/story.js';
 import * as encountersView from './views/encounters.js';
+import * as rumorsView from './views/rumors.js';
+import * as npcgenView from './views/npcgen.js';
 import { settleMine } from './trades.js';
 import { secureLists } from './region.js';
 import { toast } from './ui.js';
@@ -38,6 +40,8 @@ const VIEWS = {
   region: { label: 'Region', icon: '⌖', mod: regionView, needsCampaign: true },
   marts: { label: 'Marts', icon: '⛫', mod: martsView, needsCampaign: true },
   trades: { label: 'Trades', mod: tradesView, needsCampaign: true, hidden: true },
+  rumors: { label: 'Rumors', mod: rumorsView, needsCampaign: true, hidden: true, navAs: 'story' },
+  npcgen: { label: 'Random NPC', mod: npcgenView, needsCampaign: true, hidden: true, navAs: 'story' },
   lookup: { label: 'Rules', icon: '❖', mod: lookupView, needsCampaign: false },
   history: { label: 'History', icon: '↺', mod: historyView, needsCampaign: true },
   setup: { label: 'New campaign', mod: setupView, needsCampaign: false, hidden: true },
@@ -174,7 +178,7 @@ function renderHeader() {
 function renderNav(active) {
   document.getElementById('nav').innerHTML = Object.entries(VIEWS).filter(([, v]) => !v.hidden).map(([k, v]) => {
     const off = v.needsCampaign && !ctx.campaign;
-    return `<a href="#${k}" class="${k === active ? 'on' : ''} ${off ? 'off' : ''}" ${off ? 'aria-disabled="true" title="Open a campaign first"' : ''}>
+    return `<a href="#${k}" class="${k === (VIEWS[active]?.navAs || active) ? 'on' : ''} ${off ? 'off' : ''}" ${off ? 'aria-disabled="true" title="Open a campaign first"' : ''}>
       <span class="ico" aria-hidden="true">${v.icon}</span><span>${v.label}</span></a>`;
   }).join('');
 }

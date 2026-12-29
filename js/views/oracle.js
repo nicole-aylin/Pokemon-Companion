@@ -68,12 +68,12 @@ export function mount(root, ctx) {
     switch (ev.pick) {
       case 'place': return p ? `Where: ${placeLink(p)}.` : 'No places in the region yet.';
       case 'npc': return p ? `Who: <a href="#story/npc/${esc(p.id)}">${esc(p.name)}</a>.` : 'No known NPCs yet. Add them on the Story screen.';
-      case 'new-npc': return 'The NPC generator comes in a later build. Make one up (an inspiration prompt helps), then <a href="#story/npc/new">add them</a>.';
+      case 'new-npc': return '<a href="#npcgen">Roll a random NPC</a>, or make one up and <a href="#story/npc/new">add them</a>.';
       case 'thread-forward': case 'thread-back': case 'thread-close':
         return p ? `Thread: <a href="#story/thread/${esc(p.id)}">${esc(p.name)}</a>${p.hidden ? ' <span class="badge warn">🔒 Hidden</span>' : ''}.` : 'No open threads. Add them on the Story screen.';
       case 'trainer': return p ? `Who: <a href="#team/${esc(p.id)}">${esc(p.name)}</a>.` : '';
       case 'encounter': return camp.isOwner ? '<a href="#encounters">Roll the encounter</a> on the Wild screen.' : 'The GM rolls it on the Wild screen, and it shows in its Open tab.';
-      case 'rumor': return 'The rumor generator comes in a later build. Make one up, and follow it as a thread if it matters.';
+      case 'rumor': return camp.isOwner ? '<a href="#rumors">Draw a rumor</a> for the town the party is in (Story → Rumors).' : 'The GM draws one on Story → Rumors. When you hear it, it shows there.';
       case 'villain': return ev.villain || '';
       default: return '';
     }

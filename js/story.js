@@ -24,7 +24,7 @@ import { addDays, daysBetween, weekday } from './days.js';
 const clone = v => JSON.parse(JSON.stringify(v));
 
 // ------------------------------------------------------------------ shared helpers
-export const BASES = { threads: 'gm_threads', npcs: 'gm_npcs', countdowns: 'gm_countdowns' };
+export const BASES = { threads: 'gm_threads', npcs: 'gm_npcs', countdowns: 'gm_countdowns', rumors: 'gm_rumors' };
 
 /** Every record of a kind this person can see, each with _coll and _hidden. */
 export function listOf(camp, base) {

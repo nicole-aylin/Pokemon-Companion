@@ -1,21 +1,23 @@
 // Story: quest and plot threads (feature 15), NPCs and factions with their attitude to each player
 // character (feature 16), and faction countdowns (feature 30). The records are in story.js.
 //
-// #story                      the lists (tabs: threads, people, factions)
+// #story                      the lists (tabs: threads, people, factions; the Rumors tab opens #rumors)
 // #story/threads|people|factions
 // #story/thread/<id|new>      a thread
 // #story/npc/<id|new>         an NPC or faction (#story/npc/new/faction for a new faction)
 // #story/countdown/<id|new>   a countdown (#story/countdown/new/<faction id>)
 //
 // Hidden records (villain plans, unmet NPCs, unrevealed countdowns) are the owner's alone, in the
-// gm_ collections. Revealing one moves it to the shared collection.
+// gm_ collections. Revealing one moves it to the shared collection. An NPC's GM-only notes (the real
+// basis, hooks) are in gm_notes/{npc id} (people.js).
 import { esc, md, mdBlock, modal, confirmBox, toast } from '../ui.js';
 import { newId } from '../backend.js';
 import { roll } from '../dice.js';
 import { shortDate, addDays } from '../days.js';
 import * as S from '../story.js';
+import * as P from '../people.js';
 
-const TABS = [['threads', 'Threads'], ['people', 'People'], ['factions', 'Factions']];
+const TABS = [['threads', 'Threads'], ['people', 'People'], ['factions', 'Factions'], ['rumors', 'Rumors']];
 const opt = (v, l, sel) => `<option value="${esc(v)}" ${sel ? 'selected' : ''}>${esc(l)}</option>`;
 const STEP_DICE = [20, 12, 10, 8, 6];
 const LOG_KINDS = [['forward', 'Moved forward'], ['back', 'Set back'], ['note', 'Note']];
@@ -25,10 +27,11 @@ export function mount(root, ctx, param = '') {
   const owner = camp.isOwner;
   const [p0, p1, p2] = param.split('/');
   const state = {
-    tab: TABS.some(t => t[0] === p0) ? p0 : 'threads',
+    tab: TABS.some(t => t[0] === p0) && p0 !== 'rumors' ? p0 : 'threads',
     page: ['thread', 'npc', 'countdown'].includes(p0) ? p0 : null,
     id: p1 || null, extra: p2 || '',
     q: '', showDone: false, showHidden: true, editing: false, report: null,
+    town: '', roleKind: '', faction: '',
   };
   if (state.id === 'new') state.editing = true;
 
@@ -47,8 +50,15 @@ export function mount(root, ctx, param = '') {
   // ================================================================ lists
   function listPage() {
     const tabs = `<div class="chips" role="tablist">${TABS.map(([k, l]) => `<button class="chip tab ${state.tab === k ? 'on' : ''}" data-tab="${k}" role="tab" aria-selected="${state.tab === k}">${l}</button>`).join('')}</div>`;
+    const sel = (cls, label, list, cur) => `<select class="${cls}" aria-label="${label}"><option value="">${label}: all</option>${list.map(([v, l]) => opt(v, l, v === cur)).join('')}</select>`;
+    const people = state.tab === 'people' ? (() => {
+      const all = npcs().filter(n => n.kind !== 'faction');
+      const towns = [...new Set(all.map(n => n.place).filter(Boolean))].map(id => [id, placeName(id) || '?']).sort((a, b) => a[1].localeCompare(b[1]));
+      return sel('f-town', 'Town', towns, state.town) + sel('f-role', 'Role', P.ROLE_KINDS, state.roleKind)
+        + sel('f-faction', 'Faction', factions().filter(f => state.showHidden || !f._hidden).map(f => [f.id, f.name]), state.faction);
+    })() : '';
     const filters = `<div class="row wrap filters">
-      <input type="search" class="q" placeholder="Search" value="${esc(state.q)}" aria-label="Search">
+      <input type="search" class="q" placeholder="Search" value="${esc(state.q)}" aria-label="Search">${people}
       ${state.tab === 'threads' ? `<label class="check"><input type="checkbox" class="show-done" ${state.showDone ? 'checked' : ''}> Show finished threads</label>` : ''}
       ${owner ? `<label class="check"><input type="checkbox" class="show-hidden" ${state.showHidden ? 'checked' : ''}> Show hidden</label>` : ''}</div>`;
     const body = { threads: threadsList, people: peopleList, factions: factionsList }[state.tab]();
@@ -56,7 +66,7 @@ export function mount(root, ctx, param = '') {
   }
   function newButton() {
     if (state.tab === 'threads') return '<a class="button-like primary" href="#story/thread/new">New thread</a>';
-    if (state.tab === 'people') return '<a class="button-like primary" href="#story/npc/new">New NPC</a>';
+    if (state.tab === 'people') return `<span class="row wrap">${owner ? '<button class="import-story">Import NPCs and rumors…</button>' : ''}<a class="button-like" href="#npcgen">Random NPC</a><a class="button-like primary" href="#story/npc/new">New NPC</a></span>`;
     return '<a class="button-like primary" href="#story/npc/new/faction">New faction</a>';
   }
   const matches = (...parts) => !state.q.trim() || parts.join(' \n ').toLowerCase().includes(state.q.trim().toLowerCase());
@@ -81,12 +91,14 @@ export function mount(root, ctx, param = '') {
 
   function peopleList() {
     const list = npcs().filter(n => n.kind !== 'faction')
-      .filter(n => matches(n.name, n.role, n.notes, npcName(n.faction), placeName(n.place)))
+      .filter(n => (!state.town || n.place === state.town) && (!state.roleKind || (n.roleKind || 'other') === state.roleKind) && (!state.faction || n.faction === state.faction))
+      .filter(n => matches(n.name, n.role, n.notes, n.foundAt, n.pokemon, npcName(n.faction), placeName(n.place)))
       .sort((a, b) => String(a.name).localeCompare(String(b.name)));
+    const filtered = state.town || state.roleKind || state.faction || state.q.trim();
     return `<ul class="plain place-list card">${list.map(n => `<li><a class="row-btn" href="#story/npc/${esc(n.id)}"><span class="name">${esc(n.name || 'Unnamed')}</span>
-      ${n.faction ? `<span class="badge muted">${esc(npcName(n.faction))}</span>` : ''}${hiddenBadge(n._hidden)}${attitudeBadges(n)}
+      ${n.roleKind ? `<span class="badge muted">${esc(P.roleKindName(n.roleKind))}</span>` : ''}${n.faction ? `<span class="badge muted">${esc(npcName(n.faction))}</span>` : ''}${hiddenBadge(n._hidden)}${attitudeBadges(n)}
       <span class="sub muted small">${esc([n.role, placeName(n.place)].filter(Boolean).join(' · '))}</span></a></li>`).join('')
-      || '<li class="muted" style="padding:1rem">No NPCs yet. The NPC generator comes in a later build; add the ones you meet here.</li>'}</ul>`;
+      || `<li class="muted" style="padding:1rem">${filtered ? 'No NPCs match.' : `No NPCs yet. Add the ones you meet, roll a <a href="#npcgen">random NPC</a>${owner ? ', or import the Tasmere NPCs (App-Import/tasmere-story.json)' : ''}.`}</li>`}</ul>`;
   }
 
   function dueBanner() {
@@ -200,9 +212,18 @@ export function mount(root, ctx, param = '') {
         <label>Name <input name="name" value="${esc(n.name)}" required maxlength="120"></label>
         <label>${isFaction ? 'Public face' : 'Who they are'} <input name="role" value="${esc(n.role)}" maxlength="200" placeholder="${isFaction ? 'The region\'s best-loved wildlife charity' : 'Ranger at the Quarantine Yards'}"></label>
         ${isFaction ? `<label class="check"><input type="checkbox" name="villain" ${n.villain ? 'checked' : ''}> Villain team (the oracle's "the villain team makes a move" rolls its countdowns)</label>`
-          : `<div class="two"><label>Faction <select name="faction"><option value="">—</option>${factions().map(x => opt(x.id, x.name + (x._hidden ? ' (hidden)' : ''), x.id === n.faction)).join('')}</select></label>
-          <label>Usually found <select name="place"><option value="">—</option>${places().map(p => opt(p.id, p.name + (p._hidden ? ' (hidden)' : ''), p.id === n.place)).join('')}</select></label></div>`}
+          : `<div class="two"><label>Role <select name="roleKind"><option value="">—</option>${P.ROLE_KINDS.map(([k, l]) => opt(k, l, k === n.roleKind)).join('')}</select></label>
+          <label>Faction <select name="faction"><option value="">—</option>${factions().map(x => opt(x.id, x.name + (x._hidden ? ' (hidden)' : ''), x.id === n.faction)).join('')}</select></label></div>
+          <div class="two"><label>Town <select name="place"><option value="">—</option>${places().map(p => opt(p.id, p.name + (p._hidden ? ' (hidden)' : ''), p.id === n.place)).join('')}</select></label>
+          <label>Found at <input name="foundAt" value="${esc(n.foundAt || '')}" maxlength="200" placeholder="The Hill Hospital"></label></div>
+          <label>Pokemon <textarea name="pokemon" rows="2">${esc(n.pokemon || '')}</textarea></label>
+          <label>Quirk <input name="quirk" value="${esc(n.quirk || '')}" maxlength="300"></label>
+          <label>Side quest <textarea name="sideQuest" rows="2">${esc(n.sideQuest || '')}</textarea></label>`}
         <label>Notes <textarea name="notes" rows="5">${esc(n.notes)}</textarea></label>
+        ${owner ? (() => { const g = f ? camp.get('gm_notes', n.id) || {} : {}; return `<fieldset class="gm-block"><legend>GM only <span class="badge">Players can't see this</span></legend>
+          ${isFaction ? '' : `<label>Based on <input name="basedOn" value="${esc(g.basedOn || '')}" maxlength="400"></label>`}
+          <label>Hooks <textarea name="hooks" rows="3">${esc(g.hooks || '')}</textarea></label>
+          <label>GM notes <textarea name="gmText" rows="3">${esc(g.text || '')}</textarea></label></fieldset>`; })() : ''}
         ${!f && owner ? `<label class="check"><input type="checkbox" name="hidden" checked> Hidden from players until they meet ${isFaction ? 'or hear of it' : 'them'}</label>` : ''}
         <div class="row end">${f ? '<button type="button" class="cancel-edit">Cancel</button>' : `<a class="button-like" href="${back}">Cancel</a>`}<button class="primary">Save</button></div></form></section>`;
     }
@@ -218,11 +239,17 @@ export function mount(root, ctx, param = '') {
       <dl class="fields">
         ${n.role ? `<dt>${isFaction ? 'Public face' : 'Who'}</dt><dd>${esc(n.role)}</dd>` : ''}
         ${n.faction ? `<dt>Faction</dt><dd><a href="#story/npc/${esc(n.faction)}">${esc(npcName(n.faction) || '?')}</a></dd>` : ''}
-        ${n.place ? `<dt>Found</dt><dd><a href="#region/${esc(n.place)}">${esc(placeName(n.place) || '?')}</a></dd>` : ''}
+        ${n.roleKind ? `<dt>Role</dt><dd>${esc(P.roleKindName(n.roleKind))}</dd>` : ''}
+        ${n.place || n.foundAt ? `<dt>Found</dt><dd>${[n.foundAt ? esc(n.foundAt) : '', n.place ? `<a href="#region/${esc(n.place)}">${esc(placeName(n.place) || '?')}</a>` : ''].filter(Boolean).join(', ')}</dd>` : ''}
+        ${n.pokemon ? `<dt>Pokemon</dt><dd>${md(n.pokemon)}</dd>` : ''}
+        ${(n.team || []).length ? `<dt>Team</dt><dd>${n.team.map(m => esc(P.memberLine(m))).join('<br>')}</dd>` : ''}
+        ${n.quirk ? `<dt>Quirk</dt><dd>${md(n.quirk)}</dd>` : ''}
+        ${n.sideQuest ? `<dt>Side quest</dt><dd>${md(n.sideQuest)}</dd>` : ''}
         ${members.length ? `<dt>Members</dt><dd>${members.map(m => `<a href="#story/npc/${esc(m.id)}">${esc(m.name)}</a>`).join(', ')}</dd>` : ''}
         ${threads.length ? `<dt>Threads</dt><dd>${threads.map(t => `<a href="#story/thread/${esc(t.id)}">${esc(t.title)}</a>`).join(', ')}</dd>` : ''}
       </dl>
       ${n.notes ? `<div class="md">${mdBlock(n.notes)}</div>` : ''}
+      ${owner ? gmBlock(camp.get('gm_notes', n.id)) : ''}
       <div class="row wrap end"><a class="button-like" href="#notes/new/npc/${esc(n.id)}">New note</a><button class="edit">Edit</button>
         ${owner ? `<button class="toggle-hidden">${f.hidden ? 'Reveal to players' : 'Hide from players'}</button>` : ''}<button class="danger del">Delete</button></div>
     </section>
@@ -243,16 +270,28 @@ export function mount(root, ctx, param = '') {
       <ul class="plain place-list">${cds.map(countdownRow).join('') || `<li class="muted small" style="padding:.5rem 1rem">${owner ? 'None yet.' : 'None revealed.'}</li>`}</ul></section>` : ''}`;
   }
 
+  function gmBlock(g) {
+    if (!g || !(g.basedOn || g.hooks || g.text)) return '';
+    return `<section class="gm-block"><h3>GM only <span class="badge">Players can't see this</span></h3><dl class="fields">
+      ${g.basedOn ? `<dt>Based on</dt><dd>${md(g.basedOn)}</dd>` : ''}${g.hooks ? `<dt>Hooks</dt><dd>${md(g.hooks)}</dd>` : ''}${g.text ? `<dt>Notes</dt><dd>${mdBlock(g.text)}</dd>` : ''}</dl></section>`;
+  }
+
   async function saveNpc(form) {
     const fd = new FormData(form);
     const f = state.id === 'new' ? null : S.find(camp, 'npcs', state.id);
     const n = f ? f.doc : state.draft;
-    Object.assign(n, { name: fd.get('name').trim(), role: fd.get('role').trim(), notes: fd.get('notes') });
+    const v = k => (fd.get(k) ?? '').toString().trim();
+    Object.assign(n, { name: v('name'), role: v('role'), notes: fd.get('notes') });
     if (n.kind === 'faction') n.villain = fd.has('villain');
-    else Object.assign(n, { faction: fd.get('faction') || '', place: fd.get('place') || '' });
+    else Object.assign(n, { faction: v('faction'), place: v('place'), roleKind: v('roleKind'), foundAt: v('foundAt'), pokemon: v('pokemon'), quirk: v('quirk'), sideQuest: v('sideQuest') });
     if (!f) n.id = n.id || newId();
     const coll = f ? f.coll : (owner && fd.has('hidden') ? 'gm_npcs' : 'npcs');
     await camp.put(coll, S.saveable(n), f ? `${n.kind === 'faction' ? 'Faction' : 'NPC'}: ${n.name}` : `New ${n.kind === 'faction' ? 'faction' : 'NPC'}: ${n.name}`);
+    if (owner) {
+      const old = camp.get('gm_notes', n.id) || {};
+      const g = { ...old, id: n.id, hooks: v('hooks'), text: v('gmText'), ...(n.kind === 'faction' ? {} : { basedOn: v('basedOn') }) };
+      if (['basedOn', 'hooks', 'text'].some(k => (g[k] || '') !== (old[k] || ''))) await camp.put('gm_notes', g, `GM notes: ${n.name}`);
+    }
     state.draft = null; state.editing = false;
     if (!f) go(`#story/npc/${n.id}`); else draw();
   }
@@ -429,6 +468,7 @@ export function mount(root, ctx, param = '') {
     const name = f.doc.title || f.doc.name || 'this';
     if (!await confirmBox('Delete', `Delete ${name}? You can undo it from the History screen.`, { yes: 'Delete', danger: true })) return;
     await camp.del(f.coll, f.doc.id, `Deleted ${name}`);
+    if (camp.get('gm_notes', f.doc.id)) await camp.del('gm_notes', f.doc.id, `Deleted GM notes: ${name}`);
     go(`#story/${{ thread: 'threads', npc: f.doc.kind === 'faction' ? 'factions' : 'people', countdown: 'factions' }[state.page]}`);
   }
 
@@ -446,7 +486,11 @@ export function mount(root, ctx, param = '') {
   root.addEventListener('click', e => {
     const b = e.target.closest('button');
     if (!b) return;
-    if (b.classList.contains('tab')) { history.replaceState(null, '', `#story/${b.dataset.tab}`); state.tab = b.dataset.tab; draw(); return; }
+    if (b.classList.contains('tab')) {
+      if (b.dataset.tab === 'rumors') { go('#rumors'); return; }
+      history.replaceState(null, '', `#story/${b.dataset.tab}`); state.tab = b.dataset.tab; draw(); return;
+    }
+    if (b.classList.contains('import-story')) return run(importStory);
     if (b.classList.contains('edit')) { state.editing = true; draw(); return; }
     if (b.classList.contains('cancel-edit')) { state.editing = false; state.draft = null; draw(); return; }
     if (b.classList.contains('toggle-hidden')) return run(toggleHidden);
@@ -503,6 +547,9 @@ export function mount(root, ctx, param = '') {
       keepForm(); draw(); return;
     }
     if (t.classList.contains('show-done')) { state.showDone = t.checked; draw(); }
+    if (t.classList.contains('f-town')) { state.town = t.value; draw(); }
+    if (t.classList.contains('f-role')) { state.roleKind = t.value; draw(); }
+    if (t.classList.contains('f-faction')) { state.faction = t.value; draw(); }
     if (t.classList.contains('show-hidden')) { state.showHidden = t.checked; draw(); }
   });
   root.addEventListener('input', e => {
@@ -530,6 +577,44 @@ export function mount(root, ctx, param = '') {
     });
   });
 
+  // ================================================================ import (owner)
+  async function importStory() {
+    const m = modal('Import NPCs and rumors', `<form class="form">
+      <p class="small">Pick <code>App-Import/tasmere-story.json</code> (made by <code>python app/tools/build_story.py</code>). It holds the
+        Tasmere NPCs, gym leaders, villain teams and the setting's rumors. Every new one starts hidden from players.
+        NPCs and factions you already have (by name) are kept, with only their empty fields filled in.</p>
+      <label>File <input type="file" name="file" accept=".json,application/json" required></label>
+      <div class="preview small"></div><p class="neg err" role="alert"></p>
+      <div class="row end"><button type="button" class="cancel">Cancel</button><button class="primary" disabled>Import</button></div></form>`);
+    const form = m.el.querySelector('form');
+    let recs = null;
+    m.el.querySelector('.cancel').onclick = m.close;
+    form.file.onchange = async () => {
+      const err = form.querySelector('.err'), pv = form.querySelector('.preview'), go = form.querySelector('button.primary');
+      err.textContent = ''; pv.textContent = ''; go.disabled = true; recs = null;
+      try {
+        const file = JSON.parse(await form.file.files[0].text());
+        recs = P.fromStoryImport(file, { existing: base => S.listOf(camp, base), places: places(), gmNote: id => camp.get('gm_notes', id),
+          today: camp.today(), me: camp.me.email });
+        const c = recs.counts;
+        pv.innerHTML = `<p>New: ${c.factions} factions, ${c.npcs} NPCs, ${c.rumors} rumors (all hidden).${c.updated ? ` ${c.updated} you already have get their empty fields filled.` : ''}${c.rumorsSkipped ? ` ${c.rumorsSkipped} rumors are already here.` : ''}</p>
+          ${recs.missingPlaces.length ? `<p class="warn-note note">No place in this campaign called ${esc(recs.missingPlaces.join(', '))}: those come in with no town. Import the Tasmere region first to link them.</p>` : ''}`;
+        go.disabled = !(c.factions + c.npcs + c.rumors + c.updated + recs.gm.length);
+        if (go.disabled) pv.innerHTML += '<p>Nothing new to import.</p>';
+      } catch (e) { err.textContent = e.message || String(e); }
+    };
+    form.onsubmit = e => {
+      e.preventDefault();
+      if (!recs) return;
+      run(async () => {
+        await P.saveStoryImport(camp, recs, 'Imported NPCs and rumors');
+        m.close();
+        toast(`Imported ${recs.counts.npcs} NPCs, ${recs.counts.factions} factions and ${recs.counts.rumors} rumors, hidden from players.`);
+        draw();
+      });
+    };
+  }
+
   function reportBox(report) {
     const m = modal('Faction rolls', `${report.length ? `<ul class="small">${report.map(r => `<li>${esc(S.reportLine(r))}</li>`).join('')}</ul>` : '<p>No change to any countdown.</p>'}
       <div class="row end"><button class="primary ok">OK</button></div>`);
@@ -539,7 +624,7 @@ export function mount(root, ctx, param = '') {
   draw();
   return {
     update: coll => {
-      if (!['threads', 'gm_threads', 'npcs', 'gm_npcs', 'countdowns', 'gm_countdowns', 'trainers', 'locations', 'gm_locations', 'meta'].includes(coll)) return;
+      if (!['threads', 'gm_threads', 'npcs', 'gm_npcs', 'countdowns', 'gm_countdowns', 'trainers', 'locations', 'gm_locations', 'meta', 'gm_notes'].includes(coll)) return;
       if (editingNow()) return;
       draw();
     },

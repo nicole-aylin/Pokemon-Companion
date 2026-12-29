@@ -43,6 +43,16 @@ The file holds GM-only material (real-world bases, hooks, hideouts, hidden place
 
 The Huonwood–Laurelbourne ferry that `build_region_map.py` draws is left out, because this campaign has no Huonwood ferry.
 
+## Build the Tasmere NPC and rumor import
+
+```powershell
+python app/tools/build_story.py
+```
+
+This reads `Setting/Local-NPCs.md`, `Setting/Gym-Leaders.md` and `Setting/Villain-Teams.md`, plus the rumours named in `Setting/Region-Gazetteer.md` and `Setting/Local-NPCs.md` (a list in the script: it stops if the setting no longer says them). It writes `App-Import/tasmere-story.json`: 75 NPCs, 2 villain factions and 8 rumors. Like the region file, it holds GM-only material, so it's written outside `app/`.
+
+In the app, the owner loads it on **Story → People → Import NPCs and rumors**. Import the region first, so each NPC and rumor links to its town. Everything new starts hidden from players. NPCs and factions you already have (by name) are kept, with only their empty fields filled in. Each NPC's "Based on" and hooks go to the owner-only GM notes.
+
 ## Turn on sharing (Firebase, free Spark plan)
 
 1. Go to https://console.firebase.google.com and click **Add project**. You can leave Google Analytics off.
@@ -99,15 +109,19 @@ GitHub Pages tells browsers to keep each file for 10 minutes, so after a push a 
 | `js/marts.js` | Pokemarts: the regional list and its default, town changes, rolling a week's stock, the restock |
 | `js/trades.js` | Trading: offers, checks, the ledger entries, moving Pokemon, trade evolution flags |
 | `js/encounters.js` | Encounters, catching and loot: the Sage roll tables, Who columns, difficulty bands, wild picks, ball dice, catch modifiers and odds, prize money |
+| `js/story.js` | Threads, NPCs and factions, attitudes, faction countdowns |
+| `js/people.js` | NPC and rumor lists: the NPC and rumor generators and their tables, trainer teams, drawing a rumor, the NPC and rumor import |
 | `js/views/*.js` | One file per screen |
 | `tools/build_data.py` | Turns `Rules/Data/*.md` tables and the Sage roll tables into `App-Import/rules-data.json` |
 | `tools/build_region.py` | Builds the Tasmere region import (`App-Import/tasmere-region.json`) |
+| `tools/build_story.py` | Builds the Tasmere NPC and rumor import (`App-Import/tasmere-story.json`) |
 | `tools/serve.py` | Local test server |
 | `tools/stamp.py` | Stamps `index.html` with each file's fingerprint, so updates show straight away |
 | `tools/hooks/pre-commit` | Runs `tools/stamp.py` on every commit |
 | `test/dice.html` | Dice tests: open http://127.0.0.1:8765/test/dice.html |
 | `test/marts.html` | Mart and trade tests: open http://127.0.0.1:8765/test/marts.html |
 | `test/encounters.html` | Encounter, catch and loot tests: open http://127.0.0.1:8765/test/encounters.html |
+| `test/people.html` | NPC and rumor tests: open http://127.0.0.1:8765/test/people.html |
 | `firestore.rules` | Firestore security rules to paste into the console |
 
 ## The calendar and ending a day
@@ -163,5 +177,16 @@ The **Wild** screen (`#encounters`). It needs rules data built on or after 29 De
 - **Save encounter** shares it in the **Open** tab and marks its Pokemon seen for the party trainers you can edit. There, track each wild Pokemon's Health, status and Boss, mark it Defeated or Fled, or **Throw a ball**.
 - **Throwing:** the thrower's ball die + Trainer Level against the Catch Die + Rank + modifiers (Health, status, Boss, more conscious enemies), with the chance shown first. Above 75% Health it can't be caught. A specialist ball's condition, the Heavy Ball's weight step and the Timer Ball's rounds are picked in the dialog. A ball from the bag is taken out with a ledger entry. On a catch, the Pokemon joins the trainer's team (or box) with 2 Friendship (0 for an aggressive catch, plus the Friend or Luxury Ball's bonus), and is marked caught.
 - **Loot:** prize money for trainer wins (⚠️ (2d4 + Trainer Level) × 200, the Trainer Battles funds of Rules/08, as the rules give none for a single battle), item drops from any Sage table into a Bag, and the Social Media Sticker.
+
+## NPCs and rumors
+
+On the **Story** screen: the **People** tab and the **Rumors** tab (`#rumors`).
+
+- **NPCs** have a role (gym leader, townsperson, villain team, rival, League or Ranger, professor, trainer), town, where they're found, Pokemon, quirk, side quest and notes. The owner also sees a **GM only** block: what they're based on, hooks and GM notes (stored owner-only in `gm_notes`). Filter the list by town, role or faction. An NPC the party hasn't met stays hidden until the owner reveals them.
+- **Random NPC** (`#npcgen`): a d20 on each column (first name, surname, role, personality, wants to…, quirk) and a d10 attitude on the Reaction scale, applied to every trainer when you keep them. A role marked (T) also rolls a team: Easy 1 Pokemon, Average 2, Hard 3, Very Hard 4, on the Tasmere 2d6, at the Rank that difficulty sets from the party's average. ⚠️ Species come from the dex's Common, Uncommon and Rare Pokemon (the rarity d6, then which one), not evolved to fit the Rank. Every part can be rerolled. A player's rolls go to the roll log; the owner's stay out of it unless they untick **Secret**. The owner edits the tables under **Tables…**.
+- **Rumors:** players see a rumor once it's heard, and its truth only once the owner reveals it. A rumor not yet heard is owner-only (`gm_rumors`), and every truth is in `gm_notes`. Anyone can add a rumor they heard. **Follow it** opens a rumor thread.
+- **The party asks around** (owner): pick the town, then **Draw a rumor**. It takes an unheard rumor from that town, then from the regional list (no town), and only then rolls a random one. **Random rumor** rolls one straight away: Source, Subject, Detail (d20s), then Where and Truth (d6s). A subject about the swarm, a Pokemon hidden on a nearby route, an NPC from the list, a gym leader or a rival fills in from the campaign (rerolled if there's nothing to fill it with). Nearby comes from the place's nearby lists and its routes; "somewhere the party hasn't heard of yet" picks a hidden place. These rolls never go to the shared roll log. Edit the text, then **They hear it** or **Keep for later**.
+- **Town gossip** (owner): everyday talk, from tables built into the app (`GOSSIP` in `js/people.js`), so it works in any campaign. A d10 for who says it (1–6 a local, with a name and role from the NPC tables; 7–10 around town: the Pokemon Center, the mart's notice board, the café, the radio), a d20 subject, a d6 for what's said about that subject, and the d6 truth. The local isn't added to the NPC list: their name is kept on the rumor as who it came from.
+- The oracle's "a new NPC appears" links to Random NPC, and "a rumor surfaces" to the Rumors tab.
 
 **Firestore rules:** trading needs the updated `firestore.rules`, which lets a player hand their own Pokemon to another player's trainer. Paste it into the console and publish again (step 4 above).

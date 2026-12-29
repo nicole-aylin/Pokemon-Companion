@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>NPC and rumor tests</title>
+<style>body{font:14px system-ui;padding:1rem} .ok{color:#2f7a3d} .bad{color:#a3302a;font-weight:700}</style></head>
+<body><h1>NPC and rumor tests</h1><ol id="out"></ol><p id="sum"></p>
+<script type="module">
+import * as P from '../js/people.js';
+import * as E from '../js/encounters.js';
+const out = document.getElementById('out');
+let pass = 0, fail = 0;
+const t = (name, fn) => { try { fn(); pass++; out.insertAdjacentHTML('beforeend', `<li class="ok">${name}</li>`); }
+  catch (e) { fail++; out.insertAdjacentHTML('beforeend', `<li class="bad">${name}: ${e.message}</li>`); } };
+const eq = (a, b, m = '') => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${m} expected ${JSON.stringify(b)}, got ${JSON.stringify(a)}`); };
+const seq = list => { let i = 0; return () => list[i++ % list.length]; };
+// the same, but never above the die's sides (as a real die)
+const die = list => { const next = seq(list); return sides => Math.min(sides, next()); };
+const fakeCamp = (meta = {}) => ({ get: (c, id) => (c === 'meta' ? meta[id] || null : null), today: () => '1996-09-07', me: { email: 'gm@x' } });
+
+// ---------------------------------------------------------------- tables
+t('every default table has 20 rows (and Where/Truth 6)', () => {
+  for (const [k] of P.NPC_COLUMNS) eq(P.NPC_TABLES[k].length, 20, k);
+  for (const [k] of P.RUMOR_COLUMNS) eq(P.RUMOR_TABLES[k].length, 20, k);
+  eq([P.WHERE.length, P.TRUTH.length], [6, 6]);
+});
+t('a campaign table replaces a default column only when it has 20 lines', () => {
+  const own = Array.from({ length: 20 }, (_, i) => `Name${i + 1}`);
+  const T = P.tablesOf(fakeCamp({ storyTables: { npc: { first: own, surname: ['too short'] } } }));
+  eq(T.npc.first[0], 'Name1'); eq(T.npc.surname[0], 'Nguyen'); eq(T.rumor.source[0], 'A gym leader');
+  eq(P.parseColumn('a\n\nb', 'First name'), { ok: false, error: 'First name needs 20 lines (it has 2).' });
+  eq(P.parseColumn(own.join('\n'), 'x').rows.length, 20);
+});
+
+// ---------------------------------------------------------------- NPC generator
+t('an NPC rolls each column on a d20, then a d10 attitude', () => {
+  const g = P.rollNpc(P.NPC_TABLES, seq([1, 2, 3, 4, 5, 6, 7]));
+  eq([g.first, g.surname, g.role, g.personality, g.wants, g.quirk, g.attitude],
+    ['Jack', 'Smith', 'Fisher (T)', 'Boastful', 'catch a rare species', 'Narrates their own battles', 7]);
+  eq(g.rolls.role, 3);
+});
+t('a list of one is picked without a d1', () => {
+  eq(P.pickIndex(1, () => { throw new Error('rolled a d1'); }), 1);
+  eq(P.pickSpecies({ common: ['Only'], uncommon: [], rare: [] }, sides => { if (sides < 2) throw new Error(`d${sides}`); return 1; }).species, 'Only');
+});
+t('(T) marks a trainer role', () => {
+  eq([P.isTrainerRole('Fisher (T)'), P.isTrainerRole('Chef'), P.roleName('Kid trainer (T)')], [true, false, 'Kid trainer']);
+});
+const row = (name, rarity) => ({ 'Pokemon Name': name, Rarity: rarity, Type1: 'Water', HP: 'd6', Attack: 'd6', Defense: 'd6', 'Special Attack': 'd6', 'Special Defense': 'd6', Speed: 'd6',
+  'Ability 1': 'Keen Eye', 'Ability 2': '', 'Hidden Ability': 'Rain Dish', Gender: '50/50', 'Catch Die': 'd6' });
+const dex = new Map([['Wingull', row('Wingull', 'Common')], ['Shellos', row('Shellos', 'Common')], ['Staryu', row('Staryu', 'Uncommon')],
+  ['Lapras', row('Lapras', 'Rare')], ['Dratini', row('Dratini', 'Pseudo')], ['Mew', row('Mew', 'Special')]]);
+t('trainer teams pick from Common, Uncommon and Rare only', () => {
+  const g = P.dexGroups(dex);
+  eq(g, { common: ['Shellos', 'Wingull'], uncommon: ['Staryu'], rare: ['Lapras'] });
+  eq(P.pickSpecies(g, seq([2, 2])).species, 'Wingull');   // rarity 2 → Common, 2nd
+  eq(P.pickSpecies(g, seq([6, 1])).species, 'Lapras');
+  eq(P.pickSpecies({ common: ['A'], uncommon: [], rare: [] }, seq([5, 1])).species, 'A');   // empty group → Common
+});
+t('the difficulty sets team size and Rank (Easy 1 … Very Hard 4)', () => {
+  // 2d6 = 6 + 6 → Very Hard; then each Pokemon: rarity d6, which, and its sheet rolls
+  const team = P.rollTeam({ dex, avg: 4, d: die([6, 6, 1, 1, 50, 50, 3, 3, 5, 50, 5, 1]) });
+  eq([team.band, team.size, team.rank, team.members.length], ['Very Hard', 4, 7, 4]);
+  const easy = P.rollTeam({ dex, avg: 4, d: die([1, 1, 1, 1, 50, 50, 3, 3, 5, 50, 5, 1]) });
+  eq([easy.band, easy.size, easy.rank], ['Easy', 1, 2]);
+  eq(Object.keys(easy.members[0]).sort(), ['ability', 'eggMoves', 'gender', 'nature', 'randomSkill', 'rank', 'shiny', 'size', 'species', 'teraType']);
+});
+t('a kept NPC gets the attitude for every party trainer, logged', () => {
+  const g = { ...P.rollNpc(P.NPC_TABLES, seq([1, 1, 6, 1, 1, 1, 8])) };
+  const rec = P.npcFromRoll(fakeCamp(), g, { place: 'town1', trainerIds: ['a', 'b'] });
+  eq([rec.name, rec.role, rec.roleKind, rec.place, rec.attitudes], ['Jack Nguyen', 'Pokemon Center nurse', 'townsperson', 'town1', { a: 8, b: 8 }]);
+  eq(rec.log.map(l => [l.trainerId, l.to, l.reason]), [['a', 8, 'Generator roll'], ['b', 8, 'Generator roll']]);
+});
+
+// ---------------------------------------------------------------- rumor generator
+const ctx = {
+  here: { id: 'h', name: 'Stormbreak' }, nearby: [{ id: 'n1', name: 'Route 9' }], places: [{ id: 'p1', name: 'Vinera' }],
+  hidden: [{ id: 'x', name: 'The harbour warehouse', _hidden: true }],
+  swarms: [{ species: 'Skeeto', routeId: 'n1', placeName: 'Route 9' }],
+  hiddenPokemon: [{ species: 'Lapras', placeId: 'n1', placeName: 'Route 9' }],
+  npcs: [{ id: 'g1', name: 'Rhett Lightfoot', roleKind: 'gym-leader' }, { id: 'f1', name: 'The Saltmarket', kind: 'faction' }],
+};
+t('subjects that name the campaign fill in', () => {
+  eq(P.fillKind('the current swarm'), 'swarm'); eq(P.fillKind('a Pokemon hidden on a nearby route'), 'hidden-pokemon');
+  eq(P.fillKind('an NPC from the list'), 'npc'); eq(P.fillKind('a fossil'), null);
+  eq(P.fillSubject('swarm', 'the current swarm', ctx, seq([1])).text, 'the Skeeto swarm on Route 9');
+  eq(P.fillSubject('hidden-pokemon', '', ctx, seq([1])).point, { kind: 'pokemon', id: 'n1', name: 'Lapras' });
+  eq(P.fillSubject('npc', '', ctx, seq([1])).text, 'Rhett Lightfoot');   // factions aren't picked
+  eq(P.fillSubject('gym-leader', 'a gym leader', ctx, seq([1])).text, 'the gym leader Rhett Lightfoot');
+  eq(P.fillSubject('rival', 'a rival', ctx, seq([1])).text, 'a rival');   // no rivals: the words stay
+  eq(P.fillSubject('swarm', 'the current swarm', { ...ctx, swarms: [] }, seq([1])), null);
+});
+t('a rumor reads as one sentence, with where and truth', () => {
+  // source 2, detail 2, subject 2 (swarm), where 1 (here), truth 6; a list of one needs no roll
+  const r = P.rollRumor(P.tablesOf(fakeCamp()), ctx, seq([2, 2, 2, 1, 6]));
+  eq(r.text, 'A barkeep says the Skeeto swarm on Route 9 is moving towards town (Stormbreak).');
+  eq([r.whereKind, r.truth], ['here', 'false']);
+  eq(r.points.map(p => p.kind), ['swarm', 'place']);
+});
+t('an unfillable subject is rerolled', () => {
+  const r = P.rollRumor(P.tablesOf(fakeCamp()), { ...ctx, swarms: [] }, seq([1, 1, 2, 5, 3, 1, 1, 1]));
+  eq([r.subject, r.rolls.subject], ['a hidden item', 5]);
+});
+t('somewhere unheard-of picks a hidden place; an empty pool falls back to a random place', () => {
+  const r = P.rollRumor(P.tablesOf(fakeCamp()), ctx, seq([1, 1, 5, 6, 1, 1]));
+  eq([r.whereKind, r.place], ['unknown', { id: 'x', name: 'The harbour warehouse', hidden: true }]);
+  const r2 = P.rollRumor(P.tablesOf(fakeCamp()), { ...ctx, hidden: [] }, seq([1, 1, 5, 6, 1, 1]));
+  eq(r2.place.name, 'Vinera');
+});
+t('a reroll keeps the other parts', () => {
+  const r = P.rollRumor(P.tablesOf(fakeCamp()), ctx, seq([2, 2, 5, 1, 6]));
+  const again = P.rollRumor(P.tablesOf(fakeCamp()), ctx, seq([3]), { ...r, truth: undefined });
+  eq([again.source, again.subject, again.detail, again.place.name, again.truth], [r.source, r.subject, r.detail, r.place.name, 'true']);
+});
+t('a generated rumor starts unheard, with its truth in the GM part only', () => {
+  const g = P.rollRumor(P.tablesOf(fakeCamp()), ctx, seq([2, 2, 5, 1, 6]));
+  const { rec, gm } = P.rumorFromRoll(fakeCamp(), g, { here: 'h' });
+  eq([rec.status, rec.where, 'truth' in rec, gm.truth], ['unheard', 'h', false, 'false']);
+});
+// ---------------------------------------------------------------- town gossip
+t('20 gossip subjects with six things said about each, and four places around town', () => {
+  eq([P.GOSSIP.length, P.GOSSIP.every(g => g[1].length === 6), P.GOSSIP_AROUND.length], [20, true, 4]);
+});
+t('gossip from a local: a rolled name and role, then subject, what and truth', () => {
+  // who d10 3 (a local), first d20 7, surname d20 3, role d20 1, subject 1, what 1, truth 6
+  const g = P.rollGossip(P.NPC_TABLES, seq([3, 7, 3, 1, 1, 1, 6]));
+  eq(g.text, 'Priya Kelly, an Ace Trainer, says the baker’s Lillipup keeps sneaking off at night and coming back covered in mud.');
+  eq([g.who, g.truth, g.points], [{ name: 'Priya Kelly', role: 'Ace Trainer' }, 'false', []]);
+});
+t('gossip from around town', () => {
+  const g = P.rollGossip(P.NPC_TABLES, seq([7, 2, 3, 1]));
+  eq(g.text, 'Overheard in the Pokemon Center waiting room: The old lighthouse has Ghost Pokemon in it, if you believe the kids.');
+  eq([g.who, g.sourceText, g.truth], [null, 'Overheard in the Pokemon Center waiting room', 'true']);
+});
+t('a gossip reroll keeps the other parts', () => {
+  const g = P.rollGossip(P.NPC_TABLES, seq([3, 7, 3, 1, 1, 1, 6]));
+  const { what, rolls, ...rest } = g;
+  const again = P.rollGossip(P.NPC_TABLES, seq([5]), { ...rest, rolls });
+  eq([again.sourceText, again.subject, again.what, again.truth], [g.sourceText, g.subject, 'followed a stranger halfway out of town', 'false']);
+  // a new subject brings its own what
+  const { subject, what: w2, ...rest2 } = g;
+  const other = P.rollGossip(P.NPC_TABLES, seq([20, 1]), rest2);
+  eq([other.subject, other.what, other.truth], ['the empty house on the hill', 'has lights on again after years', 'false']);
+});
+t('kept gossip is a rumor with its speaker and no truth on the record', () => {
+  const g = P.rollGossip(P.NPC_TABLES, seq([3, 7, 3, 1, 1, 1, 6]));
+  const { rec, gm } = P.rumorFromRoll(fakeCamp(), g, { here: 'h' });
+  eq([rec.sourceText, rec.gossip, rec.where, 'truth' in rec, gm.truth], ['Priya Kelly, an Ace Trainer', true, 'h', false, 'false']);
+});
+t('drawing takes the town\'s rumors first, then the regional ones', () => {
+  const list = [{ id: 1, where: 'h' }, { id: 2, where: '' }, { id: 3, where: 'other' }];
+  eq(P.drawPool(list, 'h'), { list: [{ id: 1, where: 'h' }], from: 'town' });
+  eq(P.drawPool(list, 'x').from, 'region');
+  eq(P.drawPool([{ id: 3, where: 'other' }], 'h'), { list: [], from: 'none' });
+});
+
+// ---------------------------------------------------------------- import
+const file = {
+  app: 'tasmere-companion', kind: 'story-import',
+  factions: [{ kind: 'faction', name: 'The Saltmarket', villain: true, role: 'None', gm: { text: 'Real goal: get rich' } }],
+  npcs: [
+    { kind: 'npc', name: 'Hendra Tan', roleKind: 'townsperson', role: 'Satay stall owner', town: 'Stormbreak', foundAt: "Tan's Satay", pokemon: '', sideQuest: 'Work the stall', quirk: '', notes: '', gm: { basedOn: 'Mindil', hooks: 'Hears everything' } },
+    { kind: 'npc', name: 'Dorrie Quill', roleKind: 'villain', role: 'Runs the ring', faction: 'The Saltmarket', town: 'Nowhere', gm: {} },
+  ],
+  rumors: [{ text: 'A smuggling boat slips in at night.', where: 'Stormbreak', heardFrom: 'Hendra Tan', points: 'The Saltmarket', gm: { truth: '', text: 'From Local-NPCs' } },
+    { text: 'Already here.', where: '', gm: {} }],
+};
+const existing = {
+  npcs: [{ id: 'old1', kind: 'npc', name: 'hendra tan', role: '', foundAt: 'Night market', notes: 'Mine', _coll: 'npcs' }],
+  rumors: [{ id: 'r0', text: 'Already here.', _coll: 'rumors' }],
+};
+t('the story import keeps what you have and hides what is new', () => {
+  const recs = P.fromStoryImport(file, { existing: b => existing[b] || [], places: [{ id: 'storm', name: 'Stormbreak' }], gmNote: () => null, today: '1996-09-07', me: 'gm@x' });
+  eq(recs.counts, { factions: 1, npcs: 1, updated: 1, rumors: 1, rumorsSkipped: 1 });
+  const hendra = recs.puts.npcs[0];
+  eq([hendra.id, hendra.role, hendra.foundAt, hendra.notes, hendra.place], ['old1', 'Satay stall owner', 'Night market', 'Mine', 'storm']);
+  const [salt, dorrie] = recs.puts.gm_npcs;
+  eq([salt.kind, salt.villain, dorrie.faction === salt.id, dorrie.place], ['faction', true, true, '']);
+  eq(recs.missingPlaces, ['Nowhere']);
+  const rumor = recs.puts.gm_rumors[0];
+  eq([rumor.status, rumor.where, rumor.heardFrom, 'truth' in rumor], ['unheard', 'storm', 'old1', false]);
+  eq(recs.gm.find(g => g.id === 'old1'), { id: 'old1', basedOn: 'Mindil', hooks: 'Hears everything' });
+  eq(recs.gm.find(g => g.id === rumor.id).text, 'From Local-NPCs');
+});
+t('a file that is not a story import is refused', () => {
+  try { P.fromStoryImport({ app: 'tasmere-companion', kind: 'region-import' }, {}); throw new Error('no error'); } catch (e) { if (!/isn't an NPC and rumor import/.test(e.message)) throw e; }
+});
+
+document.getElementById('sum').innerHTML = `<strong class="${fail ? 'bad' : 'ok'}">${pass} passed, ${fail} failed</strong>`;
+</script></body></html>

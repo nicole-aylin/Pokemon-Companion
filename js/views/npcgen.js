@@ -1,0 +1,194 @@
+// Random NPC generator (feature 6): roll a name, role, personality, motivation, quirk and a starting
+// attitude to the party; a trainer role also rolls a team from the campaign's dex, sized by the
+// Tasmere 2d6 difficulty. A generated NPC goes on the NPC list in one click, linked to a place.
+//
+// #npcgen
+//
+// Anyone in the campaign can roll one (the oracle's "a new NPC appears"). A player's rolls go to the
+// shared roll log, so the ones they don't keep stay there. The owner's rolls stay out of it unless
+// they untick "secret", so GM prep doesn't show. The tables are the campaign's (people.js); only
+// the owner changes them.
+import { esc, modal, toast, confirmBox } from '../ui.js';
+import { newId } from '../backend.js';
+import { roll } from '../dice.js';
+import { load as loadRules } from '../rules.js';
+import * as C from '../characters.js';
+import * as E from '../encounters.js';
+import * as P from '../people.js';
+import * as S from '../story.js';
+
+const opt = (v, l, sel) => `<option value="${esc(v)}" ${sel ? 'selected' : ''}>${esc(l)}</option>`;
+
+export function mount(root, ctx) {
+  const camp = ctx.campaign;
+  const owner = camp.isOwner;
+  const setting = camp.record.config?.dex || (camp.record.setting === 'standard' ? 'standard' : 'tasmere');
+  const R = { dex: new Map(), loaded: false, noRules: false };
+  const state = { draft: null, secret: owner, place: '', hidden: false };
+  const run = fn => Promise.resolve().then(fn).catch(err => { console.error(err); toast(err.message || String(err), { error: true }); });
+
+  const tables = () => P.tablesOf(camp).npc;
+  const trainers = () => camp.all('trainers').sort((a, b) => String(a.name).localeCompare(String(b.name)));
+  const teamOf = tid => camp.all('pokemon').filter(p => p.trainerId === tid && p.place !== 'box');
+  const partyAvg = () => E.partyAverage(trainers().flatMap(t => teamOf(t.id)));
+  const places = () => [...camp.all('locations'), ...(owner ? camp.all('gm_locations').map(p => ({ ...p, _hidden: true })) : [])]
+    .filter(p => ['city', 'town', 'poi', 'route', 'daycare', 'hideout'].includes(p.kind)).sort((a, b) => String(a.name).localeCompare(String(b.name)));
+
+  async function loadData() {
+    try {
+      const data = await loadRules(camp);
+      R.dex.clear();
+      for (const e of data.entries) if (e.kind === `pokemon-${setting}`) R.dex.set(e.name, e.row);
+      R.noRules = !R.dex.size;
+    } catch { R.noRules = true; }
+    R.loaded = true;
+    draw();
+  }
+
+  /** Rolls through d(sides, why), then logs them as one roll unless the owner keeps them secret. */
+  async function logged(why, fn) {
+    const rec = E.recorder(roll);
+    const out = fn(rec.d);
+    if (rec.rolls.length && !(owner && state.secret)) {
+      await camp.addRoll({ expr: rec.rolls.map(x => `d${x.sides}`).join(', '), result: { terms: rec.rolls.map(x => x.r.terms[0]), total: rec.rolls[rec.rolls.length - 1].r.total },
+        why: typeof why === 'function' ? why(out) : why });
+    }
+    return out;
+  }
+  const label = g => `${g.first} ${g.surname}, ${P.roleName(g.role)}`;
+
+  async function rollAll() {
+    const g = await logged(x => `New NPC: ${label(x)} · ${x.personality} · wants to ${x.wants} · ${x.quirk} · attitude ${x.attitude} (${S.reactionName(x.attitude)})`, d => P.rollNpc(tables(), d));
+    state.draft = g;
+    if (P.isTrainerRole(g.role)) await rollTeam();
+    draw();
+  }
+  async function rerollColumn(col) {
+    const g = state.draft;
+    const r = await logged(x => `New NPC, ${col} rerolled: ${x.text}`, d => P.rollColumn(tables(), col, d));
+    g[col] = r.text; g.rolls[col] = r.n;
+    if (col === 'role') { if (P.isTrainerRole(g.role) && !g.team) await rollTeam(); if (!P.isTrainerRole(g.role)) delete g.team; }
+    draw();
+  }
+  async function rerollName() {
+    const g = state.draft;
+    const r = await logged(x => `New NPC, name rerolled: ${x.first} ${x.surname}`, d => ({ first: P.rollColumn(tables(), 'first', d).text, surname: P.rollColumn(tables(), 'surname', d).text }));
+    Object.assign(g, r); draw();
+  }
+  async function rerollAttitude() {
+    const g = state.draft;
+    g.attitude = await logged(x => `New NPC, attitude rerolled: ${x} (${S.reactionName(x)})`, d => d(10, 'attitude'));
+    draw();
+  }
+  async function rollTeam() {
+    const g = state.draft;
+    if (!R.dex.size) { g.team = null; g.teamError = 'No dex in this campaign yet: load the rules data to roll a team.'; return; }
+    g.teamError = '';
+    g.team = await logged(x => `New NPC team: ${x.band} (2d6 ${x.total}), ${x.members.map(m => `${m.species} Rank ${m.rank}`).join(', ')}`,
+      d => P.rollTeam({ dex: R.dex, settings: E.settingsOf(camp), avg: partyAvg(), d, tera: C.teraOn(camp) }));
+  }
+
+  async function keep() {
+    const g = state.draft;
+    const rec = { id: newId(), ...P.npcFromRoll(camp, g, { place: state.place, trainerIds: trainers().map(t => t.id) }) };
+    const coll = owner && state.hidden ? 'gm_npcs' : 'npcs';
+    await camp.put(coll, rec, `New NPC: ${rec.name}`);
+    state.draft = null;
+    toast(`${rec.name} is on the NPC list${coll === 'gm_npcs' ? ', hidden from players' : ''}.`);
+    location.hash = `#story/npc/${rec.id}`;
+  }
+
+  function editTables() {
+    const T = tables();
+    const m = modal('NPC generator tables', `<form class="form">
+      <p class="muted small">One line per d20 result, 20 lines each. A role ending in <strong>(T)</strong> is a trainer, who gets a team. These are this campaign's alone.</p>
+      ${P.NPC_COLUMNS.map(([k, l]) => `<label>${esc(l)} <textarea name="${k}" rows="6">${esc(T[k].join('\n'))}</textarea></label>`).join('')}
+      <p class="neg err" role="alert"></p>
+      <div class="row end"><button type="button" class="reset">Back to the defaults</button><button type="button" class="cancel">Cancel</button><button class="primary">Save</button></div></form>`);
+    m.el.querySelector('.modal').classList.add('wide');
+    const form = m.el.querySelector('form');
+    m.el.querySelector('.cancel').onclick = m.close;
+    m.el.querySelector('.reset').onclick = () => run(async () => {
+      if (!await confirmBox('Default tables', 'Put the NPC tables back to the defaults?', { yes: 'Reset' })) return;
+      const s = camp.get('meta', 'storyTables') || { id: 'storyTables' };
+      const { npc, ...rest } = s;
+      await camp.put('meta', { ...rest, id: 'storyTables' }, 'NPC generator tables reset');
+      m.close(); draw();
+    });
+    form.onsubmit = e => {
+      e.preventDefault();
+      const npc = {};
+      for (const [k, l] of P.NPC_COLUMNS) {
+        const r = P.parseColumn(form[k].value, l);
+        if (!r.ok) { form.querySelector('.err').textContent = r.error; return; }
+        npc[k] = r.rows;
+      }
+      run(async () => {
+        const s = camp.get('meta', 'storyTables') || {};
+        await camp.put('meta', { ...s, id: 'storyTables', npc }, 'NPC generator tables');
+        m.close(); toast('Tables saved.'); draw();
+      });
+    };
+  }
+
+  function draftCard(g) {
+    const rr = (k, l) => `<button class="icon small reroll" data-k="${k}" title="Reroll ${esc(l)}" aria-label="Reroll ${esc(l)}">↻</button>`;
+    const row = (k, l, v) => `<dt>${esc(l)}</dt><dd>${esc(v)} <span class="muted small">(d20 ${g.rolls[k] ?? '—'})</span> ${rr(k, l)}</dd>`;
+    const trainer = P.isTrainerRole(g.role);
+    return `<section class="card">
+      <header class="row wrap"><h2>${esc(g.first)} ${esc(g.surname)}</h2><button class="small reroll-name">Reroll the name</button></header>
+      <dl class="fields">
+        ${row('first', 'First name', g.first)}${row('surname', 'Surname', g.surname)}${row('role', 'Role', g.role)}
+        ${row('personality', 'Personality', g.personality)}${row('wants', 'Wants to…', g.wants)}${row('quirk', 'Quirk', g.quirk)}
+        <dt>Attitude to the party</dt><dd><span class="badge ${S.reactionTone(g.attitude)}">${g.attitude}: ${esc(S.reactionName(g.attitude))}</span> <button class="icon small reroll-att" aria-label="Reroll the attitude" title="Reroll the attitude">↻</button></dd>
+        ${trainer ? `<dt>Team</dt><dd>${g.teamError ? `<span class="neg">${esc(g.teamError)}</span>` : g.team ? `${esc(g.team.band)} (2d6 ${g.team.total}): ${g.team.size} Pokemon at Rank ${g.team.rank}<br>${g.team.members.map(m => esc(P.memberLine(m))).join('<br>')}` : ''}
+          <button class="small reroll-team">Reroll the team</button></dd>` : ''}
+      </dl>
+      ${trainer ? '<p class="muted small">⚠️ The team is rolled from the Common, Uncommon and Rare Pokemon in the dex (the rarity d6, then which one), at the Rank the difficulty sets from the party\'s average. It isn\'t evolved to fit its Rank: change it on the NPC once saved if it should be.</p>' : ''}
+      <form class="form keep-form">
+        <div class="two"><label>Where they're found <select name="place"><option value="">—</option>${places().map(p => opt(p.id, p.name + (p._hidden ? ' (hidden)' : ''), p.id === state.place)).join('')}</select></label>
+          ${owner ? `<label class="check"><input type="checkbox" name="hidden" ${state.hidden ? 'checked' : ''}> Hidden from players</label>` : '<span></span>'}</div>
+        <div class="row end"><button type="button" class="discard">Discard</button><button class="primary">Add to the NPC list</button></div></form>
+    </section>`;
+  }
+
+  function draw() {
+    const a = document.activeElement;
+    if (a && root.contains(a) && a.matches('select, input') && a.closest('.keep-form')) return;
+    root.innerHTML = `<section class="card"><div class="head-row"><h1>Random NPC</h1>
+        <span class="row wrap"><a class="button-like" href="#story/people">← People</a>${owner ? '<button class="edit-tables">Tables…</button>' : ''}<button class="primary roll">${state.draft ? 'Roll another' : 'Roll an NPC'}</button></span></div>
+      <p class="muted small">A d20 on each column (feature 6's tables), and a d10 on the Reaction scale for their attitude to the party. A trainer role (T) also rolls a team: Easy 1 Pokemon, Average 2, Hard 3, Very Hard 4, on the Tasmere 2d6 difficulty.</p>
+      ${owner ? `<label class="check"><input type="checkbox" class="secret" ${state.secret ? 'checked' : ''}> Secret: keep these rolls out of the shared roll log</label>` : '<p class="muted small">Every roll goes to the roll log, so an NPC you don\'t keep stays there.</p>'}
+      ${R.loaded && R.noRules ? '<p class="note warn-note small">No rules data in this campaign yet, so trainers get no team. The campaign owner loads it on the Rules screen.</p>' : ''}
+      </section>${state.draft ? draftCard(state.draft) : ''}`;
+  }
+
+  root.addEventListener('click', e => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    if (b.classList.contains('roll')) return run(rollAll);
+    if (b.classList.contains('edit-tables') && owner) return editTables();
+    if (!state.draft) return;
+    if (b.classList.contains('reroll')) return run(() => rerollColumn(b.dataset.k));
+    if (b.classList.contains('reroll-name')) return run(rerollName);
+    if (b.classList.contains('reroll-att')) return run(rerollAttitude);
+    if (b.classList.contains('reroll-team')) return run(async () => { await rollTeam(); draw(); });
+    if (b.classList.contains('discard')) { state.draft = null; draw(); }
+  });
+  root.addEventListener('change', e => {
+    const t = e.target;
+    if (t.classList.contains('secret')) state.secret = t.checked;
+    if (t.name === 'place') state.place = t.value;
+    if (t.name === 'hidden') state.hidden = t.checked;
+  });
+  root.addEventListener('submit', e => { e.preventDefault(); if (e.target.classList.contains('keep-form')) run(keep); });
+
+  draw();
+  loadData();
+  return {
+    update(coll) {
+      if (coll === 'rules') { loadData(); return; }
+      if (['meta', 'locations', 'gm_locations', 'trainers'].includes(coll)) draw();
+    },
+  };
+}

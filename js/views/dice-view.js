@@ -8,35 +8,33 @@ const SIDES = [4, 6, 8, 10, 12, 20];
 
 export function mount(root, ctx) {
   const camp = ctx.campaign;
-  const state = { explode: true, adv: 0, dis: 0, mod: 0, filter: 'all' };
+  const state = { explode: true, adv: 0, dis: 0, mod: 0, sides: 0, filter: 'all' };
 
-  root.innerHTML = `
-    <section class="card roller">
-      <h1>Roll</h1>
-      <div class="quick" role="group" aria-label="Quick dice">
-        ${SIDES.map(s => `<button class="die" data-s="${s}">d${s}</button>`).join('')}
-      </div>
-      <div class="row wrap opts">
-        <label class="check"><input type="checkbox" class="explode" checked> Exploding (Stat Dice)</label>
-        <span class="stepper" data-k="adv"><span>Advantage</span><button class="minus" aria-label="One less Advantage">−</button><output>0</output><button class="plus" aria-label="One more Advantage">+</button></span>
-        <span class="stepper" data-k="dis"><span>Disadvantage</span><button class="minus" aria-label="One less Disadvantage">−</button><output>0</output><button class="plus" aria-label="One more Disadvantage">+</button></span>
-        <label class="mod">Bonus <input type="number" class="modv" value="0" step="1" inputmode="numeric"></label>
-      </div>
-      <form class="row expr-row">
-        <input class="expr" placeholder="Or type a roll: d8! + 3 + adv" aria-label="Roll to make" autocomplete="off" spellcheck="false">
-        <button class="primary">Roll</button>
-      </form>
-      <input class="why" placeholder="What is it for? (optional, e.g. Athletics check)" aria-label="What the roll is for" maxlength="120">
-      <p class="hint muted small">Stat Dice, Advantage and Disadvantage explode on their highest face. Table rolls (like d6 rows or the d20 oracle) don't: untick Exploding for those.</p>
-      <div class="last" aria-live="polite"></div>
-    </section>
-    <section class="card log">
-      <header class="row"><h2>Roll log</h2><span class="spacer"></span>
-        <select class="filter" aria-label="Whose rolls to show"><option value="all">Everyone</option><option value="me">Mine</option></select>
-      </header>
-      <ol class="rolls plain"></ol>
-    </section>`;
-
+  root.innerHTML = `<div class="dc-pop">
+    <p class="or-sub">Every roll goes to the shared roll log.</p>
+    <div class="dc-grid">
+      <section class="scr roller">
+        <div class="dc-keys" role="group" aria-label="Dice">
+          ${SIDES.map(s => `<button class="key die" data-s="${s}"><strong>d${s}</strong></button>`).join('')}
+          <button class="key die" data-s="100"><strong>d100</strong></button><button class="key bump" data-n="1"><strong>+1</strong></button>
+        </div>
+        <form class="expr-row"><label class="stack"><span class="lbl">Roll</span>
+          <input class="expr" placeholder="d8! + 3 + adv" aria-label="Roll to make" autocomplete="off" spellcheck="false"></label></form>
+        <div class="dc-steps">
+          <span class="stepper" data-k="adv"><span class="lbl grow">Advantage</span><button class="key minus" aria-label="One less Advantage">−</button><output>0</output><button class="key plus" aria-label="One more Advantage">+</button></span>
+          <span class="stepper" data-k="dis"><span class="lbl grow">Disadvantage</span><button class="key minus" aria-label="One less Disadvantage">−</button><output>0</output><button class="key plus" aria-label="One more Disadvantage">+</button></span>
+        </div>
+        <label class="check small"><input type="checkbox" class="explode" checked> Exploding (Stat Dice). Untick for table rolls like the d20 oracle.</label>
+        <label class="stack"><span class="lbl">What for</span><input class="why" placeholder="e.g. Ember: Attack" aria-label="What the roll is for" maxlength="120"></label>
+        <div class="lcd last" aria-live="polite"><span class="muted-lcd">Tap a die, or type a roll, then Roll. Stat Dice, Advantage and Disadvantage explode on their highest face.</span></div>
+        <span class="spacer-v"></span>
+        <button class="primary go-roll">Roll</button>
+      </section>
+      <section class="scr log">
+        <div class="lbl-row"><span class="lbl">Roll log · <span class="who-lbl">everyone</span></span><button class="small-key mine-only" aria-pressed="false">Only mine</button></div>
+        <ol class="rolls plain"></ol>
+      </section>
+    </div></div>`;
   const $ = s => root.querySelector(s);
 
   function buildExpr(sides) {
@@ -46,6 +44,9 @@ export function mount(root, ctx) {
     if (state.dis) parts.push(`- ${state.dis > 1 ? state.dis : ''}dis`);
     return parts.join(' ');
   }
+
+  /** The die keys, +1 and the steppers build the roll in the box; typing in it takes over. */
+  function rebuild() { if (state.sides) $('.expr').value = buildExpr(state.sides); }
 
   async function doRoll(expr) {
     let terms;
@@ -80,11 +81,11 @@ export function mount(root, ctx) {
   }
 
   function showLast(r) {
-    $('.last').innerHTML = `<div class="result">
-      <div class="total" aria-label="Total ${r.result.total}">${r.result.total}</div>
-      <div class="detail"><div class="expr-txt">${esc(r.expr)}${r.why ? ` · ${esc(r.why)}` : ''}</div>
-        <div class="dice">${breakdown(r, true)}</div>
-        ${hasRerollable(r) ? '<div class="muted small">Tap a die to reroll it with 1 Honour (not Advantage dice).</div>' : ''}</div></div>`;
+    const mine = r.by === camp.me.email;
+    $('.last').innerHTML = `<div class="dc-result"><span class="n g" aria-label="Total ${r.result.total}">${r.result.total}</span>
+      <div class="detail"><div class="expr-txt">${esc(r.expr)}${r.why ? ` · ${esc(r.why)}` : ''}${mine ? '' : ` · ${esc(r.byName || r.by)}`}</div>
+        <div class="dice">${breakdown(r, mine)}</div>
+        ${mine && hasRerollable(r) ? '<div class="small">Tap a die to reroll it with 1 Honour (not Advantage dice).</div>' : ''}</div></div>`;
     $('.last').dataset.id = r.id;
   }
 
@@ -107,32 +108,40 @@ export function mount(root, ctx) {
     const all = camp.all('rolls').sort((a, b) => b.at - a.at);
     const replaced = new Set(all.filter(r => r.rerollOf).map(r => r.rerollOf));
     const list = state.filter === 'me' ? all.filter(r => r.by === me) : all;
+    const shown = $('.last').dataset.id;
     $('.rolls').innerHTML = list.slice(0, 200).map(r => `
-      <li class="${replaced.has(r.id) ? 'superseded' : ''}">
-        <div class="who"><strong>${esc(r.byName || r.by)}</strong> <span class="muted small">${esc(when(r.at))}</span>
-          ${r.honour ? '<span class="badge">Honour reroll</span>' : ''}${replaced.has(r.id) ? '<span class="badge muted">Rerolled</span>' : ''}</div>
-        <div class="line"><span class="total-sm">${r.result.total}</span>
-          <span class="expr-txt">${esc(r.expr)}${r.why ? ` · ${esc(r.why)}` : ''}</span></div>
-        <div class="dice small">${breakdown(r, false)}</div>
+      <li class="dc-row ${replaced.has(r.id) ? 'superseded' : ''} ${r.id === shown ? 'on' : ''}">
+        <button class="show-roll" data-id="${esc(r.id)}" title="Show its dice"><span class="n g">${r.result.total}</span>
+          <span class="grow"><strong>${esc(r.why || r.expr)}</strong>
+            <span class="small">${esc([r.byName || r.by, r.why ? r.expr : '', when(r.at)].filter(Boolean).join(' · '))}${r.honour ? ' · Honour reroll' : ''}${replaced.has(r.id) ? ' · rerolled' : ''}</span></span></button>
+        ${r.by === me && !replaced.has(r.id) && hasRerollable(r) ? `<button class="small-key pick-reroll" data-id="${esc(r.id)}">Reroll · 1 Honour</button>` : ''}
       </li>`).join('') || '<li class="muted">No rolls yet.</li>';
   }
 
   root.addEventListener('click', e => {
     const b = e.target.closest('button');
     if (!b) return;
-    if (b.classList.contains('die') && b.dataset.s) doRoll(buildExpr(+b.dataset.s));
-    else if (b.closest('.stepper')) {
+    if (b.classList.contains('die') && b.dataset.s) { state.sides = +b.dataset.s; state.explode = state.sides !== 100 && $('.explode').checked; rebuild(); return; }
+    if (b.classList.contains('bump')) { state.mod += +b.dataset.n; if (!state.sides) { state.sides = 20; } rebuild(); return; }
+    if (b.classList.contains('go-roll')) { const v = $('.expr').value; if (v.trim()) doRoll(v); else toast('Tap a die or type a roll first.', { error: true }); return; }
+    if (b.classList.contains('mine-only')) { state.filter = state.filter === 'me' ? 'all' : 'me'; b.setAttribute('aria-pressed', state.filter === 'me'); b.classList.toggle('on', state.filter === 'me'); $('.who-lbl').textContent = state.filter === 'me' ? 'only mine' : 'everyone'; renderLog(); return; }
+    if (b.classList.contains('show-roll') || b.classList.contains('pick-reroll')) { const r = camp.get('rolls', b.dataset.id); if (r) { showLast(r); renderLog(); } return; }
+  });
+  root.addEventListener('click', e => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    if (b.closest('.stepper')) {
       const k = b.closest('.stepper').dataset.k;
       state[k] = Math.max(0, Math.min(20, state[k] + (b.classList.contains('plus') ? 1 : b.classList.contains('minus') ? -1 : 0)));
       b.closest('.stepper').querySelector('output').textContent = state[k];
+      rebuild();
     } else if (b.classList.contains('reroll')) {
       honourReroll($('.last').dataset.id, +b.dataset.t, +b.dataset.d);
     }
   });
-  $('.explode').addEventListener('change', e => { state.explode = e.target.checked; });
-  $('.modv').addEventListener('input', e => { state.mod = Math.trunc(+e.target.value || 0); });
+  $('.explode').addEventListener('change', e => { state.explode = e.target.checked; rebuild(); });
+  $('.expr').addEventListener('input', () => { state.sides = 0; state.mod = 0; });   // typed by hand: the keys start over
   $('.expr-row').addEventListener('submit', e => { e.preventDefault(); const v = $('.expr').value; if (v.trim()) doRoll(v); });
-  $('.filter').addEventListener('change', e => { state.filter = e.target.value; renderLog(); });
 
   renderLog();
   return { update: coll => { if (coll === 'rolls') renderLog(); } };

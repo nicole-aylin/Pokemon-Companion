@@ -3,7 +3,8 @@
 // The campaign's setting decides which dex and item list show (Tasmere or Standard).
 import { esc, md, toast } from '../ui.js';
 import { load, search, FILTERS, NoRulesError, saveRulesFile } from '../rules.js';
-import { teraOn } from '../characters.js';
+import { teraOn, TYPES } from '../characters.js';
+import { typeLoz } from '../icons.js';
 
 const PLURAL = { Pokemon: 'Pokemon', Ability: 'Abilities' };
 
@@ -11,50 +12,58 @@ export function mount(root, ctx, param = '') {
   const camp = ctx.campaign;
   const cfg = camp?.record.config || {};
   const setting = cfg.dex || (camp?.record.setting === 'standard' ? 'standard' : camp ? 'tasmere' : null);
-  const state = { q: '', label: null, open: null };
+  const state = { q: '', label: null, open: 0 };
   let data = null;
 
   if (!camp) {
-    root.innerHTML = `<section class="card"><h1>Rules lookup</h1>
+    root.innerHTML = `<section class="scr lk-none"><h2 class="g">Rules lookup</h2>
       <p>Open a campaign to look up the rules. The rules data is kept inside each campaign, where only its players can read it.</p>
       <button class="primary go-c">Go to campaigns</button></section>`;
     root.querySelector('.go-c').onclick = () => ctx.go('campaigns');
     return {};
   }
 
-  root.innerHTML = `
-    <section class="card">
-      <h1>Rules lookup</h1>
-      <input class="q" type="search" placeholder="Search: a Pokemon, move, ability, item…" aria-label="Search the rules" autocomplete="off">
-      <div class="chips" role="group" aria-label="Show only">
-        <button class="chip on" data-l="">All</button>
-        ${FILTERS.map(f => `<button class="chip" data-l="${f}">${PLURAL[f] || f + 's'}</button>`).join('')}
-      </div>
-      <p class="muted small meta">Loading the rules…</p>
-    </section>
-    <section class="results"></section>`;
+  root.innerHTML = `<div class="lk-pop">
+    <input class="q" type="search" placeholder="Search: a Pokemon, move, ability, item…" aria-label="Search the rules" autocomplete="off">
+    <div class="lk-bar"><div class="chips" role="group" aria-label="Show only"></div><span class="spacer"></span>
+      <span class="lk-setting">${setting === 'standard' ? 'Standard' : 'Tasmere'} setting</span></div>
+    <p class="meta lk-meta">Loading the rules…</p>
+    <div class="lk-grid"><div class="scr lk-list results"></div><article class="scr lk-detail"></article></div></div>`;
   const $ = s => root.querySelector(s);
 
+  const allowed = e => teraOn(camp) || !(e.label === 'Item' && /^Tera Orb$/i.test(e.name));
+  const short = v => { const t = String(v || '').trim(); return t && t !== '-' && t.length <= 28 && !/\n/.test(t); };
+  /** The entry's types (a Type column, or Type 1 and Type 2), for its lozenge. */
+  const typesOf = e => e.columns.filter(c => /^(type|types|type \d)$/i.test(c)).flatMap(c => String(e.row[c] || '').split(/[\/,]/)).map(x => x.trim()).filter(x => TYPES.includes(x));
+  function subOf(e) {
+    const vals = e.columns.slice(1).filter(c => !/^(type|types|type \d)$/i.test(c) && short(e.row[c]) && !/^(yes|no)$/i.test(String(e.row[c]).trim())).slice(0, 2).map(c => e.row[c]);
+    return [...typesOf(e), ...vals].join(' · ') || e.section;
+  }
   function renderResults() {
     if (!data) return;
     // the Tera Orb item only shows when the campaign plays with Terastallization
-    const hits = search(data, state.q, { label: state.label, setting })
-      .filter(e => teraOn(camp) || !(e.label === 'Item' && /^Tera Orb$/i.test(e.name)));
-    $('.results').innerHTML = hits.length ? `<ul class="plain hits">${hits.map((e, i) => `
-      <li class="card hit ${state.open === i ? 'open' : ''}">
-        <button class="hit-head" data-i="${i}" aria-expanded="${state.open === i}">
-          <span class="name">${esc(e.name)}</span>
-          <span class="badge">${esc(e.label)}</span>
-          <span class="muted small sec">${esc(e.section)}</span>
-        </button>
-        ${state.open === i ? detail(e) : ''}
-      </li>`).join('')}</ul>` : `<p class="card muted">Nothing matches "${esc(state.q)}".</p>`;
+    const every = search(data, state.q, { setting, limit: 2000 }).filter(allowed);
+    const counts = new Map(); for (const e of every) counts.set(e.label, (counts.get(e.label) || 0) + 1);
+    $('.chips').innerHTML = `<button class="chip ${state.label ? '' : 'on'}" data-l="">All${state.q ? ` · ${every.length}` : ''}</button>`
+      + FILTERS.map(f => `<button class="chip ${state.label === f ? 'on' : ''}" data-l="${f}">${PLURAL[f] || f + 's'}${state.q && counts.get(f) ? ` · ${counts.get(f)}` : ''}</button>`).join('');
+    const hits = (state.label ? every.filter(e => e.label === state.label) : every).slice(0, 80);
+    if (state.open >= hits.length) state.open = 0;
+    $('.results').innerHTML = hits.length ? hits.map((e, i) => `<button class="lk-hit ${state.open === i ? 'on' : ''}" data-i="${i}" aria-pressed="${state.open === i}">
+        <span class="grow"><strong>${esc(e.name)}</strong><span class="small">${esc(subOf(e))}</span></span><span class="lbl">${esc(e.label)}</span></button>`).join('')
+      : `<p class="muted">Nothing matches "${esc(state.q)}".</p>`;
+    const e = hits[state.open];
+    $('.lk-detail').innerHTML = e ? detail(e) : '<p class="muted">Search for a Pokemon, move, ability, item, Archetype or App.</p>';
   }
 
   function detail(e) {
-    const rows = e.columns.slice(1).filter(c => e.row[c] && e.row[c] !== '-');
-    return `<dl class="fields">${rows.map(c => `<dt>${esc(c)}</dt><dd>${md(e.row[c])}</dd>`).join('')}</dl>
-      <p class="muted small">From ${esc(e.source)}, ${esc(e.section)}</p>`;
+    const rows = e.columns.slice(1).filter(c => e.row[c] && e.row[c] !== '-' && !/^(type|types|type \d)$/i.test(c));
+    const cells = rows.filter(c => short(e.row[c])), long = rows.filter(c => !short(e.row[c]));
+    const ts = typesOf(e);
+    return `<div class="lk-head"><div class="grow"><div class="lbl">${esc(e.label)} · ${esc(e.section)}</div><h2 class="g">${esc(e.name)}</h2></div>${ts.length ? typeLoz(ts, { big: true }) : ''}</div>
+      ${cells.length ? `<div class="lk-cells">${cells.map(c => `<div class="wl-cell"><span class="lbl">${esc(c)}</span><strong>${md(e.row[c])}</strong></div>`).join('')}</div>` : ''}
+      ${long.map(c => `<div class="wl-cell lk-long"><span class="lbl">${esc(c)}</span><div>${md(e.row[c])}</div></div>`).join('')}
+      <span class="spacer-v"></span>
+      <div class="small lk-src">Source: ${esc(e.source)}, ${esc(e.section)}</div>`;
   }
 
   function noRules() {
@@ -79,16 +88,16 @@ export function mount(root, ctx, param = '') {
   let timer;
   $('.q').addEventListener('input', e => {
     clearTimeout(timer);
-    timer = setTimeout(() => { state.q = e.target.value; state.open = null; renderResults(); }, 120);
+    timer = setTimeout(() => { state.q = e.target.value; state.open = 0; renderResults(); }, 120);
   });
   root.addEventListener('click', e => {
     const chip = e.target.closest('.chip');
-    if (chip) {
-      root.querySelectorAll('.chip').forEach(c => c.classList.toggle('on', c === chip));
-      state.label = chip.dataset.l || null; state.open = null; renderResults(); return;
+    if (chip) { state.label = chip.dataset.l || null; state.open = 0; renderResults(); return; }
+    const hit = e.target.closest('.lk-hit');
+    if (hit) {
+      state.open = +hit.dataset.i; renderResults();
+      if (matchMedia('(max-width: 719px)').matches) $('.lk-detail').scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
-    const head = e.target.closest('.hit-head');
-    if (head) { const i = +head.dataset.i; state.open = state.open === i ? null : i; renderResults(); }
   });
   root.addEventListener('change', async e => {
     if (!e.target.classList.contains('rules-file') || !e.target.files[0]) return;

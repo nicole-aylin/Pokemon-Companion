@@ -70,13 +70,13 @@ This reads `Setting/Local-NPCs.md`, `Setting/Gym-Leaders.md` and `Setting/Villai
 
 In the app, the owner loads it on **Story → People → Import NPCs and rumors**. Import the region first, so each NPC and rumor links to its town. Everything new starts hidden from players. NPCs and factions you already have (by name) are kept, with only their empty fields filled in. Each NPC's "Based on" and hooks go to the owner-only GM notes.
 
-## Build the custom species' sprites
+## Build the sprites
 
 ```powershell
 python app/tools/build_sprites.py
 ```
 
-Needs Pillow (`pip install pillow`). This gives each **custom species** and each of Tasmere's **regional forms** a sprite: species in `Rules/Data/TM-Dex.md` that aren't in `Rules/Data/Pokedex.md`, and forms such as `Gyarados (Regional)` or `Oricorio (Baile Style)`. Canon species never get one. It takes the image from `Art/Pokemon/`: `Albuff.png` for a custom species, `<Species>_Regional` or `<Species>_<FormName>_Regional` for a regional form (`Gyarados_Regional.png`, `Chatot_Galah_Regional.png`), and `<Species>_<FormName>` for another form (`Oricorio_Baile.png`). A plain species name (`Gyarados.png`) is the canon art and is never used. Then it makes a white background transparent, trims and squares it, and saves a 256px copy in `app/assets/sprites/`. The full-size art stays in `Art/`, outside the app. A species whose male and female look different can have `<name>_male` and `<name>_female` images (such as `Kakaplume_male.png`): each Pokemon then shows the one for its gender, and the male one until its gender is set. It also writes `js/sprite-index.js`, the list of species that have a sprite.
+Needs Pillow (`pip install pillow`). This gives a sprite to **every species with art**, in either dex (`Rules/Data/TM-Dex.md` or `Rules/Data/Pokedex.md`): custom species, canon species and Tasmere's regional forms. It takes the image from `Art/Pokemon/`: the species' name for a species (`Albuff.png`, `Gyarados.png`), `<Species>_Regional` or `<Species>_<FormName>_Regional` for a regional form (`Gyarados_Regional.png`, `Chatot_Galah_Regional.png`), and `<Species>_<FormName>` for another form (`Oricorio_Baile.png`). A form never borrows its species' plain image: `Gyarados (Regional)` with no `Gyarados_Regional.png` shows its initial, not the canon Gyarados. The script lists the Tasmere dex species with no art, and any image that matches no species (often a misspelt file name). Then it makes a white background transparent, trims and squares it, and saves a 256px copy in `app/assets/sprites/`. The full-size art stays in `Art/`, outside the app. A species whose male and female look different can have `<name>_male` and `<name>_female` images (such as `Kakaplume_male.png`): each Pokemon then shows the one for its gender, and the male one until its gender is set. It also writes `js/sprite-index.js`, the list of species that have a sprite.
 
 Sprite files are named by a code made from the species name, so the app's code doesn't list the species.
 

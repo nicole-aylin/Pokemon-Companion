@@ -1,21 +1,20 @@
-"""Makes the app's sprites for the campaign's custom species and regional forms.
+"""Makes the app's sprites for every species with art in Art/Pokemon/.
 
     python app/tools/build_sprites.py          (from the PokemonTTRPG folder, or anywhere)
 
 Needs Pillow (pip install pillow).
 
-Two kinds of species in Rules/Data/TM-Dex.md get a sprite:
-  - custom species: the name, without any form in brackets, isn't in Rules/Data/Pokedex.md
-  - Tasmere's regional forms of official species: "Gyarados (Regional)", "Oricorio (Baile Style)"
-Canon species never get one (their art in Art/Pokemon/ is the official art), and the app shows its
-usual type-coloured initial for them.
+Every species in Rules/Data/TM-Dex.md (the Tasmere dex) and Rules/Data/Pokedex.md (the standard
+dex) can get one: custom species, canon species and their forms, and Tasmere's regional forms. A
+species with no art shows the app's usual type-coloured initial.
 
 For each one it takes its image from Art/Pokemon/ (case, spaces and punctuation ignored):
-  - a custom species: its name, such as Albuff.png
+  - a species: its name, such as Albuff.png or Gyarados.png
   - a regional form: <Species>_Regional or <Species>_<FormName>_Regional, such as
     Gyarados_Regional.png, or Chatot_Galah_Regional.png for "Chatot (Regional, Galah Form)"
   - another form: <Species>_<FormName>, such as Oricorio_Baile.png for "Oricorio (Baile Style)"
-A plain species name (Gyarados.png) is always the canon art, and never used. A species whose male
+A form never uses its species' plain image (Gyarados.png is the canon look, not the regional one):
+with no image of its own, it shows the initial. A species whose male
 and female look different can have <name>_male and <name>_female images instead, or as well: the
 app shows the one that matches each Pokemon's gender. For each image it:
   - makes a plain white background transparent, if the image has no transparency of its own
@@ -134,18 +133,15 @@ def sprite(src: Path) -> Image.Image:
 
 
 def main() -> None:
-    official = {base(n) for n in dex_names(OFFICIAL)}
-    names = list(dict.fromkeys(dex_names(DEX)))
-    custom = [n for n in names if base(n) not in official]
-    # Tasmere's regional forms of official species: "Gyarados (Regional)", "Oricorio (Baile Style)"
-    regional = [n for n in names if n != base(n) and base(n) in official]
+    # every species in both dexes, Tasmere's first; a name in both is built once
+    names = list(dict.fromkeys(dex_names(DEX) + dex_names(OFFICIAL)))
     art = {}
     for p in sorted(ART.iterdir()):
         if p.suffix.lower() in EXTS:
             art.setdefault(key(p.stem), p)
 
     codes = {}
-    for n in custom + regional:
+    for n in names:
         c = code(n)
         if c in codes and codes[c][0] != n:
             sys.exit(f"build_sprites: {n} and {codes[c][0]} have the same code; rename one image.")
@@ -157,7 +153,10 @@ def main() -> None:
             if srcs:
                 break
         codes[c] = (n, srcs)
-    missing = sorted(n for n, srcs in codes.values() if not srcs)
+    tm = set(dex_names(DEX))
+    missing = sorted(n for n, srcs in codes.values() if not srcs and n in tm)
+    used = {src for _, srcs in codes.values() for _, src in srcs}
+    unused = sorted(p.name for p in set(art.values()) - used)
 
     OUT.mkdir(parents=True, exist_ok=True)
     made = {}
@@ -173,7 +172,7 @@ def main() -> None:
 
     lines = ",\n".join(f"  '{c}': '{v}'" for c, v in sorted(made.items()))
     INDEX.write_text(
-        "// Made by tools/build_sprites.py: don't edit. The custom species with a sprite in\n"
+        "// Made by tools/build_sprites.py: don't edit. The species with a sprite in\n"
         "// assets/sprites/, by code (see sprites.js), with a fingerprint of each image.\n"
         "// <code>-m and <code>-f are a species' male and female sprites.\n"
         f"export const SPRITES = {{\n{lines}\n}};\n",
@@ -181,10 +180,11 @@ def main() -> None:
 
     kb = sum(p.stat().st_size for p in OUT.glob("*.webp")) // 1024
     have = sum(1 for _, srcs in codes.values() if srcs)
-    print(f"build_sprites: {len(made)} sprites for {have} of {len(codes)} custom species and "
-          f"regional forms ({kb} KB).")
+    print(f"build_sprites: {len(made)} sprites for {have} of {len(codes)} species ({kb} KB).")
     if missing:
-        print("No art in Art/Pokemon/ for: " + ", ".join(missing))
+        print(f"No art in Art/Pokemon/ for {len(missing)} Tasmere dex species: " + ", ".join(missing))
+    if unused:
+        print(f"{len(unused)} images in Art/Pokemon/ match no species in either dex: " + ", ".join(unused))
     print("Now run  python app/tools/upload_sprites.py  and commit app/js/sprite-index.js "
           "(never app/assets/sprites/).")
 

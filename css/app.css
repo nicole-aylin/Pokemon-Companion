@@ -1019,6 +1019,8 @@ main:has(.team-dash), main:has(.battle-dash) { max-width: 1480px; }
 .dex-no { font-size: 10.5px; color: var(--muted); }
 .dex-mono { width: 38px; height: 38px; border-radius: 99px; color: #fff; text-shadow: 0 1px 2px rgba(0,0,0,.6); font-weight: 700; display: flex; align-items: center; justify-content: center; }
 .dex-mono.big { width: 84px; height: 84px; font-size: 34px; border: 3px solid var(--bezel); flex: none; }
+.dex-mono.has-sprite { border-radius: 10px; text-shadow: none; }
+.dex-mono.big.has-sprite { border-radius: 16px; border: 3px solid var(--bezel); padding: 4px; }
 .dex-name { font-size: 12.5px; font-weight: 600; text-align: center; line-height: 1.15; }
 .dex-tile.unknown .dex-name { color: #6b7178; }
 .dex-state { font-size: 10.5px; font-weight: 600; color: var(--muted); }
@@ -1032,6 +1034,7 @@ main:has(.team-dash), main:has(.battle-dash) { max-width: 1480px; }
 .dex-dice .lbl { display: block; font-size: 10px; }
 .dex-add { display: flex; gap: 6px; flex-wrap: wrap; }
 .dex-add input { flex: 1; min-width: 120px; }
+.dex-bar .dex-add { flex: 1 1 100%; margin-top: 2px; }
 @media (max-width: 899px) { .dex-tiles { max-height: none; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); } .dex-bar .dex-search { flex: 1 1 100%; width: 100%; } }
 
 /* ================================================================ Breeding (as P-Breeding): pairs | eggs | buy and sell */

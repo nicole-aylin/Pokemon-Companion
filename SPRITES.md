@@ -1,6 +1,6 @@
 # Updating the sprites
 
-A quick reference for adding or changing custom species' sprites once the private bucket is set up. The one-time setup is in [SETUP.md](SETUP.md) under "Where the sprites live (private)".
+A quick reference for adding or changing sprites once the private bucket is set up. The one-time setup is in [SETUP.md](SETUP.md) under "Where the sprites live (private)".
 
 Run every command from the **PokemonTTRPG** folder.
 
@@ -19,7 +19,7 @@ Players' browsers keep each sprite once downloaded. They fetch it again only whe
 
 1. **Add the image** to `Art/Pokemon/`, named after the species, such as `Albuff.png`. Case, spaces and punctuation don't matter, so `Avalugg_Regional.png` matches "Avalugg (Regional)".
    - For different male and female looks, use `<name>_male.png` and `<name>_female.png`.
-   - Only **custom species** get sprites: species in `Rules/Data/TM-Dex.md` that aren't in `Rules/Data/Pokedex.md`. Art for official species is ignored.
+   - Any species in `Rules/Data/TM-Dex.md` or `Rules/Data/Pokedex.md` can have a sprite: custom, canon or a regional form. A regional form needs its own image (`Gyarados_Regional.png`): it never uses the canon one.
 2. **Build the sprites:**
    ```powershell
    python app/tools/build_sprites.py

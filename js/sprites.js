@@ -1,8 +1,7 @@
-// Sprites for the custom species (tools/build_sprites.py makes them from the art in Art/Pokemon/).
+// Sprites for every species with art (tools/build_sprites.py makes them from Art/Pokemon/).
 //
 // avatar() is the small square shown beside a Pokemon: its sprite when the species has one, else
-// the usual initial on the type colour. Official species never have a sprite, so they always get
-// the initial, and so does any custom species with no art yet.
+// the usual initial on the type colour, as for a species with no art yet.
 //
 // Where the images come from:
 // - With SPRITE_BUCKET set (firebase-config.js) and Firebase on: the private Storage bucket, as

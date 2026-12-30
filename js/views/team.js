@@ -945,14 +945,16 @@ export function mount(root, ctx, param) {
     const tile = n => { const st = stateOf(n), info = C.speciesInfo(R.dex.get(n)), known = st !== 'unknown';
       return `<button class="dex-tile dex-pick ${st} ${n === state.dexSel ? 'sel' : ''}" data-s="${esc(n)}" ${known ? `data-name="${esc(n.toLowerCase())}"` : ''} aria-label="${known ? esc(n) : `Number ${esc(no(n) || '?')}, not seen yet`}">
         <span class="dex-no">${esc(no(n) || '—')}</span>
-        <span class="dex-mono g" style="background:${known ? typeFill(info?.types || []) : 'var(--key-edge)'}">${known ? esc(n[0]) : '?'}</span>
+        ${known ? avatar({ species: n, label: n, bg: typeFill(info?.types || []), cls: 'dex-mono g' }) : `<span class="dex-mono g" style="background:var(--key-edge)">?</span>`}
         <span class="dex-name">${known ? esc(n) : '???'}</span><span class="dex-state">${{ caught: 'Caught', seen: 'Seen', unknown: 'Unknown' }[st]}</span></button>`; };
     return `<div class="dex-grid">
     <section class="scr dex-main">
       <div class="dex-bar"><button class="chip dex-filter ${f === 'all' ? 'on' : ''}" data-f="all">All · ${names.length}</button>
         <button class="chip dex-filter ${f === 'caught' ? 'on' : ''}" data-f="caught">Caught · ${esc(caught.size)}</button>
         <button class="chip dex-filter ${f === 'seen' ? 'on' : ''}" data-f="seen">Seen · ${seen.size - caught.size}</button>
-        <span class="spacer"></span><input class="dex-search" type="search" placeholder="Search" aria-label="Search the Pokedex"></div>
+        <span class="spacer"></span><input class="dex-search" type="search" placeholder="Search" aria-label="Search the Pokedex">
+        ${edit ? `<form class="add-dex dex-add"><input name="s" list="dl-species" placeholder="Species to mark" required aria-label="Species to mark" maxlength="60">
+          <button name="k" value="seen">Mark seen</button><button name="k" value="caught">Mark caught</button></form>` : ''}</div>
       ${list.length ? `<div class="dex-tiles">${list.map(tile).join('')}</div>` : `<p class="muted">${R.dex.size ? 'None yet.' : 'Load the rules data on the Campaigns screen to see the whole Pokedex.'}</p>`}
     </section>
     ${dexPanel(t, edit, state.dexSel, { stateOf, no, mine })}
@@ -960,20 +962,29 @@ export function mount(root, ctx, param) {
   }
 
   function dexPanel(t, edit, name, { stateOf, no, mine }) {
-    const addForm = edit ? `<form class="add-dex dex-add"><input name="s" list="dl-species" placeholder="Species" required aria-label="Species" maxlength="60">
-      <button name="k" value="seen">Mark seen</button><button name="k" value="caught">Mark caught</button></form>` : '';
-    if (!name) return `<section class="scr dex-panel"><p class="muted">Pick a Pokemon, or mark one seen.</p>${addForm}</section>`;
+    if (!name) return `<section class="scr dex-panel"><p class="muted">Pick a Pokemon, or mark one seen.</p></section>`;
     const st = stateOf(name), known = st !== 'unknown';
     const row = R.dex.get(name), info = C.speciesInfo(row);
     const g = k => String(row?.[k] ?? '').trim();
     const title = g('Title') || g('The ??? Pokémon');
     const ownedHere = mine.filter(p => p.species === name);
     const cell = (l, v) => `<div class="tile"><div class="lbl">${l}</div><strong>${esc(v || '–')}</strong></div>`;
+    // Extra dex fields, each left off when the dex has nothing for it.
+    const has = v => v && v !== '-';
+    const unit = (v, u) => /^\d+(\.\d+)?$/.test(v) ? `${v} ${u}` : v;
+    const gender = (() => { const v = g('Gender') || g('Gender Ratio'), n = v.match(/\d+(\.\d+)?/g);
+      return n?.length === 2 ? `${n[0]}% ♂ · ${n[1]}% ♀` : v; })();
+    const facts = [['Height', unit(g('Height'), 'm')], ['Weight', unit(g('Weight'), 'kg')], ['Gender', gender],
+      ['Movement', g('Movement')], ['Leveling rate', g('Leveling Rate')], ['Egg cycle', g('Egg Cycle')]].filter(([, v]) => has(v));
+    const entry = g('Pokedex'), eggs = g('Egg Group(s)');
     return `<section class="scr dex-panel">
-      <div class="dex-hero lcd"><span class="dex-mono big g" style="background:${known ? typeFill(info?.types || []) : 'var(--key-edge)'}">${known ? esc(name[0]) : '?'}</span>
+      <div class="dex-hero lcd">${known ? avatar({ species: name, label: name, bg: typeFill(info?.types || []), cls: 'dex-mono big g' }) : `<span class="dex-mono big g" style="background:var(--key-edge)">?</span>`}
         <div><div class="small">No. ${esc(no(name) || '?')}${known && title ? ` · ${esc(title)}` : ''} · ${{ caught: 'caught', seen: 'seen', unknown: 'not seen yet' }[st]}</div>
           <h2>${known ? esc(name) : '???'}</h2>${known ? typeLoz(info?.types || []) : ''}</div></div>
-      ${known && info ? `<div class="three-tiles">${cell('Catch die', info.catchDie)}${cell('Species skill', info.speciesSkill)}${cell('Rarity · size', [info.rarity, g('Size')].filter(Boolean).join(' · '))}</div>
+      ${known && info ? `${has(entry) ? `<div class="tile"><div class="lbl">Pokedex entry</div><div class="small">${esc(entry)}</div></div>` : ''}
+      <div class="three-tiles">${cell('Catch die', info.catchDie)}${cell('Species skill', info.speciesSkill)}${cell('Rarity · size', [info.rarity, g('Size')].filter(Boolean).join(' · '))}</div>
+      ${facts.length ? `<div class="three-tiles">${facts.map(([l, v]) => cell(l, v)).join('')}</div>` : ''}
+      ${has(eggs) ? `<div class="tile"><div class="lbl">Egg groups</div><div class="small">${esc(eggs)}</div></div>` : ''}
       <div class="tile"><div class="lbl">Stat dice</div><div class="dex-dice">${C.POKE_STATS.map(([k]) => `<span><span class="lbl">${esc(SHORT[k])}</span><strong>${esc(info.base[k] || '–')}</strong></span>`).join('')}</div></div>
       <div class="tile"><div class="lbl">Abilities</div><div class="small">${esc([g('Ability 1'), g('Ability 2')].filter(x => x && x !== '-').join(' · ') || '–')}${info.hidden && info.hidden !== '-' ? ` · hidden: ${esc(info.hidden)}` : ''}</div></div>
       <div class="tile"><div class="lbl">Evolves</div><div class="small">${esc(info.evolution && info.evolution !== '-' ? info.evolution : 'Does not evolve')}</div></div>
@@ -985,7 +996,6 @@ export function mount(root, ctx, param) {
         ${st !== 'caught' ? `<button class="key dex-mark" data-k="caught" data-s="${esc(name)}">Mark caught</button>` : ''}
         ${st === 'caught' && !ownedHere.length ? `<button class="key remove-dex" data-k="caught" data-s="${esc(name)}">Not caught</button>` : ''}
         ${st !== 'unknown' && !ownedHere.length ? `<button class="key remove-dex" data-k="seen" data-s="${esc(name)}">Not seen</button>` : ''}</div>` : ''}
-      ${addForm}
     </section>`;
   }
 

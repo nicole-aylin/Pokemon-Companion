@@ -86,7 +86,7 @@ Run it again after adding or changing art, then run `python app/tools/upload_spr
 
 ### Where the sprites live (private)
 
-The images are **not** published with the site: `.gitignore` keeps `app/assets/sprites/` out of git. They live in a private Cloud Storage bucket that only signed-in players can read, set by `SPRITE_BUCKET` in `js/firebase-config.js`. Each player's browser downloads each sprite once and keeps it (it works offline after that), and fetches it again only when the art changes. With `SPRITE_BUCKET` empty, or in `?local` mode, the app reads `app/assets/sprites/` instead, so sprites show on this PC and nowhere else.
+The images are **not** published with the site: `.gitignore` keeps `app/assets/sprites/` out of git. They live in a private Cloud Storage bucket that only your players can read (people in one of your campaigns: see the player pass below), set by `SPRITE_BUCKET` in `js/firebase-config.js`. Each player's browser downloads each sprite once and keeps it (it works offline after that), and fetches it again only when the art changes. With `SPRITE_BUCKET` empty, or in `?local` mode, the app reads `app/assets/sprites/` instead, so sprites show on this PC and nowhere else.
 
 For adding, changing or removing sprites later, see [SPRITES.md](SPRITES.md).
 
@@ -94,13 +94,15 @@ Setting up the bucket (once):
 
 1. **Blaze plan.** Cloud Storage needs it. Firebase console → gear → **Usage and billing** → **Modify plan** → Blaze. Then in the Google Cloud console → **Billing** → **Budgets & alerts**, add a budget (say AU$2 a month) so you get an email if anything ever costs money. Sign-in and Firestore stay within their free amounts as before.
 2. **The bucket.** Firebase console → **Storage** → **Get started**. Firebase names the bucket itself (`pokemon-companion-381bf.firebasestorage.app`); that's fine. When it asks for the location, choose **US-CENTRAL1** (Storage's free amounts only apply in `us-central1`, `us-east1` and `us-west1`; the rest of the project stays in Melbourne, and the location can't be changed later). Start in **production mode**: step 3 replaces its rules.
-3. **The rules.** **Storage → Rules**, paste `app/storage.rules`, and **Publish**.
+3. **The rules.** Publish `app/firestore.rules` first (it allows the player pass), then **Storage → Rules**, paste `app/storage.rules`, and **Publish**. The first time, the console asks to let Storage read Firestore: allow it, or every sprite is refused.
 4. **The app.** Put the bucket's name in `SPRITE_BUCKET` in `js/firebase-config.js`, without `gs://`: `pokemon-companion-381bf.firebasestorage.app`.
 5. **The Google Cloud CLI.** Install it from https://cloud.google.com/sdk/docs/install (it doesn't need Node), then sign in as the account that owns the project: `gcloud auth login`.
 6. **Upload.** `python app/tools/upload_sprites.py`. It sets the bucket's CORS from `app/cors.json` (the addresses the app may read the bucket from) and copies the sprites up. If the app ever runs at another address, add it to `cors.json` and run this again.
 7. Commit and push. Players see the sprites the next time they open the app.
 
-If a sprite shows only its initial on the published app, open the browser's console (F12): `storage/unauthorized` means the rules aren't published on that bucket, and a CORS error means `cors.json` doesn't list the address.
+**The player pass.** Storage rules can't look through campaigns, so after sign-in the app writes a small Firestore document, `players/<your email>`, naming one campaign you're in. The Firestore rules only accept it if that campaign really lists you, and the Storage rules only hand out a sprite if your pass names a campaign that still lists you. It's rewritten on every visit, so someone who leaves every campaign loses access the next time they open the app (or straight away, if the campaign named on their pass drops them). Someone in no campaign sees initials instead of sprites.
+
+If a sprite shows only its initial on the published app, open the browser's console (F12): `storage/unauthorized` means the rules aren't published on that bucket, that Storage wasn't allowed to read Firestore, or that this person is in no campaign. A `player pass` warning means the Firestore rules aren't published yet. A CORS error means `cors.json` doesn't list the address.
 
 ## Turn on sharing (Firebase, free Spark plan)
 

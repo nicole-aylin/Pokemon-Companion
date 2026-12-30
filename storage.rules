@@ -3,15 +3,25 @@ rules_version = '2';
 // than one bucket, each has its own rules: choose the SPRITE_BUCKET one in the list at the top.)
 //
 // Who can do what:
-// - Anyone signed in with a verified email (as in firestore.rules) can read the sprites: that is
-//   any Google account, not only the players in your campaigns.
+// - Only your players can read the sprites: someone signed in with a verified email (as in
+//   firestore.rules) whose player pass, players/<their email> in Firestore, names a campaign that
+//   still lists them as a member. The app writes the pass after sign-in (backend.js). Checking it
+//   costs two Firestore reads per sprite the first time a device loads it (it's kept after that).
+//   The first time you publish this, the console asks to let Storage read Firestore: allow it.
 // - Nobody can write through the app. tools/upload_sprites.py uploads them with your own Google
 //   Cloud sign-in, which these rules don't apply to.
 // - Everything else in the bucket is closed.
 service firebase.storage {
   match /b/{bucket}/o {
+    function player() {
+      let me = request.auth.token.email.lower();
+      let pass = /databases/(default)/documents/players/$(me);
+      let campaign = /databases/(default)/documents/campaigns/$(firestore.get(pass).data.cid);
+      return firestore.exists(pass) && firestore.exists(campaign)
+        && me in firestore.get(campaign).data.get('members', []);
+    }
     match /sprites/{file} {
-      allow read: if request.auth != null && request.auth.token.email_verified == true;
+      allow read: if request.auth != null && request.auth.token.email_verified == true && player();
       allow write: if false;
     }
   }

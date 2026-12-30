@@ -40,9 +40,15 @@ export const firebaseEnabled = !!FIREBASE_CONFIG.apiKey && !forceLocal;
 export const spritesFromBucket = firebaseEnabled && !!SPRITE_BUCKET;
 let signedInApp;
 const appSignedIn = new Promise(resolve => (signedInApp = resolve));
+// The player pass: storage.rules only let someone read a sprite if players/<their email> names a
+// campaign they're a member of. The app writes it after sign-in (watchCampaigns, below), and
+// sprite requests wait for that, or for 8 seconds at most.
+let passWritten;
+const passReady = new Promise(resolve => (passWritten = resolve));
 let storage;
 /** The sprite file at `path` in the sprite bucket (such as 'sprites/0ab86ddd.webp'), as a Blob. */
 export async function spriteBlob(path) {
+  await Promise.race([passReady, new Promise(resolve => setTimeout(resolve, 8000))]);
   storage ||= appSignedIn.then(async app => {
     const St = await import(CDN + 'firebase-storage.js');
     return { St, bucket: St.getStorage(app, `gs://${SPRITE_BUCKET}`) };
@@ -360,10 +366,20 @@ async function firebaseBackend() {
     signOut: async () => { try { window.google?.accounts.id.disableAutoSelect(); } catch {} await Au.signOut(auth); location.reload(); },
     watchCampaigns(cb) {
       const q = Fs.query(Fs.collection(fs, 'campaigns'), Fs.where('members', 'array-contains', email));
+      let passSent = false;
       return Fs.onSnapshot(q, { includeMetadataChanges: true }, snap => {
         setStatus(snap.metadata.fromCache || !navigator.onLine ? 'offline' : 'synced');
         cb(snap.docs.map(d => ({ ...d.data(), id: d.id })));
-      }, err => { console.error(err); cb([]); });
+        // once the server has answered: the player pass for the sprites (see spriteBlob), naming
+        // any campaign this person is in. It's written again each visit, so it follows them if
+        // they leave that campaign; someone in no campaign gets none, and sees initials instead.
+        if (passSent || snap.metadata.fromCache) return;
+        passSent = true;
+        if (!snap.docs.length) { passWritten(); return; }
+        Fs.setDoc(Fs.doc(fs, 'players', email), { cid: snap.docs[0].id, at: Date.now() })
+          .catch(err => console.warn('player pass', err?.code || err))
+          .finally(passWritten);
+      }, err => { console.error(err); cb([]); passWritten(); });
     },
     async createCampaign(meta) {
       const ref = Fs.doc(Fs.collection(fs, 'campaigns'));

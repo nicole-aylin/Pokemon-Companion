@@ -31,8 +31,16 @@ emulator for the `demo-tasmere` test project.
   collections, `rules` and `marts`, the `by` check, the append-only collections, character
   sheets and trades, shared notes, owner-only deletes from the world and story, and the fully
   shared collections.
-- `storage.test.js`: the sprite bucket (verified sign-in to read, no writes, nothing outside
-  `sprites/`).
+- `firestore.test.js` also covers the campaign makers list (`settings/creators`: who can create
+  campaigns, and that nobody can read or change the list through the app) and the sprite pass
+  (`players/<email>`: only your own, only naming a campaign that lists you, only `cid` and `at`).
+- `storage.test.js`: the sprite bucket, with the Firestore emulator alongside, because the Storage
+  rules read the sprite pass: a member with a valid pass can read sprites; no pass, a forged pass,
+  a pass for a campaign you left (or that dropped you, or was deleted), an unverified email or no
+  sign-in can't. Nobody writes, and nothing outside `sprites/` is open.
+
+The Firestore emulator can say it's ready a moment before it accepts rules on Windows
+(`ECONNRESET`), so `firestore.test.js` retries loading them for up to 15 seconds.
 
 When you change a rule, change or add the test for it, and keep `OWNER_WRITES` and
 `OWNER_DELETES` in `js/store.js` in step with the rules.

@@ -14,14 +14,24 @@ import {
 setLogLevel('silent');
 
 const GM = 'gm@tasmere.test', P1 = 'p1@tasmere.test', P2 = 'p2@tasmere.test', OUT = 'out@tasmere.test', UNV = 'unv@tasmere.test';
+// the campaign makers list (settings/creators): MAKER is on it but in no campaign yet
+const MAKER = 'maker@tasmere.test';
 const CID = 'camp1', CODE = 'invite-abc';
 
 let env;
 before(async () => {
-  env = await initializeTestEnvironment({
-    projectId: 'demo-tasmere',
-    firestore: { rules: readFileSync(new URL('../../firestore.rules', import.meta.url), 'utf8'), host: '127.0.0.1', port: 8080 },
-  });
+  // On Windows the Firestore emulator can report itself ready a moment before it accepts rules
+  // (ECONNRESET), so this tries for up to 15 seconds. A real problem in the rules still fails.
+  const rules = readFileSync(new URL('../../firestore.rules', import.meta.url), 'utf8');
+  for (let tries = 1; ; tries++) {
+    try {
+      env = await initializeTestEnvironment({ projectId: 'demo-tasmere', firestore: { rules, host: '127.0.0.1', port: 8080 } });
+      return;
+    } catch (e) {
+      if (e?.code !== 'ECONNRESET' && e?.code !== 'ECONNREFUSED' || tries >= 30) throw e;
+      await new Promise(r => setTimeout(r, 500));
+    }
+  }
 });
 after(async () => { await env?.cleanup(); });
 
@@ -40,6 +50,7 @@ beforeEach(async () => {
   await env.withSecurityRulesDisabled(async ctx => {
     const db = ctx.firestore();
     await setDoc(camp(db), RECORD);
+    await setDoc(doc(db, 'settings', 'creators'), { emails: [GM, P1, MAKER, UNV] });
     await setDoc(sub(db, 'gm_notes', 'n1'), packed(GM));
     await setDoc(sub(db, `private_${P1}`, 'n1'), packed(P1));
     await setDoc(sub(db, 'rules', 'manifest'), packed(GM));
@@ -70,11 +81,38 @@ test('the campaign list query (members array-contains me) is allowed', async () 
   await assertFails(getDocs(collection(db, 'campaigns')));
 });
 
-test('anyone signed in can create a campaign, only with themselves as owner and member', async () => {
-  await assertSucceeds(setDoc(doc(as(OUT), 'campaigns', 'new1'), { name: 'Mine', ownerEmail: OUT, members: [OUT] }));
-  await assertFails(setDoc(doc(as(OUT), 'campaigns', 'new2'), { name: 'Theirs', ownerEmail: GM, members: [OUT, GM] }));
-  await assertFails(setDoc(doc(as(OUT), 'campaigns', 'new3'), { name: 'Not in it', ownerEmail: OUT, members: [GM] }));
+test('people on the makers list can create a campaign, only with themselves as owner and member', async () => {
+  await assertSucceeds(setDoc(doc(as(MAKER), 'campaigns', 'new1'), { name: 'Solo', ownerEmail: MAKER, members: [MAKER] }));
+  await assertSucceeds(setDoc(doc(as(P1), 'campaigns', 'new1b'), { name: 'P1 solo', ownerEmail: P1, members: [P1] }));
+  await assertFails(setDoc(doc(as(MAKER), 'campaigns', 'new2'), { name: 'Theirs', ownerEmail: GM, members: [MAKER, GM] }));
+  await assertFails(setDoc(doc(as(MAKER), 'campaigns', 'new3'), { name: 'Not in it', ownerEmail: MAKER, members: [GM] }));
+  // on the list, but the email isn't verified
   await assertFails(setDoc(doc(as(UNV, false), 'campaigns', 'new4'), { name: 'Unverified', ownerEmail: UNV, members: [UNV] }));
+});
+
+test('someone not on the makers list cannot create a campaign, even a member of another one', async () => {
+  await assertFails(setDoc(doc(as(OUT), 'campaigns', 'new5'), { name: 'Stranger', ownerEmail: OUT, members: [OUT] }));
+  await assertFails(setDoc(doc(as(P2), 'campaigns', 'new6'), { name: 'P2 solo', ownerEmail: P2, members: [P2] }));
+});
+
+test('the makers list is matched in lower case, as the app saves emails', async () => {
+  await assertSucceeds(setDoc(doc(as('MAKER@tasmere.test'), 'campaigns', 'new7'), { name: 'Caps', ownerEmail: MAKER, members: [MAKER] }));
+});
+
+test('without a makers list, nobody can create a campaign', async () => {
+  await env.withSecurityRulesDisabled(ctx => deleteDoc(doc(ctx.firestore(), 'settings', 'creators')));
+  await assertFails(setDoc(doc(as(GM), 'campaigns', 'new8'), { name: 'GM', ownerEmail: GM, members: [GM] }));
+});
+
+test('the makers list can be neither read nor changed through the app, even by someone on it', async () => {
+  for (const email of [GM, MAKER, OUT]) {
+    await assertFails(getDoc(doc(as(email), 'settings', 'creators')));
+    await assertFails(setDoc(doc(as(email), 'settings', 'creators'), { emails: [email] }));
+    await assertFails(updateDoc(doc(as(email), 'settings', 'creators'), { emails: arrayUnion(OUT) }));
+    await assertFails(deleteDoc(doc(as(email), 'settings', 'creators')));
+  }
+  await assertFails(setDoc(doc(as(OUT), 'settings', 'other'), { emails: [OUT] }));
+  await assertFails(getDoc(doc(anon(), 'settings', 'creators')));
 });
 
 test('only the owner changes the record, and the owner must stay a member', async () => {
@@ -235,4 +273,50 @@ test('everything else is fully shared: any member creates, changes and deletes',
     await assertSucceeds(setDoc(sub(as(P2), coll, 'x'), packed(P2)));
     await assertSucceeds(deleteDoc(sub(as(P2), coll, 'x')));
   }
+});
+
+// ------------------------------------------------------------------ the sprite pass (players/<email>)
+const pass = (db, email) => doc(db, 'players', email);
+
+test('a member writes their own pass, naming a campaign that lists them', async () => {
+  // as backend.js writes it
+  await assertSucceeds(setDoc(pass(as(P1), P1), { cid: CID, at: Date.now() }));
+  await assertSucceeds(setDoc(pass(as(P1), P1), { cid: CID, at: Date.now() }));   // again next visit
+  await assertSucceeds(getDoc(pass(as(P1), P1)));
+  await assertSucceeds(setDoc(pass(as(GM), GM), { cid: CID, at: 1 }));            // the owner is a member too
+});
+
+test('a pass can\'t name a campaign you\'re not in, or one that doesn\'t exist', async () => {
+  await assertFails(setDoc(pass(as(OUT), OUT), { cid: CID, at: 1 }));
+  await assertFails(setDoc(pass(as(P1), P1), { cid: 'no-such-campaign', at: 1 }));
+  await env.withSecurityRulesDisabled(ctx => setDoc(doc(ctx.firestore(), 'campaigns', 'other'), { name: 'Other', ownerEmail: MAKER, members: [MAKER] }));
+  await assertFails(setDoc(pass(as(P1), P1), { cid: 'other', at: 1 }));
+});
+
+test('nobody writes or reads someone else\'s pass', async () => {
+  await assertFails(setDoc(pass(as(P1), P2), { cid: CID, at: 1 }));      // P2 is a member, but it isn't P1's pass
+  await assertFails(setDoc(pass(as(GM), P1), { cid: CID, at: 1 }));      // not even the owner
+  await assertFails(setDoc(pass(as(OUT), P1), { cid: CID, at: 1 }));
+  await env.withSecurityRulesDisabled(ctx => setDoc(pass(ctx.firestore(), P2), { cid: CID, at: 1 }));
+  await assertFails(getDoc(pass(as(P1), P2)));
+  await assertFails(getDoc(pass(as(GM), P2)));
+  await assertFails(deleteDoc(pass(as(P1), P2)));
+  await assertFails(getDocs(collection(as(P1), 'players')));            // no listing everyone's
+  await assertSucceeds(deleteDoc(pass(as(P2), P2)));
+});
+
+test('a pass holds only cid and at, and cid must be text', async () => {
+  await assertFails(setDoc(pass(as(P1), P1), { cid: CID, at: 1, admin: true }));
+  await assertFails(setDoc(pass(as(P1), P1), { cid: 7, at: 1 }));
+  await assertFails(setDoc(pass(as(P1), P1), { at: 1 }));
+});
+
+test('unverified and signed-out people can\'t write a pass', async () => {
+  await assertFails(setDoc(pass(as(UNV, false), UNV), { cid: CID, at: 1 }));
+  await assertFails(setDoc(pass(anon(), P1), { cid: CID, at: 1 }));
+});
+
+test('someone who left their only campaign can\'t write a new pass for it', async () => {
+  await updateDoc(camp(as(P1)), { members: arrayRemove(P1), formerMembers: arrayUnion(P1) });
+  await assertFails(setDoc(pass(as(P1), P1), { cid: CID, at: 1 }));
 });

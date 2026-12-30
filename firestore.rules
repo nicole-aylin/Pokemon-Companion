@@ -12,6 +12,8 @@ rules_version = '2';
 //   emails (yours included). Nobody can read or change it through the app: edit it in the
 //   Firebase console, which these rules don't apply to (SETUP.md → Who can make campaigns).
 //   Without it, a stranger with a Google account could fill the project's free daily limits.
+// - players/<email> is that person's sprite pass (storage.rules): it names a campaign they're a
+//   member of, and only they can write it, only with a campaign that really lists them.
 // - Only people in `members` can open a campaign. Only the owner can change its record
 //   (name, people, archive, handing over ownership) or delete it. A player can leave a campaign:
 //   their email moves from `members` to `formerMembers`, and nothing else changes.
@@ -56,6 +58,15 @@ service cloud.firestore {
     // The campaign makers list: edited in the Firebase console only.
     match /settings/{doc} {
       allow read, write: if false;
+    }
+
+    // The sprite pass (storage.rules): { cid, at }, where cid is a campaign that lists this person.
+    match /players/{email} {
+      allow read, delete: if signedIn() && email == myEmail();
+      allow create, update: if signedIn() && email == myEmail()
+        && request.resource.data.keys().hasOnly(['cid', 'at'])
+        && request.resource.data.cid is string
+        && myEmail() in get(/databases/$(database)/documents/campaigns/$(request.resource.data.cid)).data.members;
     }
 
     match /campaigns/{cid} {

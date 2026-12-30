@@ -140,7 +140,7 @@ Only a sheet's player and the campaign owner can change it. When a player ends t
 With the key on the owner's device:
 
 - **End the day** first checks the app's date against Today in LegendKeeper, and offers to switch to LegendKeeper's date if they differ.
-- After the day ends, the day's events go to the Events lane on the day that ended, and Today moves to the new day. The app then reads Today back to check it moved. After that, the Discord message is posted.
+- After the day ends, the day's events go to the Events lane on the day that ended, and Today moves to the new day. The app then reads Today back to check it moved. The Discord message and roll log are posted before this sync, so a LegendKeeper failure or a LegendKeeper call that hangs (it gives up after 20 seconds) never holds them back.
 - **Undo that day end** removes those events and moves Today back. A Discord post can't be undone, so delete it in Discord if it should go.
 - **Set the date** can move Today too.
 

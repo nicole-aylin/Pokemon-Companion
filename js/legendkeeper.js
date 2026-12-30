@@ -25,8 +25,9 @@ async function call(key, method, path, body) {
   const url = `${BASE}${p.endsWith('/') ? p : p + '/'}${q ? '?' + q : ''}`;
   let r;
   try {
-    r = await fetch(url, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
-  } catch {
+    r = await fetch(url, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(20000) });
+  } catch (err) {
+    if (err?.name === 'TimeoutError') throw new Error('LegendKeeper took more than 20 seconds to answer, so the sync stopped. Use Sync now on the Calendar to try again.');
     // LegendKeeper leaves the CORS header off some error answers, so a bad key can look like this too
     throw new Error('LegendKeeper did not answer (or refused the key). Check the API key and the connection.');
   }

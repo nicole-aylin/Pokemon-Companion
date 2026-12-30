@@ -703,11 +703,14 @@ export function mount(root, ctx, param = '') {
     if (!weather && W.canAutoRoll(camp)) {
       try { weather = await W.rollDayWeather(camp, next, { auto: true }); } catch (err) { console.error('weather', err); }
     }
-    const lkMsg = await syncLK(iso);
+    // Discord goes first, and LegendKeeper after it, so a LegendKeeper failure can't hold the post back.
     const msg = D.dayEndMessage(iso, { hemisphere: hemi(), careDue, swarm, weather: weather ? T.weatherLine(weather) : '' });
     const rollLines = D.dayRollLines(camp.all('rolls'), iso);
     const rollHead = `🎲 **Rolls on ${D.longDate(iso)}** (${rollLines.length})`;
-    const posted = await postDiscord(msg, iso, { rollHead, rollLines });
+    let posted = '';
+    try { posted = await postDiscord(msg, iso, { rollHead, rollLines }); } catch (err) { console.error('discord', err); posted = `Discord: not posted (${err.message || err}).`; }
+    let lkMsg = '';
+    try { lkMsg = await syncLK(iso); } catch (err) { console.error('legendkeeper', err); lkMsg = `LegendKeeper: not synced. ${err.message || err}`; }
     const short = rationLog.filter(r => r.short);
     const res = modal(`It's ${D.shortDate(next)}`, `<p>${esc(D.longDate(next))}, ${esc(D.season(next, hemi()))}.</p>
       <ul class="small">
@@ -745,13 +748,13 @@ export function mount(root, ctx, param = '') {
       const r = await fetch(url.split('?')[0] + '?wait=true', { method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ content: text, allowed_mentions: { parse: [] } }) });
       if (!r.ok) return `Discord: not posted (Discord answered ${r.status}).`;
-      await saveDay(iso, d => { d.end = { ...(d.end || {}), posted: Date.now() }; }, 'Posted the day end to Discord');
-      if (!rollLines.length) return 'Posted the day-end message to Discord (no rolls that day).';
-      const rolls = await postRolls(url.split('?')[0] + '?wait=true', iso, rollHead, rollLines);
-      return `Posted the day-end message to Discord${rolls}`;
     } catch {
       return 'Discord: no answer, so it may not have posted. Check the channel before posting again.';
     }
+    // the message is out: the roll log follows whatever happens to the bookkeeping
+    const rolls = rollLines.length ? await postRolls(url.split('?')[0] + '?wait=true', iso, rollHead, rollLines) : ' (no rolls that day).';
+    await saveDay(iso, d => { d.end = { ...(d.end || {}), posted: Date.now() }; }, 'Posted the day end to Discord').catch(err => console.error('discord bookkeeping', err));
+    return `Posted the day-end message to Discord${rolls}`;
   }
 
   async function postRolls(url, iso, head, lines) {

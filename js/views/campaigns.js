@@ -4,6 +4,8 @@ import { esc, modal, confirmBox, toast, download, slug, when } from '../ui.js';
 import { Campaign, COLLECTIONS, importCollections, privateColl, whisperColl } from '../store.js';
 import { newCode } from './setup.js';
 import { checkRulesFile, saveRulesFile } from '../rules.js';
+import { uploadsOn, deleteFile } from '../backend.js';
+import { trainerSpritePath } from '../sprites.js';
 
 const inGameDate = c => {
   const d = c.config?.calendar?.current || c.config?.calendar?.start;
@@ -206,6 +208,20 @@ export function mount(root, ctx) {
     });
     if (choice !== 'delete') return;
     if (ctx.campaign?.id === c.id) ctx.closeCampaign();
+    // uploaded trainer sprites live in the Storage bucket, not Firestore. They go first: the bucket's
+    // rules look up the campaign and the trainer, so they can't be deleted once those are gone. If
+    // one fails, nothing else is deleted yet, so deleting again tries the rest.
+    if (uploadsOn) {
+      try {
+        const trainers = await ctx.backend.fetchAll(c.id, 'trainers');
+        const paths = new Set([...trainers.values()].flatMap(t => [t.sprite?.path, trainerSpritePath(c.id, t.id)]).filter(p => p?.startsWith(`trainers/${c.id}/`)));   // the rules allow no other path
+        for (const p of paths) await deleteFile(p);
+      } catch (err) {
+        console.error('sprites', err);
+        toast(`${c.name} wasn't deleted: a trainer sprite couldn't be removed (${err.code || err.message || err}). Try again.`, { error: true });
+        return;
+      }
+    }
     // every player's private collection too (notes, whispers), including people removed since
     const people = [...new Set([c.ownerEmail, ...(c.members || []), ...(c.formerMembers || [])].filter(Boolean))];
     await ctx.backend.deleteCampaign(c.id, [...COLLECTIONS, ...people.map(privateColl), ...people.map(whisperColl)]);

@@ -5,6 +5,7 @@
 //   createCampaign(meta) -> id
 //   updateCampaign(id, patch)
 //   deleteCampaign(id, collections)      deletes the record and every document in those collections
+//   fetchAll(cid, coll)                  -> Map: every document, once (no listener)
 //   watch(cid, coll, cb) -> unsubscribe  cb(Map id -> value)
 //   watchLatest(cid, coll, n, cb)        the same, for only the n newest documents (by `updated`)
 //   fetchOlder(cid, coll, before, n)     -> Map: the n newest documents saved before `before` (ms)
@@ -193,6 +194,11 @@ function localBackend() {
     },
     watchLatest(cid, coll, n, cb) {
       return this.watch(cid, coll, map => cb(newest(map, n)));
+    },
+    async fetchAll(cid, coll) {
+      const k = ckey(cid, coll);
+      const all = BIG.has(coll) ? (await idb.get(k)) || {} : read(k);
+      return new Map(Object.entries(all).map(([id, d]) => [id, tidyDoc(coll, d)]));
     },
     async fetchOlder(cid, coll, before, n) {
       const all = Object.entries(read(ckey(cid, coll))).filter(([, v]) => when(v) < before).map(([id, d]) => [id, tidyDoc(coll, d)]);
@@ -448,6 +454,10 @@ async function firebaseBackend() {
       return Fs.onSnapshot(q, snap => {
         cb(new Map(snap.docs.map(d => [d.id, unpack(d, coll)]).filter(([, v]) => v)));
       }, err => { console.warn(coll, err.code); cb(new Map()); });
+    },
+    async fetchAll(cid, coll) {
+      const snap = await Fs.getDocs(ccol(cid, coll));
+      return new Map(snap.docs.map(d => [d.id, unpack(d, coll)]).filter(([, v]) => v));
     },
     async fetchOlder(cid, coll, before, n) {
       const q = Fs.query(ccol(cid, coll), Fs.where('updated', '<', before), Fs.orderBy('updated', 'desc'), Fs.limit(n));

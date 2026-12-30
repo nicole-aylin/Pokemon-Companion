@@ -137,6 +137,12 @@ test("the campaign owner can upload or remove any trainer's sprite, even one wit
   await assertSucceeds(as(GM).ref(trainerSprite('t2')).delete());
 });
 
+test("once a campaign is deleted, even its owner can't remove its trainer sprites (so the app removes them first)", async () => {
+  await assertSucceeds(as(GM).ref(trainerSprite('t1')).getMetadata());
+  await env.withSecurityRulesDisabled(ctx => deleteDoc(doc(ctx.firestore(), 'campaigns', CID)));
+  await assertFails(as(GM).ref(trainerSprite('t1')).delete());
+});
+
 test("a player can't upload or remove another player's trainer sprite", async () => {
   await assertFails(as(NOPASS).ref(trainerSprite('t1')).put(BYTES, WEBP));
   await assertFails(as(NOPASS).ref(trainerSprite('t1')).delete());

@@ -18,7 +18,7 @@ import { weekOf } from '../marts.js';
 import { applyActivity, spentDay } from '../activities.js';
 import { typeFill } from '../icons.js';
 
-export function mount(root, ctx, param = '') {
+export function mount(root, ctx, param = '', { embed = false } = {}) {
   const camp = ctx.campaign;
   const me = camp.me.email;
   const setting = camp.record.config?.dex || (camp.record.setting === 'standard' ? 'standard' : 'tasmere');
@@ -52,10 +52,10 @@ export function mount(root, ctx, param = '') {
     const t = pick();
     if (!t) { root.innerHTML = '<section class="card"><h1>Breeding and eggs</h1><p>No trainers yet. Add one on the <a href="#team">Team screen</a>.</p></section>'; return; }
     const edit = canEdit(t);
-    root.innerHTML = `<div class="breed-dash">
-      <div class="dash-tabs"><a class="tab back-tab" href="#team/${esc(t.id)}">← ${esc(t.name)}</a><span class="tab on">Breeding</span></div>
+    root.innerHTML = `<div class="breed-dash ${embed ? 'embed' : ''}">
+      ${embed ? '' : `<div class="dash-tabs"><a class="tab back-tab" href="#team/${esc(t.id)}">← ${esc(t.name)}</a><span class="tab on">Breeding</span></div>`}
       <section class="scr bd-head"><h1>Breeding and eggs</h1>
-        <label class="small">Trainer <select class="pick-trainer">${trainers().map(x => `<option value="${esc(x.id)}" ${x.id === t.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>
+        ${embed ? '' : `<label class="small">Trainer <select class="pick-trainer">${trainers().map(x => `<option value="${esc(x.id)}" ${x.id === t.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>`}
         <span class="spacer"></span><span class="lcd money-lcd small"><span class="lbl">Money</span> <strong class="g">P${money(t).toLocaleString()}</strong></span>
         ${edit ? '' : '<span class="small muted">Only their player or the campaign owner can act for this trainer.</span>'}
         ${noRules ? '<p class="warn-text small">This campaign has no rules data yet, so the dex (egg groups, Egg Cycles, prices) isn\'t available. Load it on the Campaigns screen.</p>' : ''}</section>

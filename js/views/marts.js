@@ -12,10 +12,18 @@ import * as C from '../characters.js';
 import * as D from '../days.js';
 import * as M from '../marts.js';
 
+/** The bar along the top of the Shopping screens (World → Shopping): back to World, and the shop's parts. */
+export function shopBar(active, extra = '') {
+  const chip = (k, href, label) => `<a class="chip ${k === active ? 'on' : ''}" href="${href}" ${k === active ? 'aria-current="page"' : ''}>${label}</a>`;
+  return `<div class="st-bar shop-bar"><a class="key" href="#region">← World</a>
+    ${chip('marts', '#marts', 'Marts')}${chip('breeding', '#breeding', 'Buy and sell Pokemon')}
+    <span class="spacer"></span>${extra}</div>`;
+}
+
 export function mount(root, ctx, param = '') {
   const camp = ctx.campaign;
   const me = camp.me.email;
-  const state = { tab: 'marts', week: null, buyer: null };
+  const state = { view: 'week', town: param || null, week: null, buyer: null, basket: {}, basketFor: '' };
   let items = new Map();
   let pending = false;
 
@@ -32,47 +40,121 @@ export function mount(root, ctx, param = '') {
   const money = holder => C.holdings(camp.all('ledger'), holder).money;
   const P = n => `P${(+n || 0).toLocaleString()}`;
 
-  // ---------------------------------------------------------------- drawing
+  // ---------------------------------------------------------------- drawing (as P-Mart: towns | the shelf | the basket)
+  const placeOf = id => camp.get('locations', id) || (camp.isOwner ? camp.get('gm_locations', id) : null);
+  function townsList() {
+    const here = M.partyTown(camp);
+    const others = camp.isOwner ? M.martTowns(camp).filter(x => x.town.id !== here?.id) : [];
+    return [...(here ? [{ town: here, hidden: !!camp.get('gm_locations', here.id), here: true }] : []), ...others];
+  }
+  function selected() {
+    const list = townsList();
+    if (state.town && placeOf(state.town)) return placeOf(state.town);
+    return list[0]?.town || null;
+  }
+
   function draw() {
     const el = document.activeElement;
     if (el && root.contains(el) && el.matches('input, textarea, select')) { pending = true; return; }
     pending = false;
-    const t = town();
-    root.innerHTML = (param && t ? townPage(t) : listPage()) + `<datalist id="dl-mart-items">${[...items.keys()].sort().map(n => `<option value="${esc(n)}">`).join('')}</datalist>`;
+    const t = selected();
+    const open = t && M.partyTown(camp)?.id === t.id;
+    const key = `${t?.id || ''}:${thisWeek()}`;
+    if (state.basketFor !== key) { state.basket = {}; state.basketFor = key; }
+    root.innerHTML = shopBar('marts') + `<div class="mart-dash">${townsHtml(t)}
+      <section class="scr mt-mid">${state.view === 'list' ? regionalTab(regional()) : !t ? noTown() : open ? openMart(t) : closedMart(t)}</section>
+      ${basketHtml(t, open && state.view === 'week')}</div>`
+      + `<datalist id="dl-mart-items">${[...items.keys()].sort().map(n => `<option value="${esc(n)}">`).join('')}</datalist>`;
   }
 
-  function listPage() {
-    const week = thisWeek();
-    const here = M.partyTown(camp);
-    const reg = regional();
-    const others = camp.isOwner ? M.martTowns(camp).filter(x => x.town.id !== here?.id) : [];
+  function townsHtml(sel) {
+    const list = townsList();
     const travelling = camp.all('journeys').some(j => j.status === 'travelling');
-    const s = here ? stockFor(week, here.id) : null;
-    const n = s ? s.items.filter(i => i.qty === null || i.left > 0).length : 0;
-    return `<section class="card">
-      <header class="row wrap"><h1>Shopping</h1><span class="spacer"></span><a class="button-like" href="#trades">Trades</a><a class="button-like" href="#breeding">Buy and sell Pokemon</a></header>
-      <h2>Pokemarts</h2>
-      <div class="chips" role="tablist">
-        <button class="chip tab ${state.tab === 'marts' ? 'on' : ''}" data-tab="marts" role="tab" aria-selected="${state.tab === 'marts'}">Marts</button>
-        <button class="chip tab ${state.tab === 'list' ? 'on' : ''}" data-tab="list" role="tab" aria-selected="${state.tab === 'list'}">Regional list</button></div>
-      <p class="muted small">Week of ${esc(D.longDate(week))}. Only the Pokemart of the town the party is in opens, and only it gets stock: at the Sunday night restock, or when the party arrives.</p>
-    </section>
-    ${state.tab === 'list' ? regionalTab(reg) : `
-      ${!reg.items.length ? `<p class="card note">The regional list is empty, so marts have nothing to stock. Open <strong>Regional list</strong> to fill it.</p>` : ''}
-      ${here ? `<ul class="plain place-list card"><li><button class="row-btn open-mart" data-id="${esc(here.id)}"><span class="name">${esc(here.name)} Pokemart</span>
-          ${camp.get('gm_locations', here.id) ? '<span class="badge warn">🔒 Hidden</span>' : ''}
-          <span class="muted small sub">${s ? `${n} item${n === 1 ? '' : 's'} on the shelf` : 'No stock this week yet'}</span></button></li></ul>`
-        : `<p class="card muted">${travelling ? 'The party is on the road, so no Pokemart is open. ' : 'The party isn\'t in a town with a Pokemart. '}Set where the party is on the <a href="#travel">Travel</a> screen.</p>`}
-      ${others.length ? `<details class="card"><summary>Other towns' marts (only you see these)</summary>
-        <p class="muted small">For their changes to the regional list. Their shelves aren't stocked or shown until the party is there.</p>
-        <ul class="plain place-list">${others.map(({ town: p, hidden }) => `<li><button class="row-btn open-mart" data-id="${esc(p.id)}"><span class="name">${esc(p.name)}</span>
-          ${hidden ? '<span class="badge warn">🔒 Hidden</span>' : ''}${(p.mart?.tweaks || []).length ? `<span class="badge muted">${p.mart.tweaks.length} tweak${p.mart.tweaks.length > 1 ? 's' : ''}</span>` : ''}</button></li>`).join('')}</ul></details>` : ''}`}`;
+    const kind = p => ({ city: 'City', town: 'Town' }[p.kind] || 'Place');
+    return `<section class="scr mt-towns"><div class="lbl">Towns</div>
+      ${list.map(({ town: p, hidden, here }) => `<button class="mt-town open-mart ${state.view !== 'list' && sel?.id === p.id ? 'sel' : ''}" data-id="${esc(p.id)}">
+        <strong>${esc(p.name)}</strong><span class="small muted">${[kind(p), here ? 'the party is here' : 'closed: the party isn\'t here', hidden ? '🔒 hidden' : '', (p.mart?.tweaks || []).length ? `${p.mart.tweaks.length} tweak${p.mart.tweaks.length > 1 ? 's' : ''}` : ''].filter(Boolean).join(' · ')}</span></button>`).join('')
+        || `<p class="muted small">${travelling ? 'The party is on the road, so no Pokemart is open.' : 'The party isn\'t in a town with a Pokemart.'} Set where they are on <a href="#travel">Travel</a>.</p>`}
+      ${camp.isOwner && list.length > 1 ? '<p class="muted small">Only the party\'s town opens. The others are listed for you alone, for their tweaks.</p>' : ''}
+      <span class="spacer-v"></span>
+      <button class="key reg-open ${state.view === 'list' ? 'on' : ''}">Regional item list</button></section>`;
+  }
+  const noTown = () => `<p class="muted">No Pokemart is open. Only the Pokemart of the town the party is in opens, and only it gets stock: at the Sunday night restock, or when the party arrives.</p>`;
+
+  function martHead(t, label) {
+    const hidden = townColl(t.id) === 'gm_locations';
+    const chip = (v, l) => `<button class="chip mt-view ${state.view === v ? 'on' : ''}" data-view="${v}">${l}</button>`;
+    return `<div class="mt-head"><div class="grow"><div class="lbl">${esc(label)}</div><h1 class="g">${esc(t.name)} Mart ${hidden ? '<span class="st-pill gm">🔒 Hidden</span>' : ''}</h1></div>
+      <div class="chips">${chip('week', 'This week')}${chip('past', 'Past weeks')}${chip('tweaks', 'Town tweaks')}</div></div>`;
+  }
+
+  function closedMart(t) {
+    return `<div class="mt-head"><div class="grow"><div class="lbl">Closed</div><h1 class="g">${esc(t.name)} Mart</h1></div></div>
+      <p>The party isn't in ${esc(t.name)}, so its Pokemart is closed to them. It opens, with this week's stock, when they arrive.</p>
+      ${camp.isOwner ? tweaksCard(t, M.townList(regional(), t.mart?.tweaks, items)) : ''}`;
+  }
+
+  function openMart(t) {
+    const cur = thisWeek();
+    const kind = { city: 'City', town: 'Town' }[t.kind] || 'Place';
+    if (state.view === 'tweaks') return martHead(t, `${kind} · this town's changes`) + tweaksCard(t, M.townList(regional(), t.mart?.tweaks, items));
+    if (state.view === 'past') {
+      const weeks = [...new Set([...camp.all('stock'), ...(camp.isOwner ? camp.all('gm_stock') : [])].filter(x => x.locationId === t.id && x.week !== cur).map(x => x.week))].sort().reverse();
+      const week = weeks.includes(state.week) ? state.week : weeks[0];
+      const s = week && stockFor(week, t.id);
+      return martHead(t, `${kind} · past weeks`) + (weeks.length
+        ? `<label class="small mt-week">Week <select class="week">${weeks.map(w => `<option value="${esc(w)}" ${w === week ? 'selected' : ''}>${esc(D.shortDate(w))} – ${esc(D.shortDate(D.addDays(w, 6)))}</option>`).join('')}</select></label>
+          ${s ? shelf(s, true) : '<p class="muted">No stock that week.</p>'}`
+        : '<p class="muted">No past weeks yet.</p>');
+    }
+    const s = stockFor(cur, t.id);
+    return martHead(t, `${kind} · stock for the week of ${D.shortDate(cur)}`)
+      + (s ? shelf(s, false) + `<div class="small muted">Rolled ${s.from === 'restock' ? 'at the Sunday night restock' : 'by hand'}${s.gameDate ? ` (${esc(D.shortDate(s.gameDate))})` : ''} by ${esc(s.rolledBy)}. Restocks on Sunday night. Any member can buy.</div>`
+        : `<div class="mt-empty"><p>No stock for this week yet.</p>${regional().items.length ? '<button class="primary big-end roll-one">Roll this week\'s stock</button>' : '<p class="muted small">The regional list is empty: fill it with <strong>Regional item list</strong> first.</p>'}</div>`);
+  }
+
+  function shelf(s, past) {
+    if (!s.items.length) return '<p class="muted">The shelves are empty this week.</p>';
+    return `<div class="mt-grid">${s.items.map((line, i) => {
+      const row = items.get(line.item);
+      const text = row ? String(row.Effect || row.Description || '').replace(/\s+/g, ' ') : '';
+      const out = line.qty !== null && line.left <= 0;
+      const inB = state.basket[i] || 0;
+      const room = line.qty === null || line.left > inB;
+      return `<div class="mt-card ${out ? 'out' : ''} ${inB && !past ? 'sel' : ''}">
+        <span class="st-row"><strong class="grow">${esc(line.item)}</strong><span class="g price">${P(line.price)}</span></span>
+        ${text ? `<span class="small muted mt-what" title="${esc(text)}">${esc(text.length > 90 ? text.slice(0, 88) + '…' : text)}</span>` : ''}
+        <span class="st-row"><span class="grow small mt-left ${out ? 'neg' : 'pos'}">${line.qty === null ? 'Always in stock' : out ? 'Sold out' : `${line.left} in stock`}</span>
+          ${past || out ? '' : `<button class="key small-key add-b" data-i="${i}" ${room ? '' : 'disabled'} aria-label="Add one ${esc(line.item)} to the basket">+ Add</button>`}</span></div>`;
+    }).join('')}</div>`;
+  }
+
+  function basketHtml(t, open) {
+    const bs = buyers();
+    if (!bs.some(([id]) => id === state.buyer)) state.buyer = bs[0][0];
+    const s = open ? stockFor(thisWeek(), t.id) : null;
+    const lines = s ? Object.entries(state.basket).filter(([i, n]) => n > 0 && s.items[i]).map(([i, n]) => ({ i: +i, n, line: s.items[i], cost: M.cost(s.items[i], n) })) : [];
+    const total = lines.reduce((a, l) => a + l.cost, 0);
+    const have = money(state.buyer);
+    const who = bs.find(([id]) => id === state.buyer)?.[1] || '';
+    return `<section class="scr mt-basket"><div class="lbl">Basket</div>
+      <label class="stack"><span class="lbl">Buyer</span><select class="buyer">${bs.map(([id, n]) => `<option value="${esc(id)}" ${id === state.buyer ? 'selected' : ''}>${esc(n)} · ${P(money(id))}</option>`).join('')}</select></label>
+      ${!open ? '<p class="muted small">Open this week\'s stock at the party\'s town to fill the basket.</p>'
+        : lines.length ? lines.map(l => `<div class="mt-line"><button class="key icon-key b-less" data-i="${l.i}" aria-label="One fewer ${esc(l.line.item)}">−</button><strong class="q">${l.n}</strong>
+            <button class="key icon-key b-more" data-i="${l.i}" ${l.line.qty === null || l.line.left > l.n ? '' : 'disabled'} aria-label="One more ${esc(l.line.item)}">+</button>
+            <span class="grow">${esc(l.line.item)}</span><strong>${P(l.cost)}</strong></div>`).join('')
+        : '<p class="muted small">Tap <strong>+ Add</strong> on an item.</p>'}
+      ${lines.length ? `<div class="lcd mt-total"><div><span>Total</span><strong class="g">${P(total)}</strong></div><div><span>${esc(who)} after</span><strong class="${have - total < 0 ? 'neg' : ''}">${P(have - total)}</strong></div></div>` : ''}
+      <span class="spacer-v"></span>
+      ${lines.length ? `<button class="primary big-end buy-basket" ${total > have ? 'disabled' : ''}>Buy for ${P(total)}</button>
+        <div class="small muted center">${total > have ? `${esc(who)} has only ${P(have)}.` : `Goes to ${esc(who)}'s Bag and ledger. Undo from the Bag puts it back on the shelf.`}</div>` : ''}
+    </section>`;
   }
 
   // ---------------------------------------------------------------- the regional list
   function regionalTab(reg) {
     const noPrice = reg.items.filter(r => !(C.itemPrice(items.get(r.item))));
-    return `<section class="card"><h2>Regional item list</h2>
+    return `<div class="mt-head"><div class="grow"><div class="lbl">Every mart's stock</div><h1 class="g">Regional item list</h1></div></div>
       <p class="muted small">Each week a mart puts every <strong>Always</strong> item on the shelf with no limit, then draws <strong>Items a week</strong> different items by weight (higher comes up more often; 0 never), each with a quantity from Min to Max. Prices come from the item list; a town can change them. Changes apply from the next restock.
         ⚠️ The rules give no mart list: the default is the app's starting point, built from the item list (cheaper items more often, in bigger stacks). Change it to suit the campaign.</p>
       <label class="inline-num">Items a week <input type="number" class="picks" min="0" max="60" value="${esc(reg.picks ?? M.DEFAULT_PICKS)}" inputmode="numeric"></label>
@@ -86,8 +168,8 @@ export function mount(root, ctx, param = '') {
       ${noPrice.length ? `<p class="small warn-text">No price in the item list, so never stocked unless a town sets one: ${noPrice.map(r => esc(r.item)).join(', ')}.</p>` : ''}
       <form class="form reg-add row wrap"><label style="flex:1">Add an item <input name="item" list="dl-mart-items" maxlength="60" required></label>
         <button class="primary">Add</button></form>
-      <div class="row wrap end">${items.size ? `<button class="reg-default">${reg.items.length ? 'Replace with the default list…' : 'Fill from the item list'}</button>` : '<span class="muted small">Load the rules data to fill the list from the item list.</span>'}</div>
-    </section>`;
+      <div class="row wrap end">${items.size ? `<button class="key reg-default">${reg.items.length ? 'Replace with the default list…' : 'Fill from the item list'}</button>` : '<span class="muted small">Load the rules data to fill the list from the item list.</span>'}</div>
+    `;
   }
 
   async function saveRegional(change, label) {
@@ -96,56 +178,10 @@ export function mount(root, ctx, param = '') {
     await camp.put('marts', reg, label);
   }
 
-  // ---------------------------------------------------------------- one town's mart
-  function townPage(t) {
-    const cur = thisWeek();
-    if (M.partyTown(camp)?.id !== t.id) {
-      return `<section class="card"><header class="row wrap"><button class="back" aria-label="All marts">← Marts</button><h1>${esc(t.name)} Pokemart</h1></header>
-        <p>The party isn't in ${esc(t.name)}, so its Pokemart is closed to them. It opens, with this week's stock, when they arrive.</p></section>
-        ${camp.isOwner ? tweaksCard(t, M.townList(regional(), t.mart?.tweaks, items)) : ''}`;
-    }
-    const weeks = [...new Set([cur, ...[...camp.all('stock'), ...(camp.isOwner ? camp.all('gm_stock') : [])]
-      .filter(s => s.locationId === t.id).map(s => s.week)])].sort().reverse();
-    const week = weeks.includes(state.week) ? state.week : cur;
-    const s = stockFor(week, t.id);
-    const past = week !== cur;
-    const bs = buyers();
-    if (!bs.some(([id]) => id === state.buyer)) state.buyer = bs[0][0];
-    const list = M.townList(regional(), t.mart?.tweaks, items);
-    const hidden = townColl(t.id) === 'gm_locations';
-    return `<section class="card">
-      <header class="row wrap"><button class="back" aria-label="All marts">← Marts</button><h1>${esc(t.name)} Pokemart</h1>
-        ${hidden ? '<span class="badge warn">🔒 Hidden</span>' : ''}<span class="spacer"></span></header>
-      <div class="row wrap"><label>Week <select class="week">${weeks.map(w => `<option value="${esc(w)}" ${w === week ? 'selected' : ''}>${esc(D.shortDate(w))} – ${esc(D.shortDate(D.addDays(w, 6)))}${w === cur ? ' (this week)' : ''}</option>`).join('')}</select></label>
-        ${!past ? `<label>Buying for <select class="buyer">${bs.map(([id, n]) => `<option value="${esc(id)}" ${id === state.buyer ? 'selected' : ''}>${esc(n)} (${P(money(id))})</option>`).join('')}</select></label>` : ''}</div>
-      ${s ? `<p class="muted small">Rolled ${s.from === 'restock' ? 'at the Sunday night restock' : 'by hand'}${s.gameDate ? ` (${esc(D.shortDate(s.gameDate))})` : ''} by ${esc(s.rolledBy)}.${past ? ' A past week: it can be looked at, not bought from.' : ''}</p>` : ''}
-    </section>
-    <section class="card">
-      ${s ? shelf(s, past) : past ? '<p class="muted">No stock that week.</p>'
-        : `<p>No stock for this week yet.</p>${regional().items.length ? '<button class="primary roll-one">Roll this week\'s stock</button>' : '<p class="muted small">The regional list is empty: fill it on the Marts screen first.</p>'}`}
-    </section>
-    ${tweaksCard(t, list)}`;
-  }
-
-  function shelf(s, past) {
-    if (!s.items.length) return '<p class="muted">The shelves are empty this week.</p>';
-    return `<div class="wild-wrap"><table class="items shelf"><thead><tr><th>Item</th><th>Price</th><th>Left</th>${past ? '' : '<th>Buy</th>'}</tr></thead><tbody>
-      ${s.items.map((line, i) => {
-        const row = items.get(line.item);
-        const text = row ? (row.Effect || row.Description || '') : '';
-        const out = line.qty !== null && line.left <= 0;
-        return `<tr class="${out ? 'struck' : ''}"><td>${text ? `<details><summary>${esc(line.item)}</summary><p class="small">${md(text)}</p></details>` : esc(line.item)}</td>
-          <td>${P(line.price)}</td><td>${line.qty === null ? '<span title="Always in stock">∞</span>' : `${line.left}/${line.qty}`}</td>
-          ${past ? '' : `<td class="row">${out ? '<span class="muted small">Sold out</span>' : `<input type="number" class="buy-qty pts" min="1" ${line.qty !== null ? `max="${line.left}"` : ''} value="1" aria-label="How many ${esc(line.item)}" inputmode="numeric">
-            <button class="buy small" data-i="${i}">Buy</button>`}</td>`}</tr>`;
-      }).join('')}</tbody></table></div>
-      ${past ? '' : '<p class="muted small">Buying takes the item off the shelf and adds it, and the cost, to the buyer\'s Bag. Undo it in the Bag to put it back on the shelf.</p>'}`;
-  }
-
   const OPS = [['add', 'Add or set'], ['change', 'Change'], ['remove', 'Remove']];
   function tweaksCard(t, list) {
     const tw = t.mart?.tweaks || [];
-    return `<section class="card"><h2>This town's changes</h2>
+    return `<div class="mt-tweaks"><div class="lbl">This town's changes</div>
       <p class="muted small">Changes to the regional list for this mart only: add an item (a coastal town's Dive Balls), remove one, or change its weight, quantity or price. Leave a box empty to keep the regional value. They apply from the next restock.</p>
       ${tw.length ? `<div class="wild-wrap"><table class="items tweaks"><thead><tr><th>Item</th><th>Change</th><th>Always</th><th>Weight</th><th>Min</th><th>Max</th><th>Price</th><th></th></tr></thead><tbody>
         ${tw.map((x, i) => `<tr data-i="${i}"><td>${esc(x.item)}</td>
@@ -161,7 +197,7 @@ export function mount(root, ctx, param = '') {
         <table class="items small"><thead><tr><th>Item</th><th>Price</th><th>Stock</th></tr></thead><tbody>
         ${list.map(r => `<tr><td>${esc(r.item)}${r.tweaked ? ' <span class="badge muted">changed here</span>' : ''}</td><td>${r.price ? P(r.price) : '<span class="warn-text">none</span>'}</td>
           <td>${r.always ? 'Always' : `weight ${r.weight}, ${r.min}–${r.max}`}</td></tr>`).join('')}</tbody></table></details>
-    </section>`;
+    </div>`;
   }
 
   async function saveTweaks(t, change, label) {
@@ -183,32 +219,41 @@ export function mount(root, ctx, param = '') {
     const name = holder === 'stash' ? 'The party stash' : camp.get('trainers', holder)?.name;
     const price = M.cost(line, n);
     const have = money(holder);
-    if (price > have) { toast(`${name} has ${P(have)}: ${n} ${line.item} costs ${P(price)}.`, { error: true }); return; }
+    if (price > have) { toast(`${name} has ${P(have)}: ${n} ${line.item} costs ${P(price)}.`, { error: true }); return 0; }
     if (line.qty !== null) line.left -= n;
     await camp.put(coll, s);
     await camp.put('ledger', { id: newId(), at: Date.now(), by: me, gameDate: camp.today(), holder, item: line.item, qty: n, money: -price,
       reason: 'bought', note: `${t.name} Pokemart`, mart: { coll, id: s.id, item: line.item } });
-    toast(`${name} bought ${n} ${line.item} for ${P(price)}.`);
+    return price;
   }
 
   // ---------------------------------------------------------------- events
   root.addEventListener('click', async e => {
     const b = e.target.closest('button');
     if (!b) return;
-    const t = town();
-    if (b.matches('.tab')) { state.tab = b.dataset.tab; return draw(); }
-    if (b.matches('.open-mart')) { state.week = null; return ctx.go(`marts/${b.dataset.id}`); }
-    if (b.matches('.back')) return ctx.go('marts');
+    const t = selected();
+    if (b.matches('.reg-open')) { state.view = 'list'; return draw(); }
+    if (b.matches('.open-mart')) { state.week = null; state.town = b.dataset.id; if (state.view === 'list') state.view = 'week'; history.replaceState(null, '', `#marts/${b.dataset.id}`); return draw(); }
+    if (b.matches('.mt-view')) { state.view = b.dataset.view; return draw(); }
+    const sh = t && stockFor(thisWeek(), t.id);
+    if (b.matches('.add-b, .b-more') && sh) { const i = +b.dataset.i, line = sh.items[i]; const n = (state.basket[i] || 0) + 1; if (line && (line.qty === null || n <= line.left)) state.basket[i] = n; return draw(); }
+    if (b.matches('.b-less')) { const i = +b.dataset.i; state.basket[i] = Math.max(0, (state.basket[i] || 0) - 1); return draw(); }
+    if (b.matches('.buy-basket') && t && M.partyTown(camp)?.id === t.id) {
+      b.disabled = true;
+      const who = buyers().find(([id]) => id === state.buyer)?.[1] || '';
+      let spent = 0, n = 0;
+      for (const [i, q] of Object.entries(state.basket)) if (q > 0) { const c = await buy(t, thisWeek(), +i, q); if (c) { spent += c; n += q; } }
+      state.basket = {};
+      draw();
+      if (n) toast(`${who} bought ${n} item${n > 1 ? 's' : ''} for ${P(spent)}.`);
+      return;
+    }
     if (b.matches('.roll-one') && t && M.partyTown(camp)?.id === t.id) {
       b.disabled = true;
       await M.restock(camp, thisWeek(), { only: [t.id], items, from: 'by hand', gameDate: camp.today() });
       return toast(`${t.name}'s stock is rolled and logged.`);
     }
-    if (b.matches('.buy') && t && M.partyTown(camp)?.id === t.id) {
-      b.disabled = true;
-      await buy(t, thisWeek(), +b.dataset.i, b.parentElement.querySelector('.buy-qty').value);
-      return;
-    }
+
     if (b.matches('.reg-del')) {
       const i = +b.closest('tr').dataset.i, name = regional().items[i]?.item;
       return saveRegional(r => r.items.splice(i, 1), `Regional mart list: removed ${name}`);
@@ -226,9 +271,9 @@ export function mount(root, ctx, param = '') {
 
   root.addEventListener('change', async e => {
     const el = e.target;
-    const t = town();
+    const t = selected();
     if (el.matches('.week')) { state.week = el.value; return draw(); }
-    if (el.matches('.buyer')) { state.buyer = el.value; return; }
+    if (el.matches('.buyer')) { state.buyer = el.value; el.blur(); return draw(); }
     if (el.matches('.picks')) return saveRegional(r => { r.picks = Math.max(0, Math.min(60, Math.trunc(+el.value || 0))); }, 'Regional mart list: items a week');
     if (el.matches('.reg-f')) {
       const i = +el.closest('tr').dataset.i, k = el.dataset.k;
@@ -254,7 +299,7 @@ export function mount(root, ctx, param = '') {
   root.addEventListener('submit', async e => {
     e.preventDefault();
     const f = e.target;
-    const t = town();
+    const t = selected();
     if (f.matches('.reg-add')) {
       const name = matchItem(f.item.value);
       if (!name) return;

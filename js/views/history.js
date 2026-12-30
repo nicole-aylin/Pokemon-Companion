@@ -3,44 +3,70 @@
 import { esc, when, toast, confirmBox } from '../ui.js';
 import { describe } from '../store.js';
 
+// What each filter chip covers, and the colour along the left of its rows
+const KINDS = [
+  ['pokemon', 'Pokemon', '#c8102e', c => /^(pokemon|eggs|breeding)$/.test(c)],
+  ['bag', 'Bag and money', '#f3c623', c => /^(ledger|marts|stock|gm_stock|trades)$/.test(c)],
+  ['battle', 'Battles', '#3a9be0', c => /^(battles|gm_battles|encounters|gm_encounters|contests)/.test(c)],
+  ['world', 'World', '#3fae49', c => !/^(pokemon|eggs|breeding|ledger|marts|stock|gm_stock|trades|battles|gm_battles|encounters|gm_encounters|contests|trainers)$/.test(c)],
+];
+const kindOf = e => (e.undoOf ? ['undo', 'Undos', '#23262d'] : KINDS.find(k => k[3](e.coll)) || ['trainer', 'Trainers', '#8a5ad0']);
+
 export function mount(root, ctx) {
   const camp = ctx.campaign;
-  const state = { who: 'all', coll: 'all', day: '' };
+  const me = camp.me.email;
+  const state = { who: 'all', kind: 'all', coll: 'all', day: '' };
 
-  root.innerHTML = `
-    <section class="card">
-      <header class="row wrap"><h1>History</h1><span class="spacer"></span>
-        <select class="who" aria-label="Whose changes"></select>
+  // as P-History: filter chips, then one row per change
+  root.innerHTML = `<section class="scr hist">
+      <div class="hist-filters">
+        <span class="chips who-chips"></span><span class="hist-sep"></span><span class="chips kind-chips"></span>
+        <span class="spacer"></span>
         <select class="coll" aria-label="What changed"></select>
-        <input type="date" class="day" aria-label="In-game day" title="Only changes made on this in-game day" style="width:auto">
-      </header>
-      <p class="muted small">Every change to this campaign, newest first. Undo puts back what was there before, and is recorded here too. Rolls are in the roll log and can't be undone.</p>
+        <label class="hist-day"><span class="lbl">Day</span><input type="date" class="day" aria-label="In-game day" title="Only changes made on this in-game day"></label>
+      </div>
+      <div class="hist-row hist-headrow lbl"><span>Time</span><span>Who</span><span>What changed</span><span class="r">Undo</span></div>
       <ol class="plain entries"></ol>
+      <p class="small muted">Players can undo their own changes; the owner can undo anyone's. An undo is a new entry, so nothing is lost. Rolls are in the roll log and can't be undone.</p>
     </section>`;
   const $ = s => root.querySelector(s);
+  const short = email => (email === camp.record.ownerEmail ? 'GM' : String(email || '').split('@')[0]);
 
   function options() {
     const all = camp.historyEntries();
-    const people = [...new Set(all.map(e => e.by))].sort();
     const colls = [...new Set(all.map(e => e.coll))].sort();
-    $('.who').innerHTML = `<option value="all">Everyone</option>` + people.map(p => `<option ${state.who === p ? 'selected' : ''}>${esc(p)}</option>`).join('');
-    $('.coll').innerHTML = `<option value="all">Everything</option>` + colls.map(c => `<option ${state.coll === c ? 'selected' : ''}>${esc(c)}</option>`).join('');
+    const chip = (cls, k, l) => `<button class="chip ${cls} ${state[cls === 'who-c' ? 'who' : 'kind'] === k ? 'on' : ''}" data-k="${esc(k)}">${esc(l)}</button>`;
+    $('.who-chips').innerHTML = chip('who-c', 'all', 'Everyone') + chip('who-c', me, 'Mine');
+    $('.kind-chips').innerHTML = chip('kind-c', 'all', 'Everything') + [...KINDS.map(k => [k[0], k[1]]), ['trainer', 'Trainers'], ['undo', 'Undos']].map(([k, l]) => chip('kind-c', k, l)).join('');
+    $('.coll').innerHTML = `<option value="all">Any collection</option>` + colls.map(c => `<option ${state.coll === c ? 'selected' : ''}>${esc(c)}</option>`).join('');
   }
+
+  const clock = at => {
+    const d = new Date(at), today = new Date().toDateString() === d.toDateString();
+    return today ? d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : d.toLocaleDateString('en-AU', { day: 'numeric', month: 'short' });
+  };
 
   function render() {
     options();
     const entries = camp.historyEntries();
     const undone = new Set(entries.filter(e => e.undoOf).map(e => e.undoOf));
     const list = entries
-      .filter(e => (state.who === 'all' || e.by === state.who) && (state.coll === 'all' || e.coll === state.coll) && (!state.day || e.gameDate === state.day))
+      .filter(e => (state.who === 'all' || e.by === state.who) && (state.kind === 'all' || kindOf(e)[0] === state.kind)
+        && (state.coll === 'all' || e.coll === state.coll) && (!state.day || e.gameDate === state.day))
       .slice(0, 300);
-    $('.entries').innerHTML = list.map(e => `
-      <li class="entry ${undone.has(e.id) ? 'undone' : ''}">
-        <div><strong>${esc(e.label || describe(e))}</strong> <span class="muted small">${esc(e.coll.startsWith('private_') ? 'private note' : e.coll)}</span>${e.coll.startsWith('gm_') ? ' <span class="badge">GM only</span>' : ''}${e.coll.startsWith('private_') ? ' <span class="badge">Private</span>' : ''}${e.bulk ? ` <span class="badge muted">${e.bulk} records</span>` : ''}</div>
-        <div class="muted small">${esc(e.by)} · ${esc(when(e.at))}${e.gameDate ? ` · in game ${esc(e.gameDate)}` : ''}${undone.has(e.id) ? ' · undone' : ''}</div>
-        ${changes(e)}
-        ${camp.canUndo(e) && !undone.has(e.id) ? `<button class="undo" data-id="${esc(e.id)}">Undo</button>` : ''}
-      </li>`).join('') || '<li class="muted">No changes yet.</li>';
+    $('.entries').innerHTML = list.map(e => {
+      const [, , edge] = kindOf(e);
+      const isUndone = undone.has(e.id);
+      const diff = changes(e);
+      return `<li class="hist-row entry ${isUndone ? 'undone' : ''}" style="border-left-color:${edge}">
+        <span class="small muted" title="${esc(when(e.at))}">${esc(clock(e.at))}</span>
+        <strong class="small" title="${esc(e.by)}">${esc(short(e.by))}</strong>
+        <span class="hist-what"><span class="small">${esc(e.label || describe(e))}</span>
+          ${e.coll.startsWith('gm_') ? ' <span class="st-pill gm">GM only</span>' : ''}${e.coll.startsWith('private_') ? ' <span class="st-pill">Private</span>' : ''}
+          ${diff ? `<details class="small"><summary class="muted">${esc(e.coll.startsWith('private_') ? 'private note' : e.coll)}${e.gameDate ? ` · in game ${esc(e.gameDate)}` : ''}</summary>${diff}</details>` : ''}</span>
+        <span class="r">${camp.canUndo(e) && !isUndone ? `<button class="key small-key undo" data-id="${esc(e.id)}">Undo</button>` : `<span class="small muted">${isUndone ? 'Undone' : e.undoOf ? 'An undo' : ''}</span>`}</span>
+      </li>`;
+    }).join('') || '<li class="muted">No changes match.</li>';
   }
 
   function changes(e) {
@@ -66,7 +92,11 @@ export function mount(root, ctx) {
       toast(res === 'nothing' ? 'Nothing to undo: it is already as it was before.' : 'Undone.');
     } catch (err) { toast(err.message, { error: true }); }
   });
-  $('.who').addEventListener('change', e => { state.who = e.target.value; render(); });
+  root.addEventListener('click', ev => {
+    const b = ev.target.closest('.who-c, .kind-c');
+    if (!b) return;
+    state[b.classList.contains('who-c') ? 'who' : 'kind'] = b.dataset.k; render();
+  });
   $('.coll').addEventListener('change', e => { state.coll = e.target.value; render(); });
   $('.day').addEventListener('change', e => { state.day = e.target.value; render(); });
 

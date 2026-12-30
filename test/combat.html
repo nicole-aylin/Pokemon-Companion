@@ -15,6 +15,17 @@ const mon = (o = {}) => ({ ...B.foe({ species: 'Test', types: ['Normal'], rank: 
 const tackle = { name: 'Tackle', type: 'Normal', category: 'Physical', base: 2, target: 'Single Target', text: '' };
 const ember = { name: 'Ember', type: 'Fire', category: 'Special', base: 2, target: 'Single Target', text: 'The target may be Burned.' };
 
+t('items: Potion heals, Revive brings back half, Full Heal and Antidote cure', () => {
+  const p = mon(); p.health = 3;
+  eq(B.applyItem(p, B.itemEffect('Restores 2 Health to a Pokemon.')).ok, true); eq(p.health, 5, 'Potion');
+  p.status = ['Poisoned (Badly)', 'Burned']; B.applyItem(p, B.itemEffect('Cures Poison.')); eq(p.status, ['Burned'], 'Antidote');
+  eq(B.applyItem(p, B.itemEffect('Cures all Status Conditions.')).ok, true); eq(p.status, [], 'Full Heal');
+  eq(B.applyItem(p, B.itemEffect('Cures Sleep.')).ok, false, 'nothing to cure');
+  p.health = 0; eq(B.applyItem(p, B.itemEffect('Restores 2 Health to a Pokemon.')).ok, false, 'potion on fainted');
+  B.applyItem(p, B.itemEffect('Revives a Pokemon from Fainting and restores half health (rounded up).')); eq(p.health, Math.ceil(p.maxHealth / 2), 'Revive');
+  p.health = 1; B.applyItem(p, B.itemEffect('Fully Restores a Pokemon’s Health.')); eq(p.health, p.maxHealth, 'Max Potion');
+  eq(B.itemDoesSomething(B.itemEffect('Restores 1 PP to 1 move')), false, 'Ether');
+});
 t('the type chart: vulnerable and resistant add up, immunity wins', () => {
   eq(B.matchup('Ice', { types: ['Flying', 'Grass'] }).net, 2, 'Flying/Grass vs Ice');
   eq(B.matchup('Ice', { types: ['Water', 'Grass'] }).net, 0, 'Water/Grass vs Ice');
@@ -156,12 +167,13 @@ t('prize money: 250 × the loser\'s best Rank, from what they have over P1000', 
   eq(B.prize(4, 1300), { owed: 1000, paid: 300 });
   eq(B.prize(4, 800).paid, 0);
 });
-t('a stat roll: the die, exploding, + Rank + the stage; HP has no stage; past the Training Limit adds Disadvantage', () => {
+t('a stat roll: the die, exploding, + Rank + the stage (HP too); past the Training Limit adds Disadvantage', () => {
   const p = { rank: 3, dice: { hp: 'd6', atk: 'd8', spe: 'd10' }, stages: { atk: 2, spe: -1 } };
   eq(B.statExpr(p, 'atk'), 'd8! + 5');
   eq(B.statExpr(p, 'spe'), 'd10! + 2');
   eq(B.statExpr({ ...p, stages: { atk: -5 } }, 'atk'), 'd8! - 2');
   eq(B.statExpr(p, 'hp'), 'd6! + 3');
+  eq(B.statExpr({ ...p, stages: { hp: 1 } }, 'hp'), 'd6! + 4', 'HP stage');
   eq(B.statExpr(p, 'def'), 'd4! + 3', 'no die on the sheet: d4');
   eq(B.statExpr(p, 'atk', {}, { overTL: 2 }), 'd8! + 5 + 2dis');
   eq(B.statExpr(p, 'atk', {}, { adv: 1, overTL: 1 }), 'd8! + 5');

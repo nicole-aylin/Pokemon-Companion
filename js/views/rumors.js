@@ -25,6 +25,8 @@ const opt = (v, l, sel) => `<option value="${esc(v)}" ${sel ? 'selected' : ''}>$
 const STORY_TABS = [['threads', 'Threads'], ['people', 'People'], ['factions', 'Factions'], ['rumors', 'Rumors']];
 const TOWNISH = ['city', 'town', 'poi', 'daycare'];
 
+import * as npcgen from './npcgen.js';
+
 export function mount(root, ctx, param = '') {
   const camp = ctx.campaign;
   const owner = camp.isOwner;
@@ -112,18 +114,18 @@ export function mount(root, ctx, param = '') {
       .filter(r => state.status === 'all' || (state.status === 'open' ? r.status !== 'resolved' : (r.status || 'heard') === state.status))
       .filter(r => !q || [r.text, r.pointsText, placeName(r.where), fromText(r)].join(' ').toLowerCase().includes(q))
       .sort((a, b) => (a._hidden - b._hidden) || String(b.heardOn || b.created || '').localeCompare(String(a.heardOn || a.created || '')));
-    return `<section class="card"><div class="head-row"><h1>Story</h1><span class="row wrap">
-        ${owner ? '<button class="edit-tables">Tables…</button>' : ''}<a class="button-like primary" href="#rumors/new">Add a rumor</a></span></div>
-      ${tabs()}
-      <div class="row wrap filters"><input type="search" class="q" placeholder="Search" value="${esc(state.q)}" aria-label="Search">
-        <select class="f-status" aria-label="Status">${[['open', 'Not resolved'], ['all', 'All'], ...P.RUMOR_STATUS.filter(s => owner || s[0] !== 'unheard')].map(([k, l]) => opt(k, l, k === state.status)).join('')}</select>
-        ${owner ? `<label class="check"><input type="checkbox" class="show-hidden" ${state.showHidden ? 'checked' : ''}> Show rumors not yet heard</label>` : ''}</div>
-      </section>
+    const heard = rumors().filter(r => !r._hidden).length;
+    return `<div class="st-head"><span class="lbl grow">Rumors · ${heard} heard</span>
+        ${owner ? '<button class="key small-key edit-tables">Tables…</button>' : ''}<a class="key small-key" href="#rumors/new">+ I heard one</a></div>
       ${owner ? askPanel() : ''}
-      <ul class="plain place-list card">${list.map(r => `<li><a class="row-btn" href="#rumors/${esc(r.id)}"><span class="name">${esc(r.text || 'A rumor')}</span>
-        ${statusBadge(r, r._hidden)}${hiddenBadge(r._hidden)}${truthBadge(r)}
-        <span class="sub muted small">${esc([placeName(r.where), fromText(r) ? `from ${fromText(r)}` : '', r.heardOn ? shortDate(r.heardOn) : ''].filter(Boolean).join(' · '))}</span></a></li>`).join('')
-        || `<li class="muted" style="padding:1rem">${owner ? 'No rumors here. Draw or generate one above, add one, or import the Tasmere rumors (Story → People → Import).' : 'No rumors heard yet. Add one when your trainer hears something.'}</li>`}</ul>`;
+      <div class="rm-filters"><input type="search" class="q" placeholder="Search rumors" value="${esc(state.q)}" aria-label="Search">
+        <select class="f-status" aria-label="Status">${[['open', 'Not resolved'], ['all', 'All'], ...P.RUMOR_STATUS.filter(s => owner || s[0] !== 'unheard')].map(([k, l]) => opt(k, l, k === state.status)).join('')}</select>
+        ${owner ? `<label class="check small"><input type="checkbox" class="show-hidden" ${state.showHidden ? 'checked' : ''}> Not yet heard too</label>` : ''}</div>
+      <div class="rm-cells">${list.map(r => `<a class="tile rm-cell ${r._hidden ? 'hid' : ''}" href="#rumors/${esc(r.id)}">
+        <span class="rm-text">“${esc(r.text || 'A rumor')}”</span>
+        <span class="st-row small"><span class="muted grow">${esc([placeName(r.where) || 'Regional', fromText(r) ? `from ${fromText(r)}` : '', r.heardOn ? shortDate(r.heardOn) : ''].filter(Boolean).join(' · '))}</span>
+          ${statusBadge(r, r._hidden)}${hiddenBadge(r._hidden)}${truthBadge(r)}</span></a>`).join('')
+        || `<p class="muted small">${owner ? 'No rumors here. Draw or roll one above, add one, or import the Tasmere rumors (Story → Import).' : 'No rumors heard yet. Add one when your trainer hears something.'}</p>`}</div>`;
   }
 
   function truthBadge(r) {
@@ -136,28 +138,29 @@ export function mount(root, ctx, param = '') {
   // ---------------------------------------------------------------- asking around (owner)
   function askPanel() {
     const ts = towns();
-    return `<section class="card"><h2>The party asks around</h2>
-      <div class="row wrap"><label>In <select class="ask-town"><option value="">— pick a town —</option>${ts.map(p => opt(p.id, p.name + (p._hidden ? ' (hidden)' : ''), p.id === state.town)).join('')}</select></label>
-        <button class="primary draw" ${state.town ? '' : 'disabled'}>Draw a rumor</button><button class="generate">Random rumor</button><button class="gossip">Town gossip</button></div>
-      <p class="muted small">Drawing takes an unheard rumor from this town's list, then from the regional list (rumors with no town). With both empty, it rolls a random one.
-        <strong>Random rumor</strong> is a plot lead from the rumor tables, filled in from this campaign. <strong>Town gossip</strong> is everyday talk from a random local or around town, from the app's own tables. These rolls stay out of the shared roll log.</p>
+    return `<div class="rm-ask"><span class="lbl">Ask around in</span>
+        <select class="ask-town" aria-label="Town"><option value="">— pick a town —</option>${ts.map(p => opt(p.id, p.name + (p._hidden ? ' (hidden)' : ''), p.id === state.town)).join('')}</select>
+        <button class="primary draw" ${state.town ? '' : 'disabled'}>Draw a rumor</button></div>
       ${state.note ? `<p class="small">${esc(state.note)}</p>` : ''}
-      ${state.drawn ? drawnCard() : ''}${state.gen ? genCard() : ''}</section>`;
+      ${state.drawn ? drawnCard() : ''}${state.gen ? genCard() : ''}
+      <div class="two-in"><button class="key generate">Random rumor</button><button class="key gossip">Town gossip</button></div>
+      <details class="small muted"><summary>How these work</summary><p>Drawing takes an unheard rumor from this town's list, then from the regional list (rumors with no town). With both empty, it rolls a random one.
+        <strong>Random rumor</strong> is a plot lead from the rumor tables, filled in from this campaign. <strong>Town gossip</strong> is everyday talk from a random local or around town. These rolls stay out of the shared roll log.</p></details>`;
   }
 
   function drawnCard() {
     const f = S.find(camp, 'rumors', state.drawn);
     if (!f) return '';
     const r = f.doc, g = gmOf(r.id);
-    return `<div class="note"><p><strong>${esc(r.text)}</strong></p>
-      <p class="small muted">${esc([placeName(r.where) || 'Regional', fromText(r) ? `from ${fromText(r)}` : '', r.pointsText].filter(Boolean).join(' · '))} · Truth: ${esc(P.truthName(g.truth))} (only you see this)</p>
+    return `<div class="lcd rm-drawn"><div class="lbl">Just drawn · GM only until shared</div><p><strong>“${esc(r.text)}”</strong></p>
+      <p class="small">${esc([placeName(r.where) || 'Regional', fromText(r) ? `from ${fromText(r)}` : '', r.pointsText].filter(Boolean).join(' · '))} · Truth: ${esc(P.truthName(g.truth))} (only you see this)</p>
       <div class="row wrap end"><button class="draw">Draw another</button><a class="button-like" href="#rumors/${esc(r.id)}">Open</a><button class="primary hear" data-id="${esc(r.id)}">They hear it</button></div></div>`;
   }
 
   function genCard() {
     const g = state.gen;
     const rr = (k, l) => `<button class="icon small regen" data-k="${k}" aria-label="Reroll ${esc(l)}" title="Reroll ${esc(l)}">↻</button>`;
-    if (g.kind === 'gossip') return `<div class="note"><form class="form gen-form">
+    if (g.kind === 'gossip') return `<div class="lcd rm-drawn"><div class="lbl">Just rolled · GM only until shared</div><form class="form gen-form">
       <p class="small"><strong>Town gossip</strong>${state.town ? ` in ${esc(placeName(state.town))}` : ''}</p>
       <dl class="fields small">
         <dt>Who says it</dt><dd>${esc(g.sourceText)} <span class="muted">(d10 ${g.rolls.who}${g.who ? ': a local' : ': around town'})</span> ${rr('who', 'who says it')}</dd>
@@ -167,7 +170,7 @@ export function mount(root, ctx, param = '') {
       </dl>
       <label>As the party hears it <textarea name="text" rows="2">${esc(g.text)}</textarea></label>
       <div class="row wrap end"><button type="button" class="discard-gen">Discard</button><button type="button" class="keep-gen">Keep for later (not heard yet)</button><button class="primary">They hear it</button></div></form></div>`;
-    return `<div class="note"><form class="form gen-form">
+    return `<div class="lcd rm-drawn"><div class="lbl">Just rolled · GM only until shared</div><form class="form gen-form">
       <dl class="fields small">
         <dt>Source</dt><dd>${esc(g.source)} <span class="muted">(d20 ${g.rolls.source})</span> ${rr('source', 'the source')}</dd>
         <dt>Subject</dt><dd>${esc(g.subjectText)}${g.subjectText !== g.subject ? ` <span class="muted">(${esc(g.subject)})</span>` : ''} <span class="muted">(d20 ${g.rolls.subject ?? '—'})</span> ${rr('subject', 'the subject')}</dd>
@@ -363,8 +366,15 @@ export function mount(root, ctx, param = '') {
   function draw(force) {
     const a = document.activeElement;
     if (!force && a && root.contains(a) && a.matches('input, textarea, select') && (state.editing || state.id === 'new' || a.closest('.gen-form'))) return;
-    root.innerHTML = state.id ? rumorPage() : listPage();
+    if (state.id) { npcView?.unmount?.(); npcView = null; root.innerHTML = rumorPage(); return; }
+    // the list: rumors | a random NPC (as P-Rumors). The NPC panel is its own view, kept between redraws.
+    if (!root.querySelector(':scope > .rumor-dash')) {
+      root.innerHTML = `<div class="st-bar rm-bar">${tabs()}</div><div class="rumor-dash"><section class="scr rm-col"></section><section class="scr npc-col"></section></div>`;
+      npcView = npcgen.mount(root.querySelector('.npc-col'), ctx, '@embed');
+    }
+    root.querySelector('.rm-col').innerHTML = listPage();
   }
+  let npcView = null;
 
   root.addEventListener('click', e => {
     const b = e.target.closest('button');
@@ -421,7 +431,7 @@ export function mount(root, ctx, param = '') {
       state.q = e.target.value;
       const pos = e.target.selectionStart;
       draw(true);
-      const q = root.querySelector('.q'); q.focus(); q.setSelectionRange(pos, pos);
+      const q = root.querySelector('.q'); if (q) { q.focus(); q.setSelectionRange(pos, pos); }
     }
   });
   root.addEventListener('submit', e => {
@@ -435,6 +445,8 @@ export function mount(root, ctx, param = '') {
   return {
     update(coll) {
       if (['rumors', 'gm_rumors', 'gm_notes', 'npcs', 'gm_npcs', 'threads', 'locations', 'gm_locations', 'meta'].includes(coll)) draw();
+      npcView?.update?.(coll);
     },
+    unmount() { npcView?.unmount?.(); },
   };
 }

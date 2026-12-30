@@ -19,7 +19,8 @@ import * as S from '../story.js';
 
 const opt = (v, l, sel) => `<option value="${esc(v)}" ${sel ? 'selected' : ''}>${esc(l)}</option>`;
 
-export function mount(root, ctx) {
+export function mount(root, ctx, param = '') {
+  const embed = param === '@embed';   // the right half of the Rumors screen
   const camp = ctx.campaign;
   const owner = camp.isOwner;
   const setting = camp.record.config?.dex || (camp.record.setting === 'standard' ? 'standard' : 'tasmere');
@@ -131,43 +132,47 @@ export function mount(root, ctx) {
     };
   }
 
+  const initial = n => esc(String(n || '?').charAt(0).toUpperCase());
   function draftCard(g) {
-    const rr = (k, l) => `<button class="icon small reroll" data-k="${k}" title="Reroll ${esc(l)}" aria-label="Reroll ${esc(l)}">↻</button>`;
-    const row = (k, l, v) => `<dt>${esc(l)}</dt><dd>${esc(v)} <span class="muted small">(d20 ${g.rolls[k] ?? '—'})</span> ${rr(k, l)}</dd>`;
+    const rr = (k, l) => `<button class="key icon-key reroll" data-k="${k}" title="Reroll ${esc(l)}" aria-label="Reroll ${esc(l)}">↻</button>`;
+    const cellOf = (k, l, v) => `<div class="tile npc-cell"><div class="grow"><div class="lbl">${esc(l)} <span class="muted">· d20 ${g.rolls[k] ?? '—'}</span></div><strong>${esc(v)}</strong></div>${rr(k, l)}</div>`;
     const trainer = P.isTrainerRole(g.role);
-    return `<section class="card">
-      <header class="row wrap"><h2>${esc(g.first)} ${esc(g.surname)}</h2><button class="small reroll-name">Reroll the name</button></header>
-      <dl class="fields">
-        ${row('first', 'First name', g.first)}${row('surname', 'Surname', g.surname)}${row('role', 'Role', g.role)}
-        ${row('personality', 'Personality', g.personality)}${row('wants', 'Wants to…', g.wants)}${row('quirk', 'Quirk', g.quirk)}
-        <dt>Attitude to the party</dt><dd><span class="badge ${S.reactionTone(g.attitude)}">${g.attitude}: ${esc(S.reactionName(g.attitude))}</span> <button class="icon small reroll-att" aria-label="Reroll the attitude" title="Reroll the attitude">↻</button></dd>
-        ${trainer ? `<dt>Team</dt><dd>${g.teamError ? `<span class="neg">${esc(g.teamError)}</span>` : g.team ? `${esc(g.team.band)} (2d6 ${g.team.total}): ${g.team.size} Pokemon at Rank ${g.team.rank}<br>${g.team.members.map(m => esc(P.memberLine(m))).join('<br>')}` : ''}
-          <button class="small reroll-team">Reroll the team</button></dd>` : ''}
-      </dl>
-      ${trainer ? '<p class="muted small">⚠️ The team is rolled from the Common, Uncommon and Rare Pokemon in the dex (the rarity d6, then which one), at the Rank the difficulty sets from the party\'s average. It isn\'t evolved to fit its Rank: change it on the NPC once saved if it should be.</p>' : ''}
+    return `<div class="npc-card">
+        <span class="mono big" style="background:${trainer ? '#c8102e' : '#3a9be0'}">${initial(g.first)}</span>
+        <div class="grow"><h2 class="g">${esc(g.first)} ${esc(g.surname)}</h2><div class="small muted">${esc(P.roleName(g.role))}</div></div>
+        <span class="att-pill ${S.reactionTone(g.attitude)}">${g.attitude}: ${esc(S.reactionName(g.attitude))}</span>
+        <button class="key icon-key reroll-att" aria-label="Reroll the attitude" title="Reroll the attitude">↻</button>
+      </div>
+      <div class="npc-cells">
+        <div class="tile npc-cell"><div class="grow"><div class="lbl">Name <span class="muted">· d20 ${g.rolls.first ?? '—'}, ${g.rolls.surname ?? '—'}</span></div><strong>${esc(g.first)} ${esc(g.surname)}</strong></div><button class="key icon-key reroll-name" title="Reroll the name" aria-label="Reroll the name">↻</button></div>
+        ${cellOf('role', 'Role', g.role)}${cellOf('personality', 'Personality', g.personality)}${cellOf('wants', 'Wants to…', g.wants)}${cellOf('quirk', 'Quirk', g.quirk)}
+      </div>
+      ${trainer ? `<div class="tile npc-team"><div class="st-row"><span class="lbl grow">${g.team ? `Team · ${esc(g.team.band)} (2d6 ${g.team.total}): ${g.team.size} Pokemon at Rank ${g.team.rank}` : 'Team'}</span><button class="key icon-key reroll-team" title="Reroll the team" aria-label="Reroll the team">↻</button></div>
+        ${g.teamError ? `<span class="neg small">${esc(g.teamError)}</span>` : g.team ? `<div class="npc-mons">${g.team.members.map(m => `<span class="npc-mon small">${esc(P.memberLine(m))}</span>`).join('')}</div>` : ''}
+        <details class="small muted"><summary>⚠️ About the team</summary>It's rolled from the Common, Uncommon and Rare Pokemon in the dex (the rarity d6, then which one), at the Rank the difficulty sets from the party's average. It isn't evolved to fit its Rank: change it on the NPC once saved if it should be.</details></div>` : ''}
       <form class="form keep-form">
-        <div class="two"><label>Where they're found <select name="place"><option value="">—</option>${places().map(p => opt(p.id, p.name + (p._hidden ? ' (hidden)' : ''), p.id === state.place)).join('')}</select></label>
-          ${owner ? `<label class="check"><input type="checkbox" name="hidden" ${state.hidden ? 'checked' : ''}> Hidden from players</label>` : '<span></span>'}</div>
-        <div class="row end"><button type="button" class="discard">Discard</button><button class="primary">Add to the NPC list</button></div></form>
-    </section>`;
+        <div class="npc-keep"><span class="lbl">At</span><select name="place" aria-label="Where they're found"><option value="">— nowhere yet —</option>${places().map(p => opt(p.id, p.name + (p._hidden ? ' (hidden)' : ''), p.id === state.place)).join('')}</select>
+          ${owner ? `<label class="check small"><input type="checkbox" name="hidden" ${state.hidden ? 'checked' : ''}> Hidden</label>` : ''}</div>
+        <div class="npc-actions"><button type="button" class="key discard">Discard</button><button type="button" class="key roll">Roll again</button><button class="primary">Add to the NPC list</button></div></form>`;
   }
 
   function draw() {
     const a = document.activeElement;
     if (a && root.contains(a) && a.matches('select, input') && a.closest('.keep-form')) return;
-    root.innerHTML = `<section class="card"><div class="head-row"><h1>Random NPC</h1>
-        <span class="row wrap"><a class="button-like" href="#story/people">← People</a>${owner ? '<button class="edit-tables">Tables…</button>' : ''}<button class="primary roll">${state.draft ? 'Roll another' : 'Roll an NPC'}</button></span></div>
-      <p class="muted small">A d20 on each column (feature 6's tables), and a d10 on the Reaction scale for their attitude to the party. A trainer role (T) also rolls a team: Easy 1 Pokemon, Average 2, Hard 3, Very Hard 4, on the Tasmere 2d6 difficulty.</p>
-      ${owner ? `<label class="check"><input type="checkbox" class="secret" ${state.secret ? 'checked' : ''}> Secret: keep these rolls out of the shared roll log</label>` : '<p class="muted small">Every roll goes to the roll log, so an NPC you don\'t keep stays there.</p>'}
-      ${R.loaded && R.noRules ? '<p class="note warn-note small">No rules data in this campaign yet, so trainers get no team. The campaign owner loads it on the Rules screen.</p>' : ''}
-      </section>${state.draft ? draftCard(state.draft) : ''}`;
+    const html = `<div class="st-head"><span class="lbl grow">Random NPC</span>${owner ? '<button class="key small-key npc-tables">Tables…</button>' : ''}
+        ${owner ? `<label class="check small"><input type="checkbox" class="secret" ${state.secret ? 'checked' : ''}> Secret roll</label>` : ''}</div>
+      ${R.loaded && R.noRules ? '<p class="egg-note small">No rules data in this campaign yet, so trainers get no team. The campaign owner loads it on the Rules screen.</p>' : ''}
+      ${state.draft ? draftCard(state.draft) : `<div class="npc-empty"><p class="muted small">A d20 on each column, and a d10 on the Reaction scale for their attitude to the party. A trainer role (T) also rolls a team: Easy 1 Pokemon, Average 2, Hard 3, Very Hard 4, on the Tasmere 2d6 difficulty.</p>
+        ${owner ? '' : '<p class="muted small">Every roll goes to the roll log, so an NPC you don\'t keep stays there.</p>'}
+        <button class="primary big-end roll">Roll an NPC</button></div>`}`;
+    root.innerHTML = embed ? html : `<div class="st-bar"><a class="key" href="#rumors">← Rumors</a><a class="key" href="#story/people">← People</a></div><div class="rumor-dash solo"><section class="scr npc-col">${html}</section></div>`;
   }
 
   root.addEventListener('click', e => {
     const b = e.target.closest('button');
     if (!b) return;
     if (b.classList.contains('roll')) return run(rollAll);
-    if (b.classList.contains('edit-tables') && owner) return editTables();
+    if (b.classList.contains('npc-tables') && owner) return editTables();
     if (!state.draft) return;
     if (b.classList.contains('reroll')) return run(() => rerollColumn(b.dataset.k));
     if (b.classList.contains('reroll-name')) return run(rerollName);

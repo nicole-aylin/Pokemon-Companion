@@ -14,6 +14,7 @@ import { roll, formatResult } from '../dice.js';
 import { load as loadRules } from '../rules.js';
 import * as C from '../characters.js';
 import * as D from '../days.js';
+import * as breedingView from './breeding.js';
 import { typeLoz, typeFill, badgeSvg, ribbonSvg, RIBBON_KINDS } from '../icons.js';
 
 // The trainer page's tabs. 'trainer' is the trainer panel on its own (phones: on wide screens it is always
@@ -36,7 +37,20 @@ export function mount(root, ctx, param) {
     const mine = camp.all('trainers').filter(t => t.owner === me).sort((a, b) => (a.at || 0) - (b.at || 0))[0];
     param = mine?.id || null;
     startTab = mine ? 'bag' : startTab;
+  } else if (!param) {
+    // the Team tab: your own trainer (the first you made), or the list if you have none
+    const mine = camp.all('trainers').filter(t => t.owner === me).sort((a, b) => (a.at || 0) - (b.at || 0))[0];
+    param = mine?.id || '@list';
+    if (mine) history.replaceState(null, '', `#team/${mine.id}`);
+  } else if (String(param || '').startsWith('@breeding')) {
+    // #breeding/<trainer id>: that trainer's Breeding tab (or your own first trainer's)
+    const want = param.slice('@breeding/'.length);
+    const all = camp.all('trainers').sort((a, b) => (b.owner === me) - (a.owner === me) || (a.at || 0) - (b.at || 0));
+    param = camp.get('trainers', want) ? want : all[0]?.id || null;
+    if (param) startTab = 'breeding';
   }
+  // the Breeding tab is the breeding view, kept between redraws so its own choices stay
+  let breed = null;
   const setting = camp.record.config?.dex || (camp.record.setting === 'standard' ? 'standard' : 'tasmere');
   const itemSetting = camp.record.config?.items || setting;
   const tera = () => C.teraOn(camp);
@@ -87,6 +101,15 @@ export function mount(root, ctx, param) {
     if (!page.parentNode) root.prepend(page);
     const tid = trainerId();
     page.innerHTML = tid ? trainerPage(camp.get('trainers', tid)) : listPage();
+    const slot = page.querySelector('.breed-slot');
+    if (slot) {
+      if (!breed || breed.tid !== tid) {
+        breed?.view.unmount?.();
+        const host = document.createElement('div'); host.className = 'breed-host';
+        breed = { tid, host, view: breedingView.mount(host, ctx, tid, { embed: true }) };
+      }
+      slot.append(breed.host);
+    }
     drawPkSheet();
   }
 
@@ -112,13 +135,9 @@ export function mount(root, ctx, param) {
         <span class="small mini-team">${team.map(p => `<span class="badge ${C.pokemonMaxHealth(p) && (p.health ?? 1) <= 0 ? 'unsafe' : ''}">${esc(p.nickname || p.species || '?')} R${+p.rank || 1}</span>`).join(' ') || '<span class="muted">No Pokemon yet</span>'}</span>
       </button></li>`;
     }).join('')}</ul>
-    ${list.length ? `<section class="card">${stashSummary()}</section>` : ''}`;
+`;
   }
 
-  function stashSummary() {
-    const h = C.holdings(ledger(), 'stash');
-    return `<h2>Party stash</h2><p class="muted small">P${h.money.toLocaleString()} · ${h.items.size} kinds of item. Open a trainer's Bag to use it.</p>`;
-  }
 
   function trainerPage(t) {
     const edit = canEdit(t);
@@ -136,6 +155,7 @@ export function mount(root, ctx, param) {
     let middle;
     if (withPanel) middle = teamGrid(t, list, tab, edit, box.length) + (tab === 'box' ? eggsCard(t) : '');
     else if (tab === 'trainer') middle = '';
+    else if (tab === 'breeding') middle = '<div class="tab-body tab-breeding breed-slot"></div>';
     else middle = `<div class="tab-body tab-${tab}" data-rec="trainers:${esc(t.id)}">${{ sheet: sheetTab, bag: bagTab, progress: progressTab, dex: dexTab }[tab](t, edit)}</div>`;
     return `<div class="team-dash tab-${tab} ${withPanel ? 'with-panel' : ''}">
       ${trainerPanel(t, edit)}
@@ -175,6 +195,7 @@ export function mount(root, ctx, param) {
           return `<button class="sk skill-roll ${pts ? 'has' : ''}" data-skill="${esc(name)}" ${ok ? '' : 'disabled'} title="${esc(stats.join(' or '))} + ${level + pts + bonus.points}"><span>${esc(name)}</span><span>${pts}</span></button>`; }).join('')}</div>
         ${specList(t).length ? `<div class="row wrap small">${specToggles(t)}</div>` : ''}</div>
       ${lcd(`trainers:${t.id}`, 'Tap a stat or a skill to roll.')}
+      ${state.tab === 'sheet' ? `<label class="tr-notes"><span class="lbl">Notes</span><textarea data-f="notes" rows="5" ${dis(edit)}>${esc(t.notes || '')}</textarea></label>` : ''}
       <div class="row tr-foot"><button class="back small">← Trainers</button><span class="small muted grow">Training Limit ${D.effectiveTL(t)}</span><button class="small go-sheet">${edit ? 'Edit sheet' : 'Full sheet'}</button></div>
     </section>`;
   }
@@ -260,6 +281,7 @@ export function mount(root, ctx, param) {
     const arch = [...(t.archetypes || [])];
     while (arch.length < slots) arch.push('');
     return `
+<div class="sh-col">
     <section class="card">
       <h2>Trainer</h2>
       <div class="two">
@@ -277,7 +299,6 @@ export function mount(root, ctx, param) {
       }).join('')}
       <p class="muted small">Training Limit ${C.trainingLimit(level)} · ${slots} Archetype${slots > 1 ? 's' : ''} at this level · carries 6 Pokemon, the rest go to the box.</p>
     </section>
-
     <section class="card">
       <h2>Health</h2>
       <div class="row wrap health-row">
@@ -289,7 +310,6 @@ export function mount(root, ctx, param) {
       <p class="small ${hp <= 0 ? 'neg' : 'muted'}">Max Health = 5 + Physique die max (${C.dieMax(t.stats?.PHY) || '?'}). ${hp <= C.trainerDeathAt(t) ? '<strong>Dead</strong>: at or below' : 'Dies at'} ${C.trainerDeathAt(t)} Health.</p>
       ${statusEditor(t, edit, C.TRAINER_STATUS_MAX)}
     </section>
-
     <section class="card">
       <h2>Stats <span class="badge ${spent > C.POINT_BUY ? 'unsafe' : spent === C.POINT_BUY ? 'safe' : ''}">${spent}/${C.POINT_BUY} points</span></h2>
       <div class="stat-grid">${C.TRAINER_STATS.map(([k, name]) => `<label>${name}
@@ -297,7 +317,18 @@ export function mount(root, ctx, param) {
         <button class="roll-btn" data-roll="${t.stats?.[k] ? `${t.stats[k]}! + ${level}` : ''}" data-why="${esc(t.name)}: ${name}" ${t.stats?.[k] ? '' : 'disabled'} aria-label="Roll ${name}">⚄</button></span></label>`).join('')}</div>
       <p class="muted small">15-point buy: d4 = 1, d6 = 2, d8 = 3, d10 = 4, d12 = 5. Stat rolls add your Trainer Level.</p>
     </section>
-
+    <section class="card">
+      <h2>Honour, Fame, ${tera() ? 'Tera Orb ' : ''}and Fatigue</h2>
+      <div class="row wrap">${step('honour', +t.honour || 0, edit, { min: 0, label: 'Honour' })}
+        <span class="muted small">Spend 1 to reroll one of your own dice (not an Advantage die).</span></div>
+      ${fameEditor(t, edit)}
+      ${tera() ? `<label class="check"><input type="checkbox" data-f="teraOrb" data-t="bool" ${t.teraOrb !== false ? 'checked' : ''} ${dis(edit)}> Tera Orb charged <span class="muted small">(recharges overnight)</span></label>` : ''}
+      <div class="row wrap">${step('fatigue', +t.fatigue || 0, edit, { min: 0, label: 'Fatigue' })}
+        <span class="muted small">Each level is −1 Training Limit (now ${D.effectiveTL(t)}). Using a night as a Day adds one; a full Night removes one.${D.exhausted(t) ? ' <strong class="neg">Exhausted</strong> until a Night.' : ''}</span></div>
+      ${edit ? `<div class="row end"><button class="danger delete-trainer">Delete trainer…</button></div>` : ''}
+    </section>
+    </div>
+    <div class="sh-col">
     <section class="card">
       <h2>Skills <span class="badge ${sp > spAvail ? 'unsafe' : ''}">${sp}/${spAvail} Skill Points</span></h2>
       ${specToggles(t)}
@@ -321,22 +352,7 @@ export function mount(root, ctx, param) {
       <button class="add-spec" data-k="specs" ${dis(edit)}>Add an Other Specialization</button>
       <p class="muted small">Skill Check = Stat Die + Trainer Level + Skill Points. 6 points at the start, 3 more each level, at most ${C.SKILL_MAX} in one skill. A specialization's points are added to a roll it relates to, on top of the skill's points: switch it on above the skills before rolling.</p>
     </section>
-
-    <section class="card">
-      <h2>Honour, Fame, ${tera() ? 'Tera Orb ' : ''}and Fatigue</h2>
-      <div class="row wrap">${step('honour', +t.honour || 0, edit, { min: 0, label: 'Honour' })}
-        <span class="muted small">Spend 1 to reroll one of your own dice (not an Advantage die).</span></div>
-      ${fameEditor(t, edit)}
-      ${tera() ? `<label class="check"><input type="checkbox" data-f="teraOrb" data-t="bool" ${t.teraOrb !== false ? 'checked' : ''} ${dis(edit)}> Tera Orb charged <span class="muted small">(recharges overnight)</span></label>` : ''}
-      <div class="row wrap">${step('fatigue', +t.fatigue || 0, edit, { min: 0, label: 'Fatigue' })}
-        <span class="muted small">Each level is −1 Training Limit (now ${D.effectiveTL(t)}). Using a night as a Day adds one; a full Night removes one.${D.exhausted(t) ? ' <strong class="neg">Exhausted</strong> until a Night.' : ''}</span></div>
-    </section>
-
-    <section class="card">
-      <h2>Notes</h2>
-      <textarea data-f="notes" rows="4" ${dis(edit)}>${esc(t.notes || '')}</textarea>
-      ${edit ? `<div class="row end"><button class="danger delete-trainer">Delete trainer…</button></div>` : ''}
-    </section>`;
+    </div>`;
   }
 
   /** A skill check: the stat die + Trainer Level + Skill Points (+ switched-on specializations). When the
@@ -459,7 +475,7 @@ export function mount(root, ctx, param) {
     const eggs = camp.all('eggs').filter(e => e.trainerId === t.id && e.status === 'egg').sort((a, b) => (a.hatchOn || '9').localeCompare(b.hatchOn || '9'));
     const when = e => !e.species ? 'species not known yet' : !e.hatchOn ? 'no hatch date' : e.hatchOn <= camp.today() ? '<span class="badge safe">Ready to hatch</span>' : `hatches ${esc(D.shortDate(e.hatchOn))}`;
     return `<section class="card"><header class="row wrap"><h2>Eggs <span class="badge">${eggs.length}</span></h2><span class="spacer"></span>
-      <a href="#breeding/${esc(t.id)}" class="small">Breeding, Eggs, buying and selling</a></header>
+      <button class="link small tab" data-tab="breeding">Breeding, Eggs, buying and selling</button></header>
       <ul class="plain small">${eggs.map(e => `<li>${esc(e.species || 'Unknown Egg')} · ${when(e)}</li>`).join('') || '<li class="muted">No Eggs.</li>'}</ul></section>`;
   }
 
@@ -1173,8 +1189,7 @@ export function mount(root, ctx, param) {
     const t = trainerId() && camp.get('trainers', trainerId());
     if (b.matches('.new-trainer')) return newTrainerForm();
     if (b.matches('.open-trainer')) { state.tab = narrow() ? 'trainer' : 'pokemon'; state.selPk = null; return ctx.go(`team/${b.dataset.id}`); }
-    if (b.matches('.back')) return ctx.go('team');
-    if (b.matches('.tab') && b.dataset.tab === 'breeding') return ctx.go(`breeding/${trainerId() || ''}`);
+    if (b.matches('.back')) return ctx.go('team/@list');
     if (b.matches('.tab') && b.dataset.tab) { state.tab = b.dataset.tab; return draw(); }
     if (b.matches('.pick-pk')) { state.selPk = b.dataset.id; if (narrow()) { draw(); root.querySelector('.pk-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; } return draw(); }
     if (b.matches('.go-sheet')) { state.tab = 'sheet'; return draw(); }
@@ -1328,7 +1343,7 @@ export function mount(root, ctx, param) {
       if (await confirmBox('Delete trainer', `Delete ${t.name}${pks.length ? ` and their ${pks.length} Pokemon` : ''}? The bag's ledger entries stay. The History screen can bring them back.`, { yes: 'Delete', danger: true })) {
         for (const p of pks) await camp.del('pokemon', p.id, `Deleted with ${t.name}`);
         await camp.del('trainers', t.id, `Deleted trainer ${t.name}`);
-        ctx.go('team');
+        ctx.go('team/@list');
       }
     }
   });
@@ -1427,6 +1442,7 @@ export function mount(root, ctx, param) {
     update(coll) {
       if (coll === 'rules') return loadData();
       if (['trainers', 'pokemon', 'ledger', 'locations', 'campaigns', 'trades', 'eggs', 'meta'].includes(coll)) draw();
+      if (breed && state.tab === 'breeding') breed.view.update?.(coll);
     },
     unmount() { state.pkSheet?.close(); },
   };

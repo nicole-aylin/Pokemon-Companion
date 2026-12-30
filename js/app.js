@@ -28,34 +28,33 @@ import * as encountersView from './views/encounters.js';
 import * as rumorsView from './views/rumors.js';
 import * as npcgenView from './views/npcgen.js';
 import * as travelView from './views/travel.js';
-import * as breedingView from './views/breeding.js';
 import { settleMine } from './trades.js';
 import { secureLists } from './region.js';
 import { toast, modal } from './ui.js';
 
-// Six tabs, in this order: Team, Battle, Calendar, World, Shopping, Campaigns. Every other screen
+// Five tabs, in this order: Team, Battle, Calendar, World (with Shopping), Campaigns. Every other screen
 // belongs to one of them (navAs). A tab with `sections` shows them as tabs along the top of each of
 // its screens. Dice, Oracle and Rules aren't tabs: header buttons open them over the current screen.
 const VIEWS = {
   team: { label: 'Team', icon: '☺', mod: teamView, needsCampaign: true },
   battles: { label: 'Battle', icon: '⚔', mod: battleView, needsCampaign: true, sections: ['encounters', 'battles', 'contests'], tabLabel: 'Battles' },
   calendar: { label: 'Calendar', icon: '▦', mod: calendarView, needsCampaign: true, sections: ['calendar', 'travel', 'notes'], tabLabel: 'Calendar' },
-  region: { label: 'World', icon: '⌖', mod: regionView, needsCampaign: true, sections: ['region', 'story'], tabLabel: 'Region' },
-  marts: { label: 'Shopping', icon: '⛫', mod: martsView, needsCampaign: true },
+  region: { label: 'World', icon: '⌖', mod: regionView, needsCampaign: true, sections: ['region', 'story', 'marts'], tabLabel: 'Region' },
   campaigns: { label: 'Campaigns', icon: '◫', mod: campaignsView, needsCampaign: false, sections: ['campaigns', 'history'] },
   // reached from those
   encounters: { label: 'Wild', mod: encountersView, needsCampaign: true, hidden: true, navAs: 'battles' },
   contests: { label: 'Contests', mod: contestsView, needsCampaign: true, hidden: true, navAs: 'battles' },
   story: { label: 'Story', mod: storyView, needsCampaign: true, hidden: true, navAs: 'region' },
+  marts: { label: 'Shopping', mod: martsView, needsCampaign: true, hidden: true, navAs: 'region' },
   rumors: { label: 'Rumors', mod: rumorsView, needsCampaign: true, hidden: true, navAs: 'region', section: 'story' },
   npcgen: { label: 'Random NPC', mod: npcgenView, needsCampaign: true, hidden: true, navAs: 'region', section: 'story' },
   history: { label: 'History', mod: historyView, needsCampaign: true, hidden: true, navAs: 'campaigns' },
   setup: { label: 'New campaign', mod: setupView, needsCampaign: false, hidden: true, navAs: 'campaigns', section: 'campaigns' },
   bag: { label: 'Bag', mod: { mount: (root, ctx) => teamView.mount(root, ctx, '@bag') }, needsCampaign: true, hidden: true, navAs: 'team' },
-  breeding: { label: 'Breeding', mod: breedingView, needsCampaign: true, hidden: true, navAs: 'team' },
+  breeding: { label: 'Breeding', mod: { mount: (root, ctx, param) => teamView.mount(root, ctx, `@breeding/${param || ''}`) }, needsCampaign: true, hidden: true, navAs: 'team' },
   notes: { label: 'Notes', mod: notesView, needsCampaign: true, hidden: true, navAs: 'calendar' },
   travel: { label: 'Travel', mod: travelView, needsCampaign: true, hidden: true, navAs: 'calendar' },
-  trades: { label: 'Trades', mod: tradesView, needsCampaign: true, hidden: true, navAs: 'marts' },
+  trades: { label: 'Trades', mod: tradesView, needsCampaign: true, hidden: true, navAs: 'region', section: 'region' },
 };
 // The pop-ups the header opens over the current screen. Their old addresses (#dice, #oracle,
 // #lookup/<search>) open them too.

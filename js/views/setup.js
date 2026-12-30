@@ -146,22 +146,28 @@ export function mount(root, ctx, param = '') {
     return `Import ${s.importWhat === 'all' ? 'everything' : 'regions and biomes only'}: ${summary(s.importRecs)}`;
   }
 
+  // as P-Setup: the steps | this step
+  const TITLES = { Basics: 'Name the campaign', Setting: 'Which items and rules?', Calendar: 'When does it start?', Sync: 'Sync to other tools?',
+    Players: 'Who is playing?', Region: 'Where is it set?', Marts: 'What do the marts sell?', Review: 'Check, then create' };
   function render() {
-    root.innerHTML = `
-      <section class="card setup">
-        <h1>${source ? `New campaign from ${esc(source.name)}` : 'New campaign'}</h1>
-        <ol class="steps" aria-label="Setup steps">${STEPS.map((t, i) => `<li class="${i === s.step ? 'on' : i < s.step ? 'done' : ''}" ${i === s.step ? 'aria-current="step"' : ''}>${t}</li>`).join('')}</ol>
-        <form class="form step" novalidate>
-          <h2>${s.step + 1}. ${STEPS[s.step]}</h2>
-          ${stepHtml()}
-          <p class="neg err" role="alert"></p>
-          <div class="row end">
-            <button type="button" class="cancel">Cancel</button>
-            ${s.step > 0 ? '<button type="button" class="back">Back</button>' : ''}
-            ${s.step < STEPS.length - 1 ? '<button type="submit" class="primary">Next</button>' : '<button type="submit" class="primary create">Create campaign</button>'}
-          </div>
-        </form>
-      </section>`;
+    root.innerHTML = `<div class="setup-dash">
+      <nav class="scr su-steps" aria-label="Setup steps"><div class="lbl">${source ? `From ${esc(source.name)}` : 'New campaign'} · step ${s.step + 1} of ${STEPS.length}</div>
+        <ol class="plain">${STEPS.map((t, i) => `<li><button type="button" class="su-step go-step ${i === s.step ? 'on' : i < s.step ? 'done' : ''}" data-i="${i}" ${i < s.step ? '' : 'disabled'} ${i === s.step ? 'aria-current="step"' : ''}>
+          <span class="su-dot">${i < s.step ? '✓' : i + 1}</span><span>${t === 'Review' ? 'Review and create' : t}</span></button></li>`).join('')}</ol>
+        <span class="spacer-v"></span>
+        <p class="small muted">Nothing is saved until <strong>Create</strong>, on the last step.</p></nav>
+      <form class="scr form step su-main" novalidate>
+        <div><div class="lbl">Step ${s.step + 1} · ${STEPS[s.step]}</div><h1 class="g">${TITLES[STEPS[s.step]] || STEPS[s.step]}</h1></div>
+        ${stepHtml()}
+        <p class="neg err" role="alert"></p>
+        <span class="spacer-v"></span>
+        <div class="su-foot">
+          <button type="button" class="key cancel">Cancel</button>
+          ${s.step > 0 ? '<button type="button" class="key back">Back</button>' : ''}
+          <span class="spacer"></span>
+          ${s.step < STEPS.length - 1 ? `<button type="submit" class="primary">Next: ${STEPS[s.step + 1]}</button>` : '<button type="submit" class="primary create">Create campaign</button>'}
+        </div>
+      </form></div>`;
     root.querySelector('input:not([type=radio]):not([type=checkbox]), select, textarea')?.focus();
   }
 
@@ -286,6 +292,7 @@ export function mount(root, ctx, param = '') {
   });
   root.addEventListener('click', e => {
     if (e.target.closest('.back')) { collect(); s.step--; render(); }
+    else if (e.target.closest('.go-step')) { const i = +e.target.closest('.go-step').dataset.i; if (i < s.step) { collect(); s.step = i; render(); } }
     else if (e.target.closest('.cancel')) ctx.go('campaigns');
   });
   root.addEventListener('change', e => {

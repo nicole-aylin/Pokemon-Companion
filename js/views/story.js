@@ -48,26 +48,28 @@ export function mount(root, ctx, param = '') {
   const run = fn => Promise.resolve().then(fn).catch(err => { console.error(err); toast(err.message || String(err), { error: true }); });
 
   // ================================================================ lists
+  // all three lists side by side (as P-Story); on a phone the chips pick one
   function listPage() {
-    const tabs = `<div class="chips" role="tablist">${TABS.map(([k, l]) => `<button class="chip tab ${state.tab === k ? 'on' : ''}" data-tab="${k}" role="tab" aria-selected="${state.tab === k}">${l}</button>`).join('')}</div>`;
+    const tabs = `<div class="chips st-tabs" role="tablist">${TABS.map(([k, l]) => `<button class="chip tab ${state.tab === k ? 'on' : ''}" data-tab="${k}" role="tab" aria-selected="${state.tab === k}">${l}</button>`).join('')}</div>`;
     const sel = (cls, label, list, cur) => `<select class="${cls}" aria-label="${label}"><option value="">${label}: all</option>${list.map(([v, l]) => opt(v, l, v === cur)).join('')}</select>`;
-    const people = state.tab === 'people' ? (() => {
-      const all = npcs().filter(n => n.kind !== 'faction');
-      const towns = [...new Set(all.map(n => n.place).filter(Boolean))].map(id => [id, placeName(id) || '?']).sort((a, b) => a[1].localeCompare(b[1]));
-      return sel('f-town', 'Town', towns, state.town) + sel('f-role', 'Role', P.ROLE_KINDS, state.roleKind)
-        + sel('f-faction', 'Faction', factions().filter(f => state.showHidden || !f._hidden).map(f => [f.id, f.name]), state.faction);
-    })() : '';
-    const filters = `<div class="row wrap filters">
-      <input type="search" class="q" placeholder="Search" value="${esc(state.q)}" aria-label="Search">${people}
-      ${state.tab === 'threads' ? `<label class="check"><input type="checkbox" class="show-done" ${state.showDone ? 'checked' : ''}> Show finished threads</label>` : ''}
-      ${owner ? `<label class="check"><input type="checkbox" class="show-hidden" ${state.showHidden ? 'checked' : ''}> Show hidden</label>` : ''}</div>`;
-    const body = { threads: threadsList, people: peopleList, factions: factionsList }[state.tab]();
-    return `<section class="card"><div class="head-row"><h1>Story</h1>${newButton()}</div>${tabs}${filters}</section>${body}`;
-  }
-  function newButton() {
-    if (state.tab === 'threads') return '<a class="button-like primary" href="#story/thread/new">New thread</a>';
-    if (state.tab === 'people') return `<span class="row wrap">${owner ? '<button class="import-story">Import NPCs and rumors…</button>' : ''}<a class="button-like" href="#npcgen">Random NPC</a><a class="button-like primary" href="#story/npc/new">New NPC</a></span>`;
-    return '<a class="button-like primary" href="#story/npc/new/faction">New faction</a>';
+    const all = npcs().filter(n => n.kind !== 'faction');
+    const towns = [...new Set(all.map(n => n.place).filter(Boolean))].map(id => [id, placeName(id) || '?']).sort((a, b) => a[1].localeCompare(b[1]));
+    const peopleFilters = sel('f-town', 'Town', towns, state.town) + sel('f-role', 'Role', P.ROLE_KINDS, state.roleKind)
+      + sel('f-faction', 'Faction', factions().filter(f => state.showHidden || !f._hidden).map(f => [f.id, f.name]), state.faction);
+    const nOpen = S.listOf(camp, 'threads').filter(t => (state.showHidden || !t._hidden) && S.isOpen(t)).length;
+    return `<div class="st-bar">${tabs}
+        <input type="search" class="q" placeholder="Search the story" value="${esc(state.q)}" aria-label="Search">
+        <label class="check small"><input type="checkbox" class="show-done" ${state.showDone ? 'checked' : ''}> Finished threads</label>
+        ${owner ? `<label class="check small"><input type="checkbox" class="show-hidden" ${state.showHidden ? 'checked' : ''}> Hidden too</label>` : ''}
+        <span class="spacer"></span>
+        <a class="key rm-link" href="#rumors">Rumors</a><a class="key" href="#rumors">Random NPC</a>
+        ${owner ? '<button class="key import-story">Import NPCs and rumors…</button>' : ''}</div>
+      <div class="story-dash" data-tab="${state.tab}">
+        <section class="scr st-col st-threads"><div class="st-head"><span class="lbl grow">Threads · ${nOpen} open</span><a class="key small-key" href="#story/thread/new">+ Thread</a></div>${threadsList()}</section>
+        <section class="scr st-col st-people"><div class="st-head"><span class="lbl grow">People</span><a class="key small-key" href="#story/npc/new">+ NPC</a></div>
+          <div class="st-filters">${peopleFilters}</div>${peopleList()}</section>
+        <section class="scr st-col st-factions"><div class="st-head"><span class="lbl grow">Factions and countdowns</span><a class="key small-key" href="#story/npc/new/faction">+ Faction</a></div>${factionsList()}</section>
+      </div>`;
   }
   const matches = (...parts) => !state.q.trim() || parts.join(' \n ').toLowerCase().includes(state.q.trim().toLowerCase());
 
@@ -76,18 +78,26 @@ export function mount(root, ctx, param = '') {
       .filter(t => (state.showHidden || !t._hidden) && (state.showDone || ['open', 'paused'].includes(t.status || 'open')))
       .filter(t => matches(t.title, t.notes, S.threadKind(t.kind), ...(t.npcs || []).map(npcName), ...(t.places || []).map(placeName)))
       .sort((a, b) => (S.isOpen(b) - S.isOpen(a)) || (b.updated || 0) - (a.updated || 0));
-    return `<ul class="plain place-list card">${list.map(t => {
-      const last = (t.log || []).at(-1);
+    return `<div class="st-cards">${list.map(t => {
+      const log = t.log || [], last = log.at(-1);
       const links = [...(t.npcs || []).map(npcName), ...(t.places || []).map(placeName)].filter(Boolean);
-      return `<li><a class="row-btn" href="#story/thread/${esc(t.id)}"><span class="name">${esc(t.title || 'Untitled thread')}</span>
-        <span class="badge muted">${esc(S.threadKind(t.kind))}</span>${t.status && t.status !== 'open' ? `<span class="badge">${esc(S.threadStatus(t.status))}</span>` : ''}${hiddenBadge(t._hidden)}
-        <span class="sub muted small">${esc(links.join(', '))}${links.length && last ? ' · ' : ''}${last ? `${esc(shortDate(last.gameDate))}: ${esc(logText(last))}` : ''}</span></a></li>`;
-    }).join('') || `<li class="muted" style="padding:1rem">No threads${state.showDone ? '' : ' open'}.</li>`}</ul>`;
+      const steps = Math.min(log.length, 8);
+      return `<a class="st-card ${t.kind === 'villain' ? 'villain' : ''}" href="#story/thread/${esc(t.id)}">
+        <span class="st-row"><strong class="grow">${esc(t.title || 'Untitled thread')}</strong>
+          <span class="st-pill">${esc(t.status && t.status !== 'open' ? S.threadStatus(t.status) : S.threadKind(t.kind))}</span>${t._hidden ? '<span class="st-pill gm">🔒 Hidden</span>' : ''}</span>
+        ${last ? `<span class="small">${esc(shortDate(last.gameDate))}: ${esc(logText(last))}</span>` : t.notes ? `<span class="small muted">${esc(String(t.notes).slice(0, 110))}</span>` : ''}
+        ${links.length ? `<span class="small muted">${esc(links.join(', '))}</span>` : ''}
+        ${log.length ? `<span class="st-steps" title="${log.length} step${log.length > 1 ? 's' : ''} so far">${'<i class="on"></i>'.repeat(steps)}${log.length > 8 ? `<b>+${log.length - 8}</b>` : ''}</span>` : ''}
+      </a>`;
+    }).join('') || `<p class="muted small">No threads${state.showDone ? '' : ' open'}.</p>`}</div>`;
   }
 
   function attitudeBadges(n) {
-    return trainers().filter(t => n.attitudes?.[t.id]).map(t => `<span class="badge ${S.reactionTone(n.attitudes[t.id])}" title="${esc(t.name)}: ${esc(S.reactionName(n.attitudes[t.id]))}">${esc(t.name)}: ${esc(S.reactionName(n.attitudes[t.id]))}</span>`).join('');
+    return trainers().filter(t => n.attitudes?.[t.id]).map(t => `<span class="att-pill ${S.reactionTone(n.attitudes[t.id])}" title="${esc(t.name)}: ${esc(S.reactionName(n.attitudes[t.id]))}">${esc(t.name)}: ${esc(S.reactionName(n.attitudes[t.id]))}</span>`).join('');
   }
+  const initial = name => esc(String(name || '?').trim().charAt(0).toUpperCase() || '?');
+  const MONO_TINTS = ['#c8102e', '#3a9be0', '#2e9a5a', '#8a5ad0', '#d9822b', '#4a5560'];
+  const tintOf = id => MONO_TINTS[[...String(id)].reduce((a, c) => a + c.charCodeAt(0), 0) % MONO_TINTS.length];
 
   function peopleList() {
     const list = npcs().filter(n => n.kind !== 'faction')
@@ -95,10 +105,12 @@ export function mount(root, ctx, param = '') {
       .filter(n => matches(n.name, n.role, n.notes, n.foundAt, n.pokemon, npcName(n.faction), placeName(n.place)))
       .sort((a, b) => String(a.name).localeCompare(String(b.name)));
     const filtered = state.town || state.roleKind || state.faction || state.q.trim();
-    return `<ul class="plain place-list card">${list.map(n => `<li><a class="row-btn" href="#story/npc/${esc(n.id)}"><span class="name">${esc(n.name || 'Unnamed')}</span>
-      ${n.roleKind ? `<span class="badge muted">${esc(P.roleKindName(n.roleKind))}</span>` : ''}${n.faction ? `<span class="badge muted">${esc(npcName(n.faction))}</span>` : ''}${hiddenBadge(n._hidden)}${attitudeBadges(n)}
-      <span class="sub muted small">${esc([n.role, placeName(n.place)].filter(Boolean).join(' · '))}</span></a></li>`).join('')
-      || `<li class="muted" style="padding:1rem">${filtered ? 'No NPCs match.' : `No NPCs yet. Add the ones you meet, roll a <a href="#npcgen">random NPC</a>${owner ? ', or import the Tasmere NPCs (App-Import/tasmere-story.json)' : ''}.`}</li>`}</ul>`;
+    return `<div class="st-cards">${list.map(n => `<a class="st-card st-npc" href="#story/npc/${esc(n.id)}">
+      <span class="mono" style="background:${tintOf(n.id)}">${initial(n.name)}</span>
+      <span class="st-npc-main"><span class="st-row"><strong class="grow">${esc(n.name || 'Unnamed')}</strong>${n._hidden ? '<span class="st-pill gm">🔒</span>' : ''}</span>
+        <span class="small muted">${esc([n.role || (n.roleKind ? P.roleKindName(n.roleKind) : ''), n.faction ? npcName(n.faction) : '', placeName(n.place)].filter(Boolean).join(' · '))}</span>
+        ${attitudeBadges(n) ? `<span class="att-row">${attitudeBadges(n)}</span>` : ''}</span></a>`).join('')
+      || `<p class="muted small">${filtered ? 'No NPCs match.' : `No NPCs yet. Add the ones you meet, roll a <a href="#npcgen">random NPC</a>${owner ? ', or import the Tasmere NPCs (App-Import/tasmere-story.json)' : ''}.`}</p>`}</div>`;
   }
 
   function dueBanner() {
@@ -108,31 +120,38 @@ export function mount(root, ctx, param = '') {
     const q = camp.get('meta', S.QUEUE)?.requests || [];
     if (!owe.length && !q.length) return '';
     const n = owe.reduce((s, x) => s + x.days.length, 0);
-    return `<section class="card note warn-note"><p>${n ? `${n} faction roll${n > 1 ? 's are' : ' is'} due for days ended on another device (${owe.map(x => `${esc(x.cd.name)}: ${x.days.length}`).join(', ')}).` : ''}
+    return `<section class="egg-note small"><p>${n ? `${n} faction roll${n > 1 ? 's are' : ' is'} due for days ended on another device (${owe.map(x => `${esc(x.cd.name)}: ${x.days.length}`).join(', ')}).` : ''}
       ${q.length ? ` The oracle asked for the villain team to move ${q.length} time${q.length > 1 ? 's' : ''}.` : ''}</p>
       <div class="row end"><button class="primary roll-due">Roll them</button></div></section>`;
   }
 
   function countdownRow(cd) {
-    const badge = cd.status === 'done' ? '<span class="badge">Done</span>' : cd.status === 'waiting' ? '<span class="badge muted">Waiting</span>' : `<span class="badge type">d${cd.die}</span>`;
-    return `<li><a class="row-btn" href="#story/countdown/${esc(cd.id)}"><span class="name">${esc(cd.name || 'Countdown')}</span>${badge}
-      ${hiddenBadge(cd._hidden)}
-      <span class="sub muted small">${esc(cd.goal || '')}${cd.goal ? ' · ' : ''}${esc(S.scaleName(cd.scale))}</span></a></li>`;
+    // the die shrinks toward d4 as the faction gets closer to its goal
+    const from = Math.max(+cd.startDie || +cd.die || 4, +cd.die || 4);
+    const dice = S.FACTION_DICE.filter(d => d <= from);
+    const done = cd.status === 'done';
+    const at = done ? dice.length : dice.length - dice.indexOf(+cd.die);
+    const segs = dice.map((d, i) => `<i class="${i < at - (done ? 0 : 1) ? 'on' : i === at - 1 && !done ? 'now' : ''}" title="d${d}"></i>`).join('');
+    const state_ = done ? 'Done' : cd.status === 'waiting' ? 'Waiting' : `d${cd.die}`;
+    return `<a class="st-cd ${done ? 'done' : ''}" href="#story/countdown/${esc(cd.id)}">
+      <span class="st-row"><strong class="grow">${esc(cd.name || 'Countdown')}</strong><span class="st-pill ${done ? '' : 'die'}">${state_}</span>${cd._hidden ? '<span class="st-pill gm">🔒</span>' : ''}</span>
+      <span class="cd-segs">${segs}</span>
+      <span class="small muted">${esc(cd.goal || '')}${cd.goal ? ' · ' : ''}${esc(S.scaleName(cd.scale))}</span></a>`;
   }
 
   function factionsList() {
     const cds = S.countdowns(camp).filter(c => state.showHidden || !c._hidden);
     const list = factions().filter(f => state.showHidden || !f._hidden).filter(f => matches(f.name, f.role, f.notes));
     const loose = cds.filter(c => !list.some(f => f.id === c.factionId) && (!c.factionId || !S.find(camp, 'npcs', c.factionId)));
-    return dueBanner() + list.map(f => `<section class="card faction">
-      <header class="row wrap"><h2><a href="#story/npc/${esc(f.id)}">${esc(f.name || 'Unnamed faction')}</a></h2>${f.villain ? '<span class="badge unsafe">Villain team</span>' : ''}${hiddenBadge(f._hidden)}<span class="spacer"></span>
-        ${owner || !f._hidden ? `<a class="button-like small" href="#story/countdown/new/${esc(f.id)}">New countdown</a>` : ''}</header>
-      ${f.role ? `<p class="muted small">${esc(f.role)}</p>` : ''}
-      <div class="chips">${attitudeBadges(f)}</div>
-      <ul class="plain place-list">${cds.filter(c => c.factionId === f.id).map(countdownRow).join('') || `<li class="muted small" style="padding:.5rem 1rem">${owner ? 'No countdowns.' : 'No countdowns revealed.'}</li>`}</ul></section>`).join('')
-      + (loose.length ? `<section class="card"><h2>Other countdowns</h2><ul class="plain place-list">${loose.map(countdownRow).join('')}</ul></section>` : '')
-      + (!list.length && !loose.length ? '<section class="card"><p class="muted">No factions yet. A faction has an attitude to each player character, and countdowns (Rules/09) for its goals.</p></section>' : '')
-      + `<p class="muted small">${owner ? 'Your device rolls each active countdown at day end, on its time scale. Countdowns stay hidden from players until you reveal them.' : 'Faction countdowns are secret until the campaign owner reveals them.'}</p>`;
+    return dueBanner() + `<div class="st-cards">` + list.map(f => `<div class="st-faction">
+      <div class="st-row"><a class="grow" href="#story/npc/${esc(f.id)}"><strong>${esc(f.name || 'Unnamed faction')}</strong></a>${f.villain ? '<span class="st-pill villain">Villain team</span>' : ''}${f._hidden ? '<span class="st-pill gm">🔒</span>' : ''}</div>
+      ${f.role ? `<span class="small muted">${esc(f.role)}</span>` : ''}
+      ${attitudeBadges(f) ? `<span class="att-row">${attitudeBadges(f)}</span>` : ''}
+      ${cds.filter(c => c.factionId === f.id).map(countdownRow).join('') || `<span class="muted small">${owner ? 'No countdowns.' : 'No countdowns revealed.'}</span>`}
+      ${owner || !f._hidden ? `<a class="key small-key dashed" href="#story/countdown/new/${esc(f.id)}">+ Countdown</a>` : ''}</div>`).join('')
+      + (loose.length ? `<div class="st-faction"><strong>Other countdowns</strong>${loose.map(countdownRow).join('')}</div>` : '')
+      + (!list.length && !loose.length ? '<p class="muted small">No factions yet. A faction has an attitude to each player character, and countdowns (Rules/09) for its goals.</p>' : '')
+      + `</div><div class="egg-note small">${owner ? '<strong>GM only:</strong> your device rolls each active countdown at day end, on its time scale. Countdowns stay hidden from players until you reveal them.' : 'Faction countdowns are secret until the campaign owner reveals them.'}</div>`;
   }
 
   // ================================================================ thread page
@@ -557,7 +576,7 @@ export function mount(root, ctx, param = '') {
       state.q = e.target.value;
       const pos = e.target.selectionStart;
       draw();
-      const q = $('.q'); q.focus(); q.setSelectionRange(pos, pos);
+      const q = $('.q'); if (q) { q.focus(); q.setSelectionRange(pos, pos); }
     }
   });
   root.addEventListener('submit', e => {

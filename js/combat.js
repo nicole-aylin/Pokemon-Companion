@@ -22,7 +22,7 @@
 //                   { coll, id } or { enc, wid } for a wild Pokemon), trainerCid (a Pokemon's trainer),
 //                   name, species, types, teraType, rank, level, dice { hp, atk, def, spa, spd, spe },
 //                   phy, athletics, ability, heldItem, moves, maxHealth, health, deathAt, status [],
-//                   timers { condition: n }, stages { atk, def, spa, spd, spe }, init, tie, inBattle,
+//                   timers { condition: n }, stages { hp, atk, def, spa, spd, spe }, init, tie, inBattle,
 //                   joinNext, used (has been in this battle), priority, tera, dodge, dirty }
 //   A combatant's Health and status live on the battle while it runs, and go back to its sheet as
 //   they change, wherever this person can change that sheet (dirty marks the ones still to write).
@@ -74,7 +74,7 @@ export function matchup(moveType, def) {
 }
 
 // ------------------------------------------------------------------ stages (Rules/01)
-export const STAGE_STATS = [['atk', 'Attack'], ['def', 'Defense'], ['spa', 'Sp. Atk'], ['spd', 'Sp. Def'], ['spe', 'Speed']];
+export const STAGE_STATS = [['hp', 'HP'], ['atk', 'Attack'], ['def', 'Defense'], ['spa', 'Sp. Atk'], ['spd', 'Sp. Def'], ['spe', 'Speed']];
 export const STAGE_MAX = 12;
 /** 🏠 A move's or ability's stage change, halved and rounded up: ±1 or ±2 → ±1, ±3 or ±4 → ±2. */
 export const halveStage = n => Math.sign(+n || 0) * Math.ceil(Math.abs(+n || 0) / 2);
@@ -85,7 +85,7 @@ export const addStage = (cur, raw) => Math.max(-STAGE_MAX, Math.min(STAGE_MAX, (
 const bySide = { party: 'party', enemy: 'enemy' };
 let seq = 0;
 export const newCid = () => `c${Date.now().toString(36)}${(seq++).toString(36)}`;
-const emptyStages = () => ({ atk: 0, def: 0, spa: 0, spd: 0, spe: 0 });
+export const emptyStages = () => ({ hp: 0, atk: 0, def: 0, spa: 0, spd: 0, spe: 0 });
 
 /** A trainer as a combatant. Trainers roll Athletics (Physique) for turn order (🏠 Rules/06). */
 export function fromTrainer(t, side = 'party') {
@@ -292,6 +292,50 @@ export function heal(c, n) {
   return { from: was, to: c.health };
 }
 
+// ------------------------------------------------------------------ items (the Use Item Trainer Action, Rules/07)
+const CURE_WORDS = [[/Poison/i, ['Poisoned', 'Poisoned (Badly)']], [/Sleep|Asleep/i, ['Asleep']], [/Burn/i, ['Burned']],
+  [/Freez|Frozen/i, ['Frozen']], [/Paraly/i, ['Paralyzed']], [/Confus/i, ['Confused']], [/Infatuat/i, ['Infatuation']], [/Blind/i, ['Blinded']]];
+
+/** What an item's Effect text does to a Pokemon: { heal, full, revive, cures: [statuses] | 'all' }. 🏠 Revives restore 50%. */
+export function itemEffect(text) {
+  const t = String(text || '');
+  const out = { heal: 0, full: false, revive: /\bRevives\b/i.test(t), cures: [] };
+  if (out.revive) out.full = /all of a Pokemon|all Health|Fully/i.test(t);
+  else out.full = /Fully Restores (a Pokemon.s |all )?Health|Restores all Health/i.test(t);
+  const m = t.match(/Restores (\d+) Health/i);
+  if (m) out.heal = +m[1];
+  if (/Cures all Status/i.test(t)) out.cures = 'all';
+  else { const c = t.match(/Cures ([^.]*)/i); if (c) out.cures = [...new Set(CURE_WORDS.filter(([re]) => re.test(c[1])).flatMap(([, x]) => x))]; }
+  return out;
+}
+export const itemDoesSomething = fx => fx.revive || fx.full || fx.heal > 0 || fx.cures === 'all' || fx.cures.length > 0;
+
+/** Uses an item's effect on a combatant. Returns { ok, text } (ok false: it does nothing, and why). */
+export function applyItem(c, fx) {
+  const parts = [];
+  if (fx.revive) {
+    if (!fainted(c)) return { ok: false, text: `${c.name} hasn't fainted.` };
+    const to = fx.full ? c.maxHealth : Math.ceil(c.maxHealth / 2);
+    c.health = to; parts.push(`revived with ${to} Health`);
+  } else if (fx.full || fx.heal) {
+    if (fainted(c)) return { ok: false, text: `${c.name} has fainted: only a revive helps.` };
+    const h = heal(c, fx.full ? c.maxHealth : fx.heal);
+    parts.push(`${h.to - h.from} Health back (${h.to}/${c.maxHealth})`);
+  }
+  const had = c.status || [];
+  const cured = fx.cures === 'all' ? [...had] : had.filter(s => fx.cures.includes(s));
+  for (const s of cured) loseStatus(c, s);
+  if (cured.length) parts.push(`no longer ${cured.join(', ')}`);
+  if (!parts.length) return { ok: false, text: fx.cures === 'all' || fx.cures.length ? `${c.name} has nothing for it to cure.` : `It does nothing to ${c.name} here.` };
+  return { ok: true, text: parts.join('; ') };
+}
+
+/** The Flee target (Rules/07): the opponents' highest Speed die max + Rank. */
+export function fleeTarget(b, c) {
+  const foes = (b.combatants || []).filter(x => x.side !== c.side && isPokemon(x) && x.inBattle && !fainted(x));
+  return foes.length ? Math.max(...foes.map(x => C.dieMax(x.dice?.spe) + (+x.rank || 0))) : null;
+}
+
 // ------------------------------------------------------------------ weather and terrain (Rules/14)
 export const BATTLE_WEATHER = ['Harsh Sunlight', 'Rain', 'Sandstorm', 'Hail', 'Strong Winds', 'Extremely Harsh Sunlight', 'Heavy Rain'];
 export const TERRAINS = ['Electric Terrain', 'Grassy Terrain', 'Misty Terrain', 'Psychic Terrain'];
@@ -363,7 +407,7 @@ export const ROLL_STATS = [['hp', 'HP'], ['atk', 'Atk'], ['def', 'Def'], ['spa',
  *  (HP has none). overTL adds a Disadvantage die for each Pokemon past the trainer's Training Limit
  *  (🏠 Rules/07); adv and dis add more. */
 export function statExpr(c, k, battle = {}, { overTL = 0, adv = 0, dis = 0 } = {}) {
-  const stage = k === 'hp' ? 0 : +c.stages?.[k] || 0;
+  const stage = +c.stages?.[k] || 0;
   return `${statDie(c, k, battle)}!${plus((+c.rank || 1) + stage)}${advText(+adv || 0, (+dis || 0) + (+overTL || 0))}`;
 }
 
@@ -378,7 +422,7 @@ export function attackExprs(a, t, m, battle = {}, opts = {}) {
   let aFlat = +a.rank || 1, dFlat = +t.rank || 1;
   let adv = +opts.adv || 0, dis = +opts.dis || 0, dAdv = +opts.defAdv || 0, dDis = +opts.defDis || 0;
   if (m.autoHit) { aFlat += +a.rank || 1; why.push('Auto Hit: Rank twice'); }
-  const as = ak === 'hp' ? 0 : +a.stages?.[ak] || 0, ds = dk === 'hp' ? 0 : +t.stages?.[dk] || 0;
+  const as = +a.stages?.[ak] || 0, ds = +t.stages?.[dk] || 0;
   if (as) { aFlat += as; why.push(`stage ${as > 0 ? '+' : ''}${as}`); }
   if (ds) { dFlat += ds; defWhy.push(`stage ${ds > 0 ? '+' : ''}${ds}`); }
   const blind = (a.status || []).includes('Blinded');

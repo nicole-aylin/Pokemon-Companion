@@ -17,24 +17,28 @@ export function mount(root, ctx) {
   const me = camp.me.email;
   const state = { like: 'even', last: null };   // last: { kind: 'ask'|'event'|'inspire', … }
 
-  root.innerHTML = `
-    <section class="card oracle">
-      <h1>Oracle</h1>
-      <form class="ask-form">
-        <input class="q" placeholder="Ask a yes/no question: Is the gate locked?" aria-label="Question" maxlength="200" autocomplete="off">
-        <div class="chips likes" role="radiogroup" aria-label="How likely">
-          ${O.LIKELIHOODS.map(([k, l, m]) => `<button type="button" class="chip like ${k === state.like ? 'on' : ''}" data-k="${k}" role="radio" aria-checked="${k === state.like}">${esc(l)} <span class="muted small">${S.signed(m)}</span></button>`).join('')}
-        </div>
-        <div class="row wrap"><button class="primary">Ask (d20)</button><span class="spacer"></span>
-          <button type="button" class="inspire">Inspiration</button><button type="button" class="event">Random event</button></div>
-      </form>
-      <p class="muted small">A natural 1 or 20 also brings a random event. Inspiration rolls an action and a subject for open questions ("what does the stranger want?").</p>
-      <div class="last" aria-live="polite"></div>
-    </section>
-    <section class="card">
-      <h2>Recent questions</h2>
-      <ol class="plain rolls oracle-log"></ol>
-    </section>`;
+  // as P-Oracle: the question, the answer on the LCD, and inspiration with the recent questions beside it
+  root.innerHTML = `<div class="or-pop">
+    <p class="or-sub">Yes or no on 1d20 + how likely. A natural 1 or 20 adds a random event.</p>
+    <form class="scr ask-form">
+      <label class="stack"><span class="lbl">Question</span>
+        <input class="q" placeholder="Is the gate locked?" aria-label="Question" maxlength="200" autocomplete="off"></label>
+      <div class="lbl">How likely</div>
+      <div class="or-likes" role="radiogroup" aria-label="How likely">
+        ${[...O.LIKELIHOODS].reverse().map(([k, l, m]) => `<button type="button" class="key like ${k === state.like ? 'on-like' : ''}" data-k="${k}" role="radio" aria-checked="${k === state.like}"><strong>${esc(l)}</strong><span class="muted">${S.signed(m)}</span></button>`).join('')}
+      </div>
+      <button class="primary big-end">Ask</button>
+    </form>
+    <div class="or-bottom">
+      <div class="lcd or-answer last" aria-live="polite"></div>
+      <div class="scr or-side">
+        <div class="lbl">Inspiration</div>
+        <div class="or-insp"></div>
+        <div class="two-in"><button type="button" class="key inspire">Roll action + subject</button><button type="button" class="key event">Random event</button></div>
+        <div class="lbl">Recent</div>
+        <ol class="plain oracle-log"></ol>
+      </div>
+    </div></div>`;
   const $ = s => root.querySelector(s);
 
   // ---------------------------------------------------------------- picks for events
@@ -83,7 +87,7 @@ export function mount(root, ctx) {
     const p = ev.picked;
     if (!p || p.kind !== 'thread' || ev.done) return '';
     const label = { 'thread-forward': 'Log it: moved forward', 'thread-back': 'Log it: set back', 'thread-close': 'Close the thread' }[ev.pick];
-    return `<button class="ev-apply small" data-id="${esc(p.id)}">${label}</button>`;
+    return `<button class="key ev-apply" data-id="${esc(p.id)}">${label}</button>`;
   }
 
   async function villainMove() {
@@ -126,6 +130,8 @@ export function mount(root, ctx) {
     const result = { terms: i.dice.map(d => d.terms[0]), total: i.actionRoll + i.subjectRoll };
     await camp.addRoll({ expr: 'd20, d20', result, why: `Oracle inspiration: ${i.action} + ${i.subject}`, oracle: { kind: 'inspire', action: i.action, subject: i.subject } });
     state.last = { kind: 'inspire', ...i, question: $('.q').value.trim(), gameDate: camp.today() };
+    state.insp = i;
+    showInsp();
     showLast();
   }
 
@@ -137,25 +143,32 @@ export function mount(root, ctx) {
   const tone = k => (k?.startsWith('yes') ? (k === 'yes-but' ? 'warn' : 'safe') : k === 'no-but' ? 'warn' : 'unsafe');
 
   function eventHtml(ev) {
-    return `<div class="oracle-event"><div><span class="badge warn">Random event</span> <strong>${ev.roll}: ${esc(ev.text)}</strong></div>
-      <div class="small">${eventNote(ev)}</div>${eventActions(ev)}</div>`;
+    return `<div class="or-event"><div class="lbl">${state.last?.kind === 'ask' ? `Natural ${state.last.natural} · random event` : 'Random event'} · d20 ${ev.roll}</div>
+      <strong>${esc(ev.text)}</strong><div class="small">${eventNote(ev)}</div>${eventActions(ev)}</div>`;
+  }
+
+  function showInsp() {
+    const i = state.insp;
+    $('.or-insp').innerHTML = `<div class="tile"><div class="lbl">Action${i ? ` · d20 ${i.actionRoll}` : ''}</div><strong>${i ? esc(i.action) : '—'}</strong></div>
+      <div class="tile"><div class="lbl">Subject${i ? ` · d20 ${i.subjectRoll}` : ''}</div><strong>${i ? esc(i.subject) : '—'}</strong></div>`;
   }
 
   function showLast() {
     const l = state.last;
-    if (!l) { $('.last').innerHTML = ''; return; }
+    const box = $('.last');
+    if (!l) { box.innerHTML = '<div class="lbl">Answer</div><div class="or-big muted-lcd">Ask a question</div><div class="small">Type it, pick how likely, and press Ask. Inspiration rolls an action and a subject for open questions ("what does the stranger want?").</div>'; return; }
     let body = '';
     if (l.kind === 'ask') {
-      body = `<div class="result"><div class="total" aria-label="Total ${l.total}">${l.total}</div>
-        <div class="detail"><div class="answer"><span class="badge ${tone(l.answerKey)} big">${esc(l.answer)}</span> ${l.meaning ? `<span class="muted small">${esc(l.meaning)}</span>` : ''}</div>
-          <div class="expr-txt">${l.question ? `${esc(l.question)} · ` : ''}${esc(l.likelihoodLabel)}: d20 [${l.natural}]${l.mod ? ` ${S.signed(l.mod)}` : ''}</div></div></div>`;
+      body = `<div class="lbl">Answer · d20 rolled ${l.natural}${l.mod ? `, ${S.signed(l.mod)} = ${l.total}` : ''}</div>
+        <div class="g or-big or-${tone(l.answerKey)}">${esc(l.answer)}</div>
+        <div class="small">${l.question ? `${esc(l.question)} · ` : ''}${esc(l.likelihoodLabel)}${l.meaning ? ` · ${esc(l.meaning)}` : ''}</div>`;
     } else if (l.kind === 'inspire') {
-      body = `<div class="result"><div class="detail"><div class="inspire-words"><strong>${esc(l.action)}</strong> + <strong>${esc(l.subject)}</strong></div>
-        <div class="expr-txt">${l.question ? `${esc(l.question)} · ` : ''}d20 [${l.actionRoll}], d20 [${l.subjectRoll}]</div></div></div>`;
-    }
+      body = `<div class="lbl">Inspiration · d20 ${l.actionRoll}, d20 ${l.subjectRoll}</div>
+        <div class="g or-big">${esc(l.action)} + ${esc(l.subject)}</div>${l.question ? `<div class="small">${esc(l.question)}</div>` : ''}`;
+    } else body = '<div class="lbl">Random event</div>';
     if (l.event) body += eventHtml(l.event);
-    body += `<div class="row end"><button class="save-note small" ${l.saved ? 'disabled' : ''}>${l.saved ? 'Saved to today\'s notes' : 'Save to today\'s notes'}</button></div>`;
-    $('.last').innerHTML = body;
+    body += `<span class="spacer-v"></span><button class="key save-note" ${l.saved ? 'disabled' : ''}>${l.saved ? 'Saved to today\'s notes' : 'Save to today\'s notes'}</button>`;
+    box.innerHTML = body;
   }
 
   async function applyEvent() {
@@ -202,10 +215,10 @@ export function mount(root, ctx) {
     $('.oracle-log').innerHTML = list.map(r => {
       const o = r.oracle;
       let line;
-      if (o.kind === 'ask') line = `<span class="badge ${tone(O.answerFor(o.total)[0])}">${esc(o.answer)}</span> ${esc(o.question || 'A question')} <span class="muted small">${esc(O.likelihood(o.likelihood)[1])}: ${o.natural}${o.mod ? ` ${S.signed(o.mod)}` : ''} = ${o.total}</span>`;
-      else if (o.kind === 'inspire') line = `<span class="badge muted">Inspiration</span> ${esc(o.action)} + ${esc(o.subject)}`;
-      else line = `<span class="badge warn">Event ${o.event?.roll}</span> ${esc(o.event?.text)}${o.event?.picked ? ` <span class="muted small">(${esc(o.event.picked.name)})</span>` : ''}`;
-      return `<li><div class="who"><strong>${esc(r.byName || r.by)}</strong> <span class="muted small">${esc(when(r.at))}${r.gameDate ? ` · ${esc(shortDate(r.gameDate))}` : ''}</span></div><div class="line">${line}</div></li>`;
+      if (o.kind === 'ask') line = `${esc(o.question || 'A question')} <strong class="or-${tone(O.answerFor(o.total)[0])}">${esc(o.answer)}</strong>`;
+      else if (o.kind === 'inspire') line = `Inspiration: <strong>${esc(o.action)} + ${esc(o.subject)}</strong>`;
+      else line = `Event ${o.event?.roll}: <strong>${esc(o.event?.text)}</strong>${o.event?.picked ? ` (${esc(o.event.picked.name)})` : ''}`;
+      return `<li title="${esc(r.byName || r.by)} · ${esc(when(r.at))}${r.gameDate ? ` · ${esc(shortDate(r.gameDate))}` : ''}">${line} <span class="muted">· ${esc(String(r.byName || r.by || '').split('@')[0])}</span></li>`;
     }).join('') || '<li class="muted">No questions yet.</li>';
   }
 
@@ -215,7 +228,7 @@ export function mount(root, ctx) {
     const run = fn => fn().catch(err => { console.error(err); toast(err.message || String(err), { error: true }); });
     if (b.classList.contains('like')) {
       state.like = b.dataset.k;
-      root.querySelectorAll('.like').forEach(x => { x.classList.toggle('on', x === b); x.setAttribute('aria-checked', x === b); });
+      root.querySelectorAll('.like').forEach(x => { x.classList.toggle('on-like', x === b); x.setAttribute('aria-checked', x === b); });
     } else if (b.classList.contains('inspire')) run(inspire);
     else if (b.classList.contains('event')) run(eventOnly);
     else if (b.classList.contains('ev-apply')) run(applyEvent);
@@ -224,5 +237,7 @@ export function mount(root, ctx) {
   $('.ask-form').addEventListener('submit', e => { e.preventDefault(); ask().catch(err => { console.error(err); toast(err.message || String(err), { error: true }); }); });
 
   renderLog();
+  showInsp();
+  showLast();
   return { update: coll => { if (coll === 'rolls') renderLog(); } };
 }

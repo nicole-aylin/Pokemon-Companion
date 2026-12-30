@@ -18,46 +18,73 @@ const onThisComputerOnly = () => /^(localhost|127\.0\.0\.1|\[::1\])$/.test(locat
 
 const SETTINGS = { tasmere: 'Tasmere', standard: 'Standard', custom: 'Custom' };
 
-export function mount(root, ctx) {
-  let showArchived = false;
+const LENS = ['#3a9be0', '#3fae49', '#f3c623', '#c8102e', '#8a5ad0', '#d9822b'];
+const shortDay = ms => (ms ? new Date(ms).toLocaleDateString('en-AU', { day: 'numeric', month: 'short' }) : '');
 
+export function mount(root, ctx) {
+  let sel = null;   // the campaign shown on the right
+
+  // as P-Campaigns: your campaigns | the one picked
   function render() {
     const me = ctx.backend.me.email;
-    const list = ctx.campaigns.filter(c => !!c.archived === showArchived);
-    const archivedCount = ctx.campaigns.filter(c => c.archived).length;
-    root.innerHTML = `
-      <section class="head-row">
-        <h1>${showArchived ? 'Archived campaigns' : 'Your campaigns'}</h1>
-        <div class="row">
-          <button class="primary new">New campaign</button>
-          <button class="restore-file">Restore from backup…</button>
-        </div>
-      </section>
-      ${ctx.backend.kind === 'local' ? `<p class="note">Firebase isn't set up yet, so campaigns are saved in this browser only. See SETUP.md to share them.</p>` : ''}
-      ${list.length ? `<div class="cards">${list.map(c => card(c, me)).join('')}</div>`
-        : `<div class="card empty"><p>${showArchived ? 'No archived campaigns.' : 'No campaigns yet. Make one with <strong>New campaign</strong>.'}</p></div>`}
-      ${archivedCount || showArchived ? `<p><button class="link toggle-arch">${showArchived ? 'Back to your campaigns' : `Show archived (${archivedCount})`}</button></p>` : ''}
+    const live = ctx.campaigns.filter(c => !c.archived), arch = ctx.campaigns.filter(c => c.archived);
+    const all = [...live, ...arch];
+    if (!all.some(c => c.id === sel)) sel = (ctx.campaign && all.find(c => c.id === ctx.campaign.id)?.id) || all[0]?.id || null;
+    const c = sel && byId(sel);
+    root.innerHTML = `<div class="st-bar camp-bar"><span class="spacer"></span><button class="primary new">New campaign</button></div>
+      <div class="camp-dash">
+        <section class="scr cp-list"><div class="lbl">Your campaigns · ${live.length}</div>
+          ${all.map((x, i) => campRow(x, i, me)).join('') || '<p class="muted small">No campaigns yet. Make one with <strong>New campaign</strong>.</p>'}
+          ${ctx.backend.kind === 'local' ? '<p class="egg-note small">Firebase isn\'t set up yet, so campaigns are saved in this browser only. See SETUP.md to share them.</p>' : ''}
+          <span class="spacer-v"></span>
+          <button class="key restore-file">Open a backup file…</button></section>
+        <section class="scr cp-main" ${c ? `data-id="${esc(c.id)}"` : ''}>${c ? detail(c, me) : '<p class="muted">Pick a campaign, or make one.</p>'}</section>
+      </div>
       <input type="file" class="file" accept=".json,application/json" hidden>
       <input type="file" class="rules-file" accept=".json,application/json" hidden>`;
   }
 
-  function card(c, me) {
+  function campRow(c, i, me) {
+    const open = ctx.campaign?.id === c.id;
+    const n = (c.members || []).length;
+    const sub = c.archived ? `Archived${c.archivedAt ? ` on ${shortDay(c.archivedAt)}` : ''}`
+      : [SETTINGS[c.setting] || c.setting, `${n} ${n === 1 ? 'member' : 'members'}`, inGameDate(c)].filter(Boolean).join(' · ');
+    return `<button class="cp-row pick-c ${c.id === sel ? 'sel' : ''} ${c.archived ? 'arch' : ''}" data-pick="${esc(c.id)}">
+      <span class="cp-lens" style="background:${c.archived ? '#c9cec6' : LENS[i % LENS.length]}" aria-hidden="true"></span>
+      <span class="grow"><strong>${esc(c.name)}</strong><span class="small muted" style="display:block">${esc(sub)}</span></span>
+      <span class="cp-state ${open ? 'pos' : ''}">${open ? 'Open' : c.archived ? 'Archived' : c.ownerEmail === me ? 'Owner' : ''}</span></button>`;
+  }
+
+  function detail(c, me) {
     const owner = c.ownerEmail === me;
     const open = ctx.campaign?.id === c.id;
-    return `<article class="card campaign ${open ? 'open' : ''}" data-id="${esc(c.id)}">
-      <header><h2>${esc(c.name)}</h2>${owner ? '<span class="badge">Owner</span>' : ''}</header>
-      <p class="muted">${esc(SETTINGS[c.setting] || c.setting)} setting${c.region ? ` · ${esc(c.region)}` : ''}${c.game ? ` · ${esc(c.game)}` : ''}</p>
-      <p class="muted small">${c.rulesBuilt ? `Rules data built ${esc(c.rulesBuilt)}` : '<span class="warn-text">No rules data yet</span>'}</p>
-      <p class="muted small">${inGameDate(c) ? `In-game: ${esc(inGameDate(c))} · ` : ''}${(c.members || []).length} ${(c.members || []).length === 1 ? 'person' : 'people'} · made ${esc(when(c.created))}</p>
-      <div class="row">
-        ${open ? '<button class="close-c">Close</button>' : '<button class="primary open-c">Open</button>'}
-        ${owner ? `<button class="members">People</button><button class="rename">Rename</button><button class="options">Options</button>
-          <button class="archive">${c.archived ? 'Restore' : 'Archive'}</button>` : ''}
-        <button class="export">Download backup</button>
- ${owner ? '<button class="load-rules" title="Load App-Import/rules-data.json into this campaign">Load rules data…</button>' : ''}
-        ${owner ? '<button class="copy-setup" title="Start a new campaign with this one\'s region, without its play history">Copy setup</button>' : ''}
-        ${owner ? '<button class="danger delete">Delete…</button>' : ''}
-      </div></article>`;
+    const trainers = open ? ctx.campaign.all('trainers') : [];
+    const cell = (l, v) => `<div class="tile"><div class="lbl">${l}</div><strong>${v}</strong></div>`;
+    const status = ctx.backend.kind === 'local' ? 'This browser only' : open ? 'Shared · syncing' : 'Shared';
+    const members = (c.members || []).map((e, i) => {
+      const ts = trainers.filter(t => t.owner === e).map(t => t.name);
+      const role = e === c.ownerEmail ? 'Owner · GM' : `Player · ${ts.length ? ts.join(', ') : open ? 'no trainer yet' : 'player'}`;
+      return `<div class="tile cp-member"><span class="cp-init" style="background:${e === c.ownerEmail ? '#23262d' : LENS[(i + 3) % LENS.length]}">${esc(e.charAt(0).toUpperCase())}</span>
+        <span class="grow"><strong>${esc(e === me ? 'You' : e.split('@')[0])}</strong><span class="small muted" style="display:block">${esc(role)}${e === me ? '' : ` · ${esc(e)}`}</span></span></div>`;
+    }).join('');
+    return `<div class="mt-head"><div class="grow"><div class="lbl">${open ? 'Open now' : c.archived ? 'Archived' : 'Not open'}${owner ? ' · you are the owner' : ''}</div>
+        <h1 class="g">${esc(c.name)}</h1>
+        <div class="small">${esc([`${SETTINGS[c.setting] || c.setting} setting`, c.region, c.game, inGameDate(c) && `in game ${inGameDate(c)}`, `made ${when(c.created)}`].filter(Boolean).join(' · '))}</div></div>
+        <span class="cp-sync">● ${status}</span></div>
+      <div class="cp-cells">${cell('Items', esc(SETTINGS[c.config?.items || c.setting] || c.setting))}${cell('Terastallization', c.config?.tera === true ? 'On' : 'Off')}
+        ${cell('Rules data', c.rulesBuilt ? esc(c.rulesBuilt) : '<span class="neg">None yet</span>')}${cell('Last backup', c.lastBackup ? esc(shortDay(c.lastBackup)) : 'Never')}</div>
+      <div class="st-row"><span class="lbl grow">Members · ${(c.members || []).length}</span>${owner ? '<button class="key members">People and invite link…</button>' : ''}</div>
+      <div class="cp-members">${members}</div>
+      ${!c.rulesBuilt && owner ? '<div class="egg-note small">No rules data yet: the dex, moves and items need it. Use <strong>Load rules data…</strong> with App-Import/rules-data.json.</div>' : ''}
+      <span class="spacer-v"></span>
+      <div class="cp-foot">
+        ${open ? '<button class="key close-c">Close</button>' : c.archived ? '' : '<button class="primary open-c">Open</button>'}
+        <button class="key export">Download a backup</button>
+        ${owner ? '<button class="key copy-setup" title="Start a new campaign with this one\'s region, without its play history">Copy its setup to a new campaign</button>' : ''}
+        ${owner ? '<button class="key load-rules" title="Load App-Import/rules-data.json into this campaign">Load rules data…</button>' : ''}
+        <span class="spacer"></span>
+        ${owner ? `<button class="key rename">Rename</button><button class="key options">Options</button><button class="key archive">${c.archived ? 'Restore' : 'Archive'}</button><button class="key danger-text delete">Delete…</button>` : ''}
+      </div>`;
   }
 
   const byId = id => ctx.campaigns.find(c => c.id === id);
@@ -184,9 +211,9 @@ export function mount(root, ctx) {
     const id = b.closest('[data-id]')?.dataset.id;
     const c = id && byId(id);
     try {
+      if (b.dataset.pick) { sel = b.dataset.pick; render(); return; }
       if (b.classList.contains('new')) ctx.go('setup');
       else if (b.classList.contains('restore-file')) root.querySelector('.file').click();
-      else if (b.classList.contains('toggle-arch')) { showArchived = !showArchived; render(); }
       else if (!c) return;
       else if (b.classList.contains('open-c')) ctx.openCampaign(c.id);
       else if (b.classList.contains('copy-setup')) ctx.go(`setup/copy/${c.id}`);
@@ -225,7 +252,7 @@ export function mount(root, ctx) {
           m.close();
         };
       }
-      else if (b.classList.contains('archive')) await ctx.backend.updateCampaign(c.id, { archived: !c.archived });
+      else if (b.classList.contains('archive')) await ctx.backend.updateCampaign(c.id, { archived: !c.archived, archivedAt: c.archived ? null : Date.now() });
       else if (b.classList.contains('export')) await exportBackup(c);
       else if (b.classList.contains('delete')) await remove(c);
     } catch (err) { console.error(err); toast(err.message || String(err), { error: true }); }

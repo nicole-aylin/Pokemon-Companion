@@ -13,10 +13,13 @@ import { load as loadRules } from '../rules.js';
 
 const NPC = '@npc';
 
+import { typeLoz, typeFill } from '../icons.js';
+
 export function mount(root, ctx, param = '') {
   const camp = ctx.campaign;
   const me = camp.me.email;
   const [mode, fromId] = param.split('/');
+  let sel = mode && mode !== 'new' ? mode : null;   // #trades/<id>: that trade
   const setting = camp.record.config?.dex || (camp.record.setting === 'standard' ? 'standard' : 'tasmere');
   const itemKind = `item-${camp.record.config?.items || setting}`;
   const lists = { species: [], items: [] };
@@ -71,17 +74,17 @@ export function mount(root, ctx, param = '') {
     const mine = mineToAct();
     if (!mine.length) return '<section class="card"><h1>New trade</h1><p class="muted">You have no trainer to trade with. Make one on the Team screen.</p><a href="#trades">← Trades</a></section>';
     const others = trainers().filter(t => t.id !== draft.aId);
-    return `<section class="card"><header class="row wrap"><a href="#trades" class="back-link">← Trades</a><h1>New trade</h1></header>
+    return tradeBar() + `<section class="scr tr-new"><div class="mt-head"><div class="grow"><div class="lbl">New trade</div><h1 class="g">What's on offer?</h1></div><a href="#trades" class="key">← Trades</a></div>
       <form class="form trade-form">
         <div class="two"><label>Your trainer <select name="aId">${mine.map(t => `<option value="${esc(t.id)}" ${t.id === draft.aId ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select></label>
           <label>Trade with <select name="bId"><option value="">Pick…</option>${others.map(t => `<option value="${esc(t.id)}" ${t.id === draft.bId ? 'selected' : ''}>${esc(t.name)}${t.owner === me ? ' (yours)' : ''}</option>`).join('')}
             <option value="${NPC}" ${draft.bId === NPC ? 'selected' : ''}>An NPC…</option></select></label></div>
         ${draft.bId === NPC ? `<label>NPC's name <input name="npc" maxlength="60" value="${esc(draft.npc)}" required></label>` : ''}
-        <div class="trade-sides"><div class="card side">${sideHtml('a')}</div><div class="card side">${sideHtml('b')}</div></div>
+        <div class="trade-sides"><div class="side">${sideHtml('a')}</div><span class="swap" aria-hidden="true">⇄</span><div class="side">${sideHtml('b')}</div></div>
         <label>Note <input name="note" maxlength="160" value="${esc(draft.note)}" placeholder="Optional"></label>
         <p class="neg err" role="alert"></p>
         <p class="muted small">${draft.bId === NPC ? 'With an NPC, confirming makes the trade at once.' : 'Offering is your confirm. Nothing moves until the other trainer\'s player (or the campaign owner) accepts.'}</p>
-        <div class="row end"><a href="#trades" class="button-like">Cancel</a><button class="primary">${draft.bId === NPC ? 'Trade' : 'Offer the trade'}</button></div>
+        <div class="row end"><a href="#trades" class="key">Cancel</a><button class="primary">${draft.bId === NPC ? 'Trade' : 'Offer the trade'}</button></div>
       </form></section>
       <datalist id="dl-trade-species">${lists.species.map(n => `<option value="${esc(n)}">`).join('')}</datalist>
       <datalist id="dl-trade-items">${lists.items.map(n => `<option value="${esc(n)}">`).join('')}</datalist>`;
@@ -109,38 +112,76 @@ export function mount(root, ctx, param = '') {
 
   // ---------------------------------------------------------------- the list
   const STATUS = { offered: ['Open', ''], accepted: ['Moving Pokemon', 'warn'], done: ['Done', 'safe'], declined: ['Declined', 'muted'], cancelled: ['Withdrawn', 'muted'] };
-  function tradeCard(t) {
+  // reached from Region's Here panel
+  const tradeBar = (extra = '') => `<div class="st-bar"><a class="key" href="#region">← Region</a><strong class="g tr-title">Trades</strong><span class="spacer"></span>${extra}</div>`;
+
+  // the list | the open trade (as P-Trades)
+  function groups() {
+    const all = camp.all('trades').sort((a, b) => (b.at || 0) - (a.at || 0));
+    const forMe = all.filter(t => t.status === 'offered' && T.canAnswer(camp, t));
+    const open = all.filter(t => (t.status === 'offered' || t.status === 'accepted') && !forMe.includes(t));
+    const past = all.filter(t => !forMe.includes(t) && !open.includes(t));
+    return { all, forMe, open, past };
+  }
+  const title = t => `${t.a.name} ⇄ ${t.npc || t.b.name}`;
+  function itemBtn(t) {
     const [label, cls] = STATUS[t.status] || [t.status, ''];
+    return `<button class="tr-item open-trade ${t.id === sel ? 'sel' : ''}" data-id="${esc(t.id)}"><strong>${esc(title(t))}</strong>
+      <span class="small muted">${esc(T.sideText(t.a))} for ${esc(T.sideText(t.b))}</span>
+      <span class="small ${cls === 'muted' ? 'muted' : cls === 'safe' ? 'pos' : ''}">${esc(label)} · ${esc(D.shortDate(t.gameDate))}${t.npc ? ' · with an NPC' : ''}</span></button>`;
+  }
+  function listPage() {
+    const { all, forMe, open, past } = groups();
+    if (!all.some(t => t.id === sel)) sel = (forMe[0] || open[0] || past[0])?.id || null;
+    const t = sel && camp.get('trades', sel);
+    return tradeBar(`<button class="primary new-trade" ${mineToAct().length ? '' : 'disabled'}>New trade</button>`) + `<div class="trades-dash">
+      <section class="scr tr-list">
+        <div class="lbl">Waiting for you · ${forMe.length}</div>${forMe.map(itemBtn).join('') || '<p class="muted small">Nothing to answer.</p>'}
+        <div class="lbl">Waiting for others · ${open.length}</div>${open.map(itemBtn).join('') || '<p class="muted small">None.</p>'}
+        <div class="lbl">Past trades</div>${past.slice(0, 100).map(itemBtn).join('') || '<p class="muted small">None yet.</p>'}
+        <span class="spacer-v"></span>
+        <details class="small muted"><summary>How trades work</summary>Trade Pokemon, items and money with another trainer or an NPC. Both sides confirm, then each Bag's history records it and a traded Pokemon's sheet moves to its new trainer. A traded Pokemon keeps any Rage or Fear; otherwise it has 1 Friendship (Rules/03).</details>
+      </section>
+      <section class="scr tr-main">${t ? tradeView(t) : '<p class="muted">No trades yet. Start one with <strong>New trade</strong>.</p>'}</section></div>`;
+  }
+
+  function sideBox(t, k) {
+    const side = t[k];
+    const name = k === 'b' && t.npc ? t.npc : side.name;
+    const confirmed = t.status === 'done' || t.status === 'accepted' || (k === 'a' && t.status === 'offered');
+    const pill = t.status === 'declined' ? '<span class="st-pill">Declined</span>' : t.status === 'cancelled' ? '<span class="st-pill">Withdrawn</span>'
+      : confirmed ? `<span class="att-pill safe">✓ ${esc(name)} confirmed</span>` : `<span class="att-pill warn">Waiting for ${esc(name)}</span>`;
+    const pks = (side.pokemon || []).map(p => {
+      const rec = p.id && camp.get('pokemon', p.id);
+      const types = rec ? (rec.types || []).filter(Boolean) : [];
+      return `<div class="tr-thing"><span class="mono" style="background:${types.length ? typeFill(types) : '#3a9be0'}">${esc(String(p.nickname || p.name || p.species || '?').charAt(0))}</span>
+        <span class="grow"><strong>${esc(p.name || p.nickname || p.species)}</strong>${p.species && p.species !== p.name ? ` · ${esc(p.species)}` : ''}<span class="small muted" style="display:block">Rank ${+p.rank || 1} ${typeLoz(types)}${rec ? ` Health ${rec.health ?? '–'}` : ''}</span></span></div>`;
+    });
+    const its = (side.items || []).map(i => `<div class="tr-thing"><span class="mono" style="background:#f3c623;color:#1a1d22">×${+i.qty || 1}</span><span class="grow"><strong>${esc(i.item)}</strong><span class="small muted" style="display:block">Item</span></span></div>`);
+    const cash = side.money ? [`<div class="tr-thing"><span class="mono" style="background:#5f6377">P</span><span class="grow"><strong>P${(+side.money).toLocaleString()}</strong><span class="small muted" style="display:block">Money</span></span></div>`] : [];
+    const all = [...pks, ...its, ...cash];
+    return `<div class="tr-side"><div class="st-row"><strong class="g grow">${esc(name)} gives</strong>${pill}</div>${all.join('') || '<p class="muted small">Nothing.</p>'}</div>`;
+  }
+
+  function tradeView(t) {
     const open = t.status === 'offered';
     const short = open ? [...T.shortfalls(camp, t.a), ...(t.npc ? [] : T.shortfalls(camp, t.b))] : [];
     const waitingOn = t.status === 'accepted' ? T.SIDES.filter(k => !t.parts?.[k]).map(k => (k === 'b' && t.npc ? t.a.name : t[k].name)) : [];
     const answer = T.canAnswer(camp, t);
-    return `<li class="card trade ${open && answer ? 'mine' : ''}">
-      <header class="row wrap"><h2>${esc(t.a.name)} ↔ ${esc(t.npc || t.b.name)}${t.npc ? ' <span class="badge muted">NPC</span>' : ''}</h2><span class="spacer"></span><span class="badge ${cls}">${label}</span></header>
-      <dl class="fields"><dt>${esc(t.a.name)} gives</dt><dd>${esc(T.sideText(t.a))}</dd><dt>${esc(t.npc || t.b.name)} gives</dt><dd>${esc(T.sideText(t.b))}</dd>
-        ${t.note ? `<dt>Note</dt><dd>${esc(t.note)}</dd>` : ''}</dl>
-      <p class="muted small">Offered by ${esc(t.by)} on ${esc(D.shortDate(t.gameDate))} in game (${esc(when(t.at))})${t.answeredBy && !open ? ` · answered by ${esc(t.answeredBy)} (${esc(when(t.answeredAt))})` : ''}.</p>
-      ${short.length ? `<p class="small warn-text">Can't go through as it is: ${short.map(esc).join('; ')}.</p>` : ''}
-      ${waitingOn.length ? `<p class="small warn-text">Items and money have moved. Waiting for ${waitingOn.map(esc).join(' and ')}'s player to open the campaign, which moves their Pokemon.</p>` : ''}
-      ${(t.flags || []).length ? `<div class="note warn-note small"><strong>Trade evolution</strong><ul>${t.flags.map(f => `<li>${esc(f)}</li>`).join('')}</ul></div>` : ''}
+    const [label] = STATUS[t.status] || [t.status];
+    return `<div class="mt-head"><div class="grow"><div class="lbl">Trade ${open ? 'offer' : label.toLowerCase()} · from ${esc(t.a.name)}</div><h1 class="g">${esc(title(t))}</h1></div>
+        <span class="small muted">${open ? 'Nothing moves until both sides confirm.' : esc(label)}</span></div>
+      <div class="tr-sides">${sideBox(t, 'a')}<span class="swap" aria-hidden="true">⇄</span>${sideBox(t, 'b')}</div>
+      ${t.note ? `<div class="tile small"><span class="lbl">Note</span> ${esc(t.note)}</div>` : ''}
+      ${short.length ? `<div class="egg-note small">Can't go through as it is: ${short.map(esc).join('; ')}.</div>` : ''}
+      ${waitingOn.length ? `<div class="egg-note small">Items and money have moved. Waiting for ${waitingOn.map(esc).join(' and ')}'s player to open the campaign, which moves their Pokemon.</div>` : ''}
+      ${(t.flags || []).length ? `<div class="egg-note small"><strong>Trade evolution</strong><ul>${t.flags.map(f => `<li>${esc(f)}</li>`).join('')}</ul></div>` : ''}
       ${(t.problems || []).length ? `<p class="small warn-text">${t.problems.map(esc).join('. ')}.</p>` : ''}
-      ${open ? `<div class="row wrap end">
- ${T.canActFor(camp, t.a) && !(answer && t.npc) ? `<button class="withdraw" data-id="${esc(t.id)}">Withdraw</button>` : ''}
-        ${answer ? `<button class="decline" data-id="${esc(t.id)}">Decline</button><button class="primary accept" data-id="${esc(t.id)}" ${short.length ? 'disabled' : ''}>Accept</button>` : `<span class="muted small">Waiting for ${esc(t.b.name)}'s player.</span>`}</div>` : ''}
-    </li>`;
-  }
-
-  function listPage() {
-    const all = camp.all('trades').sort((a, b) => (b.at || 0) - (a.at || 0));
-    const forMe = all.filter(t => t.status === 'offered' && (t.npc ? t.a.owner === me : t.b.owner === me));
-    const open = all.filter(t => (t.status === 'offered' || t.status === 'accepted') && !forMe.includes(t));
-    const past = all.filter(t => !forMe.includes(t) && !open.includes(t));
-    return `<section class="card"><header class="row wrap"><h1>Trades</h1><span class="spacer"></span>
-      <button class="primary new-trade" ${mineToAct().length ? '' : 'disabled'}>New trade</button></header>
-      <p class="muted small">Trade Pokemon, items and money with another trainer or an NPC. Both sides confirm, then each Bag's history records it and a traded Pokemon's sheet moves to its new trainer. A traded Pokemon keeps any Rage or Fear; otherwise it has 1 Friendship (Rules/03).</p></section>
-      ${forMe.length ? `<h2 class="section-h">Waiting for you</h2><ul class="plain">${forMe.map(tradeCard).join('')}</ul>` : ''}
-      ${open.length ? `<h2 class="section-h">Open</h2><ul class="plain">${open.map(tradeCard).join('')}</ul>` : ''}
-      <h2 class="section-h">Past trades</h2>${past.length ? `<ul class="plain">${past.slice(0, 100).map(tradeCard).join('')}</ul>` : '<p class="card muted">None yet.</p>'}`;
+      <span class="spacer-v"></span>
+      <div class="tr-foot"><span class="grow small muted">Offered by ${esc(t.by)} on ${esc(D.shortDate(t.gameDate))} in game (${esc(when(t.at))})${t.answeredBy && !open ? ` · answered by ${esc(t.answeredBy)} (${esc(when(t.answeredAt))})` : ''}.</span>
+        ${open && T.canActFor(camp, t.a) && !(answer && t.npc) ? `<button class="key withdraw" data-id="${esc(t.id)}">Withdraw</button>` : ''}
+        ${open && answer ? `<button class="key danger-text decline" data-id="${esc(t.id)}">Decline</button><button class="primary big-end accept" data-id="${esc(t.id)}" ${short.length ? 'disabled' : ''}>Accept the trade</button>`
+          : open ? `<span class="small muted">Waiting for ${esc(t.b.name)}'s player.</span>` : ''}</div>`;
   }
 
   // ---------------------------------------------------------------- drawing and events
@@ -166,6 +207,7 @@ export function mount(root, ctx, param = '') {
   root.addEventListener('click', async e => {
     const b = e.target.closest('button');
     if (!b) return;
+    if (b.matches('.open-trade')) { sel = b.dataset.id; history.replaceState(null, '', `#trades/${sel}`); return draw(); }
     if (b.matches('.new-trade')) return ctx.go(`trades/new/${mineToAct().find(t => t.owner === me)?.id || mineToAct()[0]?.id || ''}`);
     if (b.matches('.np-add')) { draft.b.npcPokemon.push({ species: '', nickname: '', rank: 1 }); return draw(); }
     if (b.matches('.np-del')) { draft.b.npcPokemon.splice(+b.closest('.npc-pk').dataset.i, 1); return draw(); }

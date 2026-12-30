@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Every screen</title>
+<style>body{font:14px system-ui;padding:1rem} .ok{color:#2f7a3d} .bad{color:#a3302a;font-weight:700}
+iframe{width:100%;height:480px;border:1px solid #ccc;margin-top:1rem}</style></head>
+<body><h1>Every screen opens</h1>
+<p>Opens the real app below in this-browser-only mode (<code>?local</code>) with a small throwaway campaign, visits every
+screen and pop-up, and checks none of them breaks or logs an error. When it finishes it puts this browser's saved app data
+back as it was. (Close other tabs of the app first: they would see the throwaway campaign while this runs.)</p>
+<ol id="out"></ol><p id="sum"></p>
+<script type="module">
+const out = document.getElementById('out');
+let pass = 0, fail = 0;
+const esc = s => String(s).replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+const result = (name, problem) => {
+  if (problem) { fail++; out.insertAdjacentHTML('beforeend', `<li class="bad">${esc(name)}: ${esc(problem)}</li>`); }
+  else { pass++; out.insertAdjacentHTML('beforeend', `<li class="ok">${esc(name)}</li>`); }
+};
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+const saved = Object.fromEntries(Object.keys(localStorage).filter(k => k.startsWith('utt:')).map(k => [k, localStorage.getItem(k)]));
+const restore = () => {
+  for (const k of Object.keys(localStorage)) if (k.startsWith('utt:') && !(k in saved)) localStorage.removeItem(k);
+  for (const [k, v] of Object.entries(saved)) localStorage.setItem(k, v);
+};
+
+// a throwaway campaign: one trainer with a Pokemon and some money, a day, a note
+const CID = 'screens-test', ME = 'you@this-browser';
+const put = (coll, docs) => localStorage.setItem(`utt:c:${CID}:${coll}`, JSON.stringify(Object.fromEntries(docs.map(d => [d.id, { updated: 1, ...d }]))));
+const campaigns = JSON.parse(localStorage.getItem('utt:campaigns') || '{}');
+campaigns[CID] = { id: CID, name: 'Screens test (removed when the test ends)', region: 'Tasmere', setting: 'tasmere', game: '',
+  ownerEmail: ME, members: [ME], created: Date.now(), config: { calendar: { start: '2026-12-01', hemisphere: 'southern' } } };
+localStorage.setItem('utt:campaigns', JSON.stringify(campaigns));
+localStorage.setItem('utt:current', CID);
+put('trainers', [{ id: 't1', owner: ME, name: 'Ash', archetypes: ['Breeder'], level: 2, stats: { FORT: 'd6', PHY: 'd8', EDU: 'd6', AWR: 'd6', CHA: 'd4' },
+  skills: { Athletics: 2 }, health: 13, honour: 1, fame: { league: 12 }, badges: [], ribbons: [], dex: { seen: ['Pikachu'], caught: ['Pikachu'] } }]);
+put('pokemon', [{ id: 'p1', owner: ME, trainerId: 't1', place: 'team', order: 0, species: 'Pikachu', nickname: 'Pip', rank: 2, exp: 8, growth: 'Standard',
+  types: ['Electric'], base: { hp: 'd6', atk: 'd6', def: 'd4', spa: 'd8', spd: 'd6', spe: 'd10' }, nature: 'Timid', moves: ['Thunder Shock', '', '', ''],
+  companion: { kind: 'friendship', points: 3 }, health: 13, status: [], careDays: [] }]);
+put('ledger', [{ id: 'l1', holder: 't1', item: 'Poke Ball', qty: 3, money: 2000, reason: 'starting', by: ME, at: 1 }]);
+put('meta', [{ id: 'calendar', current: '2026-12-31' }]);
+put('notes', [{ id: 'n1', title: 'Session 1', text: '# Start\nWe met **Pip**.' }]);
+
+const SCREENS = ['team', 'bag', 'breeding', 'battles', 'encounters', 'contests', 'calendar', 'travel', 'notes',
+  'region', 'map', 'story', 'rumors', 'npcgen', 'marts', 'trades', 'campaigns', 'history', 'setup'];
+const POPUPS = ['chat', 'dice', 'oracle', 'lookup'];
+
+const frame = document.createElement('iframe');
+frame.title = 'The app, under test';
+document.body.append(frame);
+let errors = [];
+const watch = w => {
+  w.addEventListener('error', e => errors.push(e.message || String(e.error)));
+  w.addEventListener('unhandledrejection', e => errors.push(`unhandled: ${e.reason?.message || e.reason}`));
+  const real = w.console.error.bind(w.console);
+  w.console.error = (...a) => { errors.push(a.map(x => x?.message || String(x)).join(' ')); real(...a); };
+};
+try {
+  await new Promise((resolve, reject) => {
+    frame.onload = resolve;
+    setTimeout(() => reject(new Error('the app did not load in 15 seconds')), 15000);
+    frame.src = '../index.html?local#team';
+  });
+  const w = frame.contentWindow, doc = frame.contentDocument;
+  watch(w);
+  const opened = async () => { for (let i = 0; i < 50; i++) { if (doc.querySelector('#view .view-root')?.childElementCount) return true; await sleep(100); } return false; };
+  result('the app starts and opens the throwaway campaign', (await opened()) && /Screens test/.test(doc.body.textContent) ? '' : 'the campaign did not open');
+
+  for (const name of SCREENS) {
+    errors = [];
+    w.location.hash = name;
+    await sleep(500);
+    const shown = doc.querySelector('#view')?.dataset.view;
+    const broken = /This screen couldn't be shown/.test(doc.querySelector('#view')?.textContent || '');
+    const empty = !doc.querySelector('#view .view-root')?.childElementCount;
+    result(`#${name}`, broken ? 'the screen broke' : errors.length ? errors.join(' | ') : empty ? 'the screen is empty'
+      : name !== 'map' && shown !== name ? `opened #${shown} instead` : '');
+  }
+  for (const name of POPUPS) {
+    errors = [];
+    w.location.hash = 'team';
+    await sleep(300);
+    w.location.hash = name;
+    await sleep(600);
+    const pop = doc.querySelector('.modal-wrap, .popup, [role="dialog"]');
+    result(`pop-up #${name}`, errors.length ? errors.join(' | ') : !pop ? 'nothing opened' : '');
+  }
+} catch (e) {
+  result('running the app', e.message);
+} finally {
+  frame.remove();
+  restore();
+}
+const now = Object.fromEntries(Object.keys(localStorage).filter(k => k.startsWith('utt:')).map(k => [k, localStorage.getItem(k)]));
+result("this browser's saved app data is back as it was", JSON.stringify(Object.entries(now).sort()) === JSON.stringify(Object.entries(saved).sort()) ? '' : 'it changed');
+document.getElementById('sum').textContent = `${pass} passed, ${fail} failed`;
+</script></body></html>

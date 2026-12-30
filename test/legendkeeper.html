@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>LegendKeeper sync tests</title>
+<style>body{font:14px system-ui;padding:1rem} .ok{color:#2f7a3d} .bad{color:#a3302a;font-weight:700}</style></head>
+<body><h1>LegendKeeper sync tests</h1><p>Runs the calendar sync against a fake LegendKeeper API (fetch is replaced; nothing goes over the network).</p>
+<ol id="out"></ol><p id="sum"></p>
+<script type="module">
+import * as LK from '../js/legendkeeper.js';
+const out = document.getElementById('out');
+let pass = 0, fail = 0;
+const t = async (name, fn) => { try { await fn(); pass++; out.insertAdjacentHTML('beforeend', `<li class="ok">${name}</li>`); }
+  catch (e) { fail++; out.insertAdjacentHTML('beforeend', `<li class="bad">${name}: ${e.message}</li>`); } };
+const eq = (a, b, m = '') => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${m} expected ${JSON.stringify(b)}, got ${JSON.stringify(a)}`); };
+const throws = async (fn, re) => { try { await fn(); } catch (e) { if (re.test(e.message)) return e; throw new Error(`wrong error: ${e.message}`); } throw new Error('did not throw'); };
+
+const BASE = 'https://www.legendkeeper.com/api/v3';
+/**
+ * A fake LegendKeeper. world: { resources, docs {rid: [...]}, lanes [...], events [...] }.
+ * Records every call. Resources come back 2 to a page, to test paging.
+ */
+function fakeLK(world = {}, { status = null, down = false, shiftDate = false } = {}) {
+  const w = {
+    resources: [{ id: 'R1', name: 'Tasmere Calendar' }, { id: 'F1', name: 'Notes' }, { id: 'X', name: 'Other' }],
+    docs: { R1: [{ id: 'D0', type: 'page' }, { id: 'D1', type: 'time' }] },
+    lanes: [{ id: 'L1', name: 'Current Date', rank: 'a0' }, { id: 'L2', name: 'Events', rank: 'a1' }],
+    events: [],
+    ...structuredClone(world),
+  };
+  const calls = [];
+  let n = 0;
+  const json = (body, s = 200) => new Response(JSON.stringify(body), { status: s, headers: { 'Content-Type': 'application/json' } });
+  window.fetch = async (url, opts = {}) => {
+    calls.push({ url, method: opts.method, headers: opts.headers, body: opts.body ? JSON.parse(opts.body) : undefined });
+    if (down) throw new TypeError('Failed to fetch');
+    if (status) return json({ error: { message: 'nope' } }, status);
+    const u = new URL(url);
+    const path = u.pathname.replace('/api/v3', '');
+    const m = opts.method;
+    let x;
+    if (m === 'GET' && path === '/projects/') return json({ data: [{ id: 'P1', name: 'My World' }] });
+    if (m === 'GET' && path === '/projects/P1/resources/') {
+      const start = +(u.searchParams.get('cursor') || 0);
+      return json({ data: w.resources.slice(start, start + 2), hasMore: start + 2 < w.resources.length, nextCursor: String(start + 2) });
+    }
+    if (m === 'GET' && (x = path.match(/^\/projects\/P1\/resources\/(\w+)\/docs\/$/))) return json({ data: w.docs[x[1]] || [] });
+    if (path.endsWith('/lanes/')) {
+      if (m === 'GET') return json({ data: w.lanes });
+      const lane = { id: `L${++n + 10}`, ...JSON.parse(opts.body) }; w.lanes.push(lane); return json(lane, 201);
+    }
+    if (path.endsWith('/events/')) {
+      if (m === 'GET') return json({ data: w.events });
+      const b = JSON.parse(opts.body);
+      const ev = { id: `E${++n}`, ...b, startDate: { iso: shiftDate ? '1999-01-01' : b.formattedStart } };
+      w.events.push(ev); return json(ev, 201);
+    }
+    if (m === 'DELETE' && (x = path.match(/\/events\/([^/]+)\/$/))) {
+      const i = w.events.findIndex(e => e.id === x[1]);
+      if (i < 0) return json({ message: 'not found' }, 404);
+      w.events.splice(i, 1); return new Response(null, { status: 204 });
+    }
+    return json({ message: `no route ${m} ${path}` }, 500);
+  };
+  return { w, calls };
+}
+let k = 0;
+const key = () => `key-${k++}`;   // connect() remembers each key + calendar for the page load
+
+await t('without a key or a calendar name, a clear message', async () => {
+  fakeLK();
+  await throws(() => LK.connect(''), /No LegendKeeper API key/);
+  await throws(() => LK.connect(key(), { calendar: ' ' }), /no LegendKeeper calendar set/);
+});
+
+await t('finds the calendar by name, across pages, with the key and trailing slashes', async () => {
+  const { calls } = fakeLK({ resources: [{ id: 'A', name: 'a' }, { id: 'B', name: 'b' }, { id: 'R1', name: 'Tasmere Calendar' }] });
+  const c = await LK.connect(key(), { calendar: 'tasmere calendar' });
+  eq([c.pid, c.project, c.rid, c.docId, c.todayLane, c.eventsLane, c.name], ['P1', 'My World', 'R1', 'D1', 'L1', 'L2', 'Tasmere Calendar']);
+  eq(calls.every(x => new URL(x.url).pathname.endsWith('/')), true, 'every path ends in /');
+  eq(calls.every(x => x.url.startsWith(BASE) && /^Bearer key-/.test(x.headers.Authorization)), true);
+  eq(calls.filter(x => x.url.includes('/resources/?')).length, 2, 'two pages of resources');
+});
+
+await t('found by an alias or by id, and templates are skipped', async () => {
+  fakeLK({ resources: [{ id: 'T', name: 'Cal', isTemplate: true }, { id: 'R1', name: 'Calendar 2026', aliases: ['Cal'] }] });
+  eq((await LK.connect(key(), { calendar: 'cal' })).rid, 'R1');
+  fakeLK();
+  eq((await LK.connect(key(), { calendar: 'R1' })).rid, 'R1');
+});
+
+await t('connecting again with the same key reuses the first answer', async () => {
+  const { calls } = fakeLK();
+  const kk = key();
+  await LK.connect(kk, { calendar: 'Tasmere Calendar' });
+  const n = calls.length;
+  await LK.connect(kk, { calendar: 'Tasmere Calendar' });
+  eq(calls.length, n);
+});
+
+await t('two calendars with one name: the world (folder) picks one, else an error', async () => {
+  const resources = [
+    { id: 'F1', name: 'Tasmere' }, { id: 'F2', name: 'Kalos' },
+    { id: 'R1', name: 'Calendar', parentId: 'F1' }, { id: 'R2', name: 'Calendar', parentId: 'F2' },
+  ];
+  fakeLK({ resources, docs: { R1: [{ id: 'D1', type: 'time' }], R2: [{ id: 'D2', type: 'time' }] } });
+  await throws(() => LK.connect(key(), { calendar: 'Calendar' }), /2 resources are named "Calendar"/);
+  eq((await LK.connect(key(), { calendar: 'Calendar', world: 'kalos' })).rid, 'R2');
+  await throws(() => LK.connect(key(), { calendar: 'Calendar', world: 'Unova' }), /No resource named "Calendar".*Unova/);
+});
+
+await t('no timeline, or no Current Date lane: a clear message', async () => {
+  fakeLK({ docs: { R1: [{ id: 'D0', type: 'page' }] } });
+  await throws(() => LK.connect(key(), { calendar: 'Tasmere Calendar' }), /has no timeline/);
+  fakeLK({ lanes: [{ id: 'L2', name: 'Events' }] });
+  await throws(() => LK.connect(key(), { calendar: 'Tasmere Calendar' }), /no "Current Date" lane/);
+  fakeLK();
+  await throws(() => LK.connect(key(), { calendar: 'Nothing' }), /No resource named "Nothing"/);
+});
+
+await t('a missing Events lane is made, after the last lane', async () => {
+  const { w, calls } = fakeLK({ lanes: [{ id: 'L1', name: 'current date', rank: 'a0' }, { id: 'L9', name: 'Wars', rank: 'b2' }] });
+  const c = await LK.connect(key(), { calendar: 'Tasmere Calendar' });
+  const made = w.lanes.find(l => l.name === 'Events');
+  eq([c.eventsLane, made.rank, made.size], [made.id, 'b2V', 'lg']);
+  const post = calls.find(x => x.method === 'POST');
+  eq(/^utt-/.test(post.headers['Idempotency-Key']), true, 'POSTs carry an idempotency key');
+});
+
+await t('a refused key, an error answer, or no answer at all', async () => {
+  fakeLK({}, { status: 401 });
+  const e = await throws(() => LK.connect(key(), { calendar: 'Tasmere Calendar' }), /refused the API key \(401\)/);
+  eq(e.status, 401);
+  fakeLK({}, { status: 500 });
+  await throws(() => LK.connect(key(), { calendar: 'Tasmere Calendar' }), /answered 500: nope/);
+  fakeLK({}, { down: true });
+  await throws(() => LK.connect(key(), { calendar: 'Tasmere Calendar' }), /did not answer/);
+});
+
+const today = (iso, extra = {}) => ({ id: 'E-old', laneId: 'L1', name: 'Today', startDate: { iso }, ...extra });
+async function connected(world, opts) {
+  const lk = fakeLK(world, opts);
+  const c = await LK.connect(key(), { calendar: 'Tasmere Calendar' });
+  lk.calls.length = 0;
+  return { ...lk, c };
+}
+
+await t('reading Today from its lane', async () => {
+  const { c } = await connected({ events: [today('2026-12-30'), { id: 'E2', laneId: 'L2', name: 'Today', startDate: { iso: '2026-01-01' } }] });
+  const r = await LK.readToday(c);
+  eq([r.event.id, r.iso, r.count], ['E-old', '2026-12-30', 1]);
+  const none = await connected();
+  eq((await LK.readToday(none.c)).event, null);
+});
+
+await t('moving Today: the new event first, then the old one deleted, keeping its look', async () => {
+  const { w, c, calls } = await connected({ events: [today('2026-12-30', { color: 'red', iconGlyph: 'sun', showOnCalendar: false })] });
+  const id = await LK.moveToday(c, '2026-12-31');
+  eq(calls.filter(x => x.method !== 'GET').map(x => x.method), ['POST', 'DELETE']);
+  eq(w.events.map(e => [e.id, e.startDate.iso, e.color, e.iconGlyph, e.showOnCalendar]), [[id, '2026-12-31', 'red', 'sun', false]]);
+});
+
+await t('Today already on the date: nothing written', async () => {
+  const { c, calls } = await connected({ events: [today('2026-12-31')] });
+  eq(await LK.moveToday(c, '2026-12-31'), 'E-old');
+  eq(calls.filter(x => x.method !== 'GET'), []);
+});
+
+await t('no Today yet: one is made', async () => {
+  const { w, c } = await connected();
+  await LK.moveToday(c, '2026-12-31');
+  eq(w.events.map(e => [e.name, e.laneId, e.startDate.iso]), [['Today', 'L1', '2026-12-31']]);
+});
+
+await t('LegendKeeper reads the date wrong: the new event is taken back and the old Today kept', async () => {
+  const { w, c } = await connected({ events: [today('2026-12-30')] }, { shiftDate: true });
+  await throws(() => LK.moveToday(c, '2026-12-31'), /so Today wasn't moved/);
+  eq(w.events.map(e => e.id), ['E-old']);
+});
+
+await t('day events: added to the Events lane, names cut at 500 characters', async () => {
+  const { w, c } = await connected();
+  const ids = await LK.addEvents(c, '2026-12-31', ['Caught Absol', 'x'.repeat(600)]);
+  eq(ids.length, 2);
+  eq(w.events.map(e => [e.laneId, e.startDate.iso, e.name.length]), [['L2', '2026-12-31', 12], ['L2', '2026-12-31', 500]]);
+});
+
+await t('deleting events skips ones already gone', async () => {
+  const { w, c } = await connected({ events: [{ id: 'A', laneId: 'L2' }, { id: 'B', laneId: 'L2' }] });
+  await LK.deleteEvents(c, ['A', 'gone', 'B']);
+  eq(w.events, []);
+  await LK.deleteEvents(c, undefined);
+});
+
+await t('the API key is kept per campaign on this device', () => {
+  eq(LK.KEY_STORE('c1'), 'utt:lk:c1');
+});
+
+document.getElementById('sum').textContent = `${pass} passed, ${fail} failed`;
+</script></body></html>

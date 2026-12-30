@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Campaigns, History and pop-up buttons</title>
+<style>body{font:14px system-ui;padding:1rem} .ok{color:#2f7a3d} .bad{color:#a3302a;font-weight:700}</style></head>
+<body><h1>Campaigns, History and pop-up buttons</h1>
+<p>Clicks through the Campaigns and History screens and the chat, dice, oracle and rules pop-ups of the real app with a
+throwaway campaign, and checks what each button saves. Puts this browser's saved app data back when it ends. Close other
+tabs of the app first.</p>
+<ol id="out"></ol><p id="sum"></p>
+<script type="module">
+import { startApp, finish, t, eq, ok, sleep, CID, ME } from './harness.js';
+
+let app = await startApp({ hash: 'campaigns' });
+const record = () => JSON.parse(localStorage.getItem('utt:campaigns'))[CID];
+const newest = coll => app.docs(coll).sort((a, b) => (b.at || 0) - (a.at || 0))[0];
+// the pop-ups load their contents after they open: wait for the part each test needs
+const READY = { dice: '.go-roll', oracle: '.big-end', lookup: '[name=q], .q', chat: '.ch-input' };
+const popup = async hash => {
+  app.closeDialogs();
+  await app.go('team');
+  app.w.location.hash = hash;
+  return app.waitFor(() => { const d = app.$(`.${hash}-modal`); return d?.querySelector(READY[hash]) && d; }, { what: `the ${hash} pop-up` });
+};
+
+// ------------------------------------------------------------------ Campaigns
+await t('Rename saves the campaign\'s new name, and the header shows it', async () => {
+  await app.click('#view .rename');
+  const f = app.dialog().querySelector('form');
+  app.fill(f.name, 'Button tests, renamed');
+  await app.submit(f);
+  await app.waitFor(() => record().name === 'Button tests, renamed');
+  await app.waitFor('Button tests, renamed');
+  app.noErrors();
+});
+
+await t('Options: Terastallization on and a Discord channel are saved in the campaign\'s settings', async () => {
+  await app.click('#view .options');
+  const f = app.dialog().querySelector('form');
+  app.fill(f.tera, true);
+  app.fill(f.dc, true);
+  app.fill(f.dcchan, 'game-night');
+  await app.submit(f);
+  await app.waitFor(() => record().config?.tera === true);
+  eq(record().config.sync.discord, { on: true, channel: 'game-night' });
+  eq(record().config.calendar?.start, '2026-12-01', 'the other settings are kept');
+  app.noErrors();
+});
+
+await t('Archive and Restore', async () => {
+  await app.click('#view .archive');
+  await app.waitFor(() => record().archived === true);
+  await app.click('#view .archive');
+  await app.waitFor(() => record().archived === false);
+  app.noErrors();
+});
+
+await t('Close leaves the campaign, and Open goes back in, to its Team screen', async () => {
+  await app.click('#view .close-c');
+  await app.waitFor(() => app.$('#view .open-c'));
+  await app.click('#view .open-c');
+  await app.waitFor(() => app.w.location.hash.startsWith('#team'));
+  await app.waitFor('Ash');
+  app.noErrors();
+});
+
+await t('New campaign opens the setup screen', async () => {
+  await app.go('campaigns');
+  await app.click('#view .new');
+  await app.waitFor(() => app.w.location.hash.startsWith('#setup'));
+  app.noErrors();
+});
+
+// ------------------------------------------------------------------ History
+await t('History lists a change, and Undo puts it back', async () => {
+  app = await startApp({ hash: 'team/t1' });
+  await app.click('[data-step="health"] .minus');
+  await app.waitFor(() => app.get('trainers', 't1').health === 12);
+  await app.go('history');
+  const undo = await app.waitFor(() => app.$('.undo'));
+  await app.click(undo);
+  await app.click(app.dialog()?.querySelector('button.primary') || undo).catch(() => {});
+  await app.waitFor(() => app.get('trainers', 't1').health === 13);
+  await app.waitFor('Undone');
+  app.noErrors();
+});
+
+await t('History: the Mine and kind chips filter the list', async () => {
+  const rows = app.$$('.hist-row').length;
+  ok(rows >= 2, `${rows} rows`);
+  await app.click('.kind-c[data-k="pokemon"], .kind-c:nth-child(2)');
+  await sleep(150);
+  ok(app.$$('.hist-row').length < rows, 'the Pokemon chip shows trainer changes too');
+  await app.click('.kind-c');
+  await app.click('.who-c:nth-child(2)');
+  await sleep(150);
+  eq(app.$$('.hist-row').length, rows, 'every change here is mine');
+  app.noErrors();
+});
+
+// ------------------------------------------------------------------ Dice
+await t('Dice: a die key builds the roll, and Roll logs it with its reason', async () => {
+  const d = await popup('dice');
+  await app.click(app.find('d20', d));
+  await app.click(app.find('+1', d));
+  const f = d.querySelector('form') || d;
+  app.fill(d.querySelector('.why'), 'Climbing the cliff');
+  ok(/d20/.test(d.querySelector('.expr').value), d.querySelector('.expr').value);
+  const n = app.docs('rolls').length;
+  await app.click(d.querySelector('.go-roll'));
+  await app.waitFor(() => app.docs('rolls').length === n + 1);
+  const r = newest('rolls');
+  eq([r.why, r.by], ['Climbing the cliff', ME]);
+  ok(r.result.total >= 2 && r.result.total <= 21 + 20 * 5, `total ${r.result.total}`);
+  app.noErrors();
+});
+
+await t('Dice: a typed roll that makes no sense is refused, and nothing is logged', async () => {
+  const d = await popup('dice');
+  app.fill(d.querySelector('.expr'), 'banana');
+  const n = app.docs('rolls').length;
+  await app.click(d.querySelector('.go-roll'));
+  await sleep(200);
+  eq(app.docs('rolls').length, n);
+  app.noErrors();
+});
+
+// ------------------------------------------------------------------ Oracle
+await t('Oracle: Ask answers the question and logs the roll', async () => {
+  const d = await popup('oracle');
+  app.fill(d.querySelector('[name=q], .q'), 'Is the gym open?');
+  await app.click(app.find('Likely+3', d) || d.querySelectorAll('.like')[3]);
+  const n = app.docs('rolls').length;
+  await app.click(d.querySelector('.big-end'));
+  await app.waitFor(() => app.docs('rolls').length > n);
+  ok(/gym open/i.test(JSON.stringify(newest('rolls'))), 'the question is not with the roll');
+  await app.waitFor(() => /Yes|No/.test(d.textContent));
+  app.noErrors();
+});
+
+await t('Oracle: Save to today\'s notes keeps the answer', async () => {
+  const d = app.$('.oracle-modal');
+  const save = d.querySelector('.save-note');
+  if (!save) return;
+  await app.click(save);
+  await app.waitFor(() => app.docs('notes').length + app.docs(`private_${ME}`).length > 0);
+  app.noErrors();
+});
+
+// ------------------------------------------------------------------ Rules lookup
+await t('Rules lookup: a search finds the entry, and a chip narrows it to one kind', async () => {
+  const d = await popup('lookup');
+  app.fill(d.querySelector('[name=q], .q'), 'thunder');
+  await app.waitFor(() => [...d.querySelectorAll('.lk-hit')].some(h => /Thunder Shock/.test(h.textContent)));
+  await app.click(app.find('Items', d));
+  await app.waitFor(() => ![...d.querySelectorAll('.lk-hit')].some(h => /Thunder Shock/.test(h.textContent)));
+  app.noErrors();
+});
+
+// ------------------------------------------------------------------ Chat
+await t('Chat: a message is sent as me, in character', async () => {
+  const d = await popup('chat');
+  app.fill(d.querySelector('.ch-input'), 'Hello from the lake!');
+  await app.click(d.querySelector('.ch-go'));
+  const m = await app.waitFor(() => app.docs('chat').find(x => /Hello from the lake/.test(x.text)));
+  eq(m.by, ME);
+  await app.waitFor(() => /Hello from the lake/.test(d.textContent));
+  app.noErrors();
+});
+
+await t('Chat: an empty message sends nothing', async () => {
+  const d = app.$('.chat-modal');
+  const n = app.docs('chat').length;
+  app.fill(d.querySelector('.ch-input'), '   ');
+  await app.click(d.querySelector('.ch-go'));
+  await sleep(200);
+  eq(app.docs('chat').length, n);
+  app.noErrors();
+});
+
+await t('Chat: the OOC chip shows only out-of-character messages', async () => {
+  const d = app.$('.chat-modal');
+  await app.click(app.find('OOC', d));
+  await sleep(150);
+  ok(!/Hello from the lake/.test(d.querySelector('.ch-list, .ch-log, ul')?.textContent || ''), 'an IC message shows under OOC');
+  await app.click(app.find('All', d));
+  app.noErrors();
+});
+
+await finish();
+</script></body></html>

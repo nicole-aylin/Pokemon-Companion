@@ -866,7 +866,7 @@ export function mount(root, ctx, param) {
     const all = ledger();
     const h = C.holdings(all, holder);
     const reversed = C.reversedIds(all);
-    const mine = all.filter(e => e.holder === holder).reverse();
+    const mine = C.liveLedger(all).filter(e => e.holder === holder).reverse();
     const canWrite = holder === 'stash' || edit;
     const others = [...trainers().filter(x => x.id !== holder).map(x => [x.id, x.name]), ...(holder === 'stash' ? [] : [['stash', 'Party stash']])];
     const items = [...h.items].filter(([, q]) => q !== 0).map(([name, qty]) => ({ name, qty, row: R.items.get(name) }));
@@ -901,7 +901,7 @@ export function mount(root, ctx, param) {
       ${mine.length ? `<ul class="plain ledger">${mine.slice(0, 200).map(e => { const sign = e.money ? e.money : e.qty;
         return `<li class="${reversed.has(e.id) ? 'struck' : ''}"><strong class="amt ${sign < 0 ? 'neg' : 'pos'}">${e.money ? `${e.money < 0 ? '−' : '+'}P${Math.abs(e.money).toLocaleString()}` : `${e.qty < 0 ? '−' : '+'}${Math.abs(e.qty)}`}</strong>
         <span class="grow">${esc(C.describeEntry(e))}${e.note ? ` · ${esc(e.note)}` : ''}<span class="when">${esc(e.gameDate ? D.shortDate(e.gameDate) : '')} · ${esc(String(e.by || '').split('@')[0])}</span></span>
-        ${!e.reverses && !e.trade && !reversed.has(e.id) && (camp.isOwner || e.by === me) ? `<button class="link undo-entry small" data-id="${esc(e.id)}">Undo</button>` : ''}
+        ${!e.reverses && !e.trade && e.reason !== 'rollup' && !reversed.has(e.id) && (camp.isOwner || e.by === me) ? `<button class="link undo-entry small" data-id="${esc(e.id)}">Undo</button>` : ''}
         ${e.trade ? '<a class="small" href="#trades">Trade</a>' : ''}${reversed.has(e.id) ? '<span class="small muted">Undone</span>' : ''}</li>`; }).join('')}</ul>` : '<p class="muted small">No entries yet.</p>'}
       <p class="muted small">Entries can't be changed or deleted. Undo adds a reversing entry.</p></section>
     </div></div>`;
@@ -1178,7 +1178,7 @@ export function mount(root, ctx, param) {
     f.onsubmit = async e => {
       e.preventDefault();
       const n = tally();
-      if (n > C.POINT_BUY) { f.querySelector('.msg').textContent = `That's ${n} points: the point buy is 15.`; f.querySelector('.msg').className = 'small neg'; return; }
+      if (n > C.POINT_BUY) { f.querySelector('.msg').textContent = `That's ${n} points: the point buy is 15.`; f.querySelector('.msg').className = 'small msg neg'; return; }
       const arch = f.archetype.value;
       const freeSpec = C.FREE_SPEC_ARCHETYPES[arch];
       const t = {

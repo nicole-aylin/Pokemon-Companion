@@ -5,6 +5,7 @@
 // { json, updated, by } with `owner` copied out of the JSON for character sheets and notes.
 import { test, before, beforeEach, after } from 'node:test';
 import { readFileSync } from 'node:fs';
+import assert from 'node:assert/strict';
 import { initializeTestEnvironment, assertSucceeds, assertFails } from '@firebase/rules-unit-testing';
 import {
   doc, getDoc, setDoc, updateDoc, deleteDoc, collection, query, where, getDocs, arrayUnion, arrayRemove, setLogLevel,
@@ -319,4 +320,120 @@ test('unverified and signed-out people can\'t write a pass', async () => {
 test('someone who left their only campaign can\'t write a new pass for it', async () => {
   await updateDoc(camp(as(P1)), { members: arrayRemove(P1), formerMembers: arrayUnion(P1) });
   await assertFails(setDoc(pass(as(P1), P1), { cid: CID, at: 1 }));
+});
+
+// ------------------------------------------------------------------ eggs and breeding (feature 32)
+test('eggs and breeding checks belong to their player, like character sheets', async () => {
+  for (const coll of ['eggs', 'breeding']) {
+    await assertSucceeds(setDoc(sub(as(P1), coll, 'x'), packed(P1, { owner: P1 })), `${coll}: own`);
+    await assertFails(setDoc(sub(as(P1), coll, 'y'), packed(P1, { owner: P2 })), `${coll}: for someone else`);
+    await assertFails(setDoc(sub(as(P1), coll, 'z'), packed(P1)), `${coll}: no owner`);
+    await assertSucceeds(getDoc(sub(as(P2), coll, 'x')), `${coll}: everyone reads`);
+    await assertFails(setDoc(sub(as(P2), coll, 'x'), packed(P2, { owner: P2 })), `${coll}: not theirs to change`);
+    await assertFails(deleteDoc(sub(as(P2), coll, 'x')), `${coll}: not theirs to delete`);
+    // unlike a Pokemon, an Egg or a breeding check can't be handed to another player
+    await assertFails(setDoc(sub(as(P1), coll, 'x'), packed(P1, { owner: P2 })), `${coll}: handed over`);
+    await assertSucceeds(setDoc(sub(as(GM), coll, 'x'), packed(GM, { owner: P1 })), `${coll}: the owner changes it`);
+    await assertSucceeds(deleteDoc(sub(as(P1), coll, 'x')), `${coll}: its player deletes it`);
+    await assertFails(getDoc(sub(as(OUT), coll, 'x')), `${coll}: outsiders`);
+  }
+});
+
+// ------------------------------------------------------------------ chat whispers (feature 41)
+test('a player whispers to the owner in their own private collection, as themselves', async () => {
+  const mine = `private_${P1}`;
+  await assertSucceeds(setDoc(sub(as(P1), mine, 'w2'), packed(P1, { _chat: true, to: GM })));
+  await assertSucceeds(getDoc(sub(as(GM), mine, 'w2')));                         // the owner reads it
+  await assertFails(getDoc(sub(as(P2), mine, 'w2')));                            // other players don't
+  await assertFails(setDoc(sub(as(P1), mine, 'w3'), packed(GM, { _chat: true })));   // not as the owner
+  await assertFails(setDoc(sub(as(P1), `private_${P2}`, 'w4'), packed(P1, { _chat: true, to: P2 })));   // not into P2's
+  await assertFails(setDoc(sub(as(P1), 'gm_chat', 'w5'), packed(P1)));
+});
+
+test('whispers_<email>: that player and the owner only, append-only, and only the owner deletes', async () => {
+  const mine = `whispers_${P1}`;
+  await assertSucceeds(setDoc(sub(as(P1), mine, 'w1'), packed(P1, { _chat: true, to: GM })));   // P1 to the GM
+  await assertSucceeds(setDoc(sub(as(GM), mine, 'w2'), packed(GM, { _chat: true, to: P1 })));   // the GM to P1
+  await assertSucceeds(getDoc(sub(as(P1), mine, 'w2')));
+  await assertSucceeds(getDoc(sub(as(GM), mine, 'w1')));
+  await assertFails(getDoc(sub(as(P2), mine, 'w1')));                                            // other players don't read it
+  await assertFails(getDocs(collection(as(P2), 'campaigns', CID, mine)));
+  await assertFails(setDoc(sub(as(P2), mine, 'w3'), packed(P2)));                                // or write in it
+  await assertFails(setDoc(sub(as(P1), mine, 'w4'), packed(GM)));                                // not as someone else
+  await assertFails(setDoc(sub(as(P1), `whispers_${P2}`, 'w5'), packed(P1)));                    // not into P2's
+  await assertFails(updateDoc(sub(as(P1), mine, 'w1'), { json: '{"text":"edited"}', by: P1 }));  // no editing
+  await assertFails(deleteDoc(sub(as(P1), mine, 'w1')));                                         // the player can't delete
+  await assertSucceeds(deleteDoc(sub(as(GM), mine, 'w1')));                                      // the owner can
+  await assertFails(getDoc(sub(as(P1), `whispers_${P1.toUpperCase()}`, 'w2')));
+  await assertFails(getDoc(sub(as(OUT), mine, 'w2')));
+});
+
+test('the public chat: every member reads it, outsiders don\'t, and a message can\'t be edited', async () => {
+  await assertSucceeds(getDocs(collection(as(P2), 'campaigns', CID, 'chat')));
+  await assertFails(getDocs(collection(as(OUT), 'campaigns', CID, 'chat')));
+  await assertSucceeds(setDoc(sub(as(P2), 'chat', 'c9'), packed(P2, { kind: 'ooc' })));
+  await assertFails(updateDoc(sub(as(P2), 'chat', 'c9'), { text: 'edited', by: P2 }));
+});
+
+// ------------------------------------------------------------------ store.js and the rules agree
+// Every collection the app uses (js/store.js), checked against what the rules should do with it.
+// A collection added to store.js that isn't in one of the groups below fails the last test, so
+// a new feature's collection gets a decision (and a test) before it ships.
+const STORE = readFileSync(new URL('../../js/store.js', import.meta.url), 'utf8');
+const RULES = readFileSync(new URL('../../firestore.rules', import.meta.url), 'utf8');
+const listIn = (src, re) => [...src.match(re)[1].matchAll(/'([^']+)'/g)].map(m => m[1]);
+const SHARED = listIn(STORE, /export const SHARED = \[([^\]]+)\]/);
+const GM_ONLY = listIn(STORE, /export const GM_ONLY = \[([^\]]+)\]/);
+const OWNER_WRITES = listIn(STORE, /export const OWNER_WRITES = \[([^\]]+)\]/);
+const OWNER_DELETES = listIn(STORE, /export const OWNER_DELETES = \[([^\]]+)\]/);
+const GROUPS = {
+  append: ['chat', 'rolls', 'history', 'ledger'],
+  ownerWrites: ['rules', 'marts'],
+  ownerDeletes: ['regions', 'biomes', 'locations', 'swarms', 'meta', 'threads', 'npcs', 'countdowns', 'rumors'],
+  sheets: ['trainers', 'pokemon', 'eggs', 'breeding', 'notes'],
+  shared: ['days', 'activities', 'stock', 'trades', 'encounters', 'journeys', 'battles', 'contests'],
+};
+
+test('OWNER_WRITES and OWNER_DELETES in store.js match ownerWrites() and ownerDeletes() in the rules', () => {
+  const sorted = a => [...a].sort();
+  assert.deepEqual(sorted(OWNER_WRITES), sorted(listIn(RULES, /function ownerWrites\(\) \{ return coll in \[([^\]]+)\]/)));
+  assert.deepEqual(sorted(OWNER_DELETES), sorted(listIn(RULES, /function ownerDeletes\(\) \{ return coll in \[([^\]]+)\]/)));
+  assert.deepEqual(sorted(GROUPS.append.concat('gm_history')), sorted(listIn(RULES, /function appendOnly\(\) \{ return coll in \[([^\]]+)\]/)));
+  assert.deepEqual(sorted(GROUPS.sheets), sorted(listIn(RULES, /function sheets\(\) \{ return coll in \[([^\]]+)\]/)));
+});
+
+test('every collection in store.js is in exactly one group of these tests', () => {
+  const grouped = Object.values(GROUPS).flat();
+  assert.deepEqual(SHARED.filter(c => !grouped.includes(c)), [], 'a shared collection with no group here: decide its rules and add it');
+  assert.deepEqual(grouped.filter(c => !SHARED.includes(c)), [], 'a group here names a collection store.js no longer has');
+  assert.equal(new Set(grouped).size, grouped.length, 'a collection in two groups');
+  assert.ok(GM_ONLY.every(c => c.startsWith('gm_')), 'owner-only collections are named gm_');
+});
+
+test('every owner-only collection in store.js is closed to players, and open to the owner', async () => {
+  for (const coll of GM_ONLY) {
+    await env.withSecurityRulesDisabled(ctx => setDoc(sub(ctx.firestore(), coll, 'seed'), packed(GM)));
+    await assertFails(getDoc(sub(as(P1), coll, 'seed')), `${coll}: player read`);
+    await assertFails(getDocs(collection(as(P1), 'campaigns', CID, coll)), `${coll}: player list`);
+    await assertFails(setDoc(sub(as(P1), coll, 'p'), packed(P1)), `${coll}: player create`);
+    await assertFails(deleteDoc(sub(as(P1), coll, 'seed')), `${coll}: player delete`);
+    await assertSucceeds(getDoc(sub(as(GM), coll, 'seed')), `${coll}: owner read`);
+    await assertSucceeds(setDoc(sub(as(GM), coll, 'o'), packed(GM)), `${coll}: owner create`);
+  }
+});
+
+test('every shared collection in store.js: members read it, outsiders don\'t, and deletes follow its group', async () => {
+  for (const coll of SHARED) {
+    const group = Object.keys(GROUPS).find(g => GROUPS[g].includes(coll));
+    await env.withSecurityRulesDisabled(ctx => setDoc(sub(ctx.firestore(), coll, 'seed'), packed(P1, { owner: P1 })));
+    await assertSucceeds(getDoc(sub(as(P2), coll, 'seed')), `${coll}: member read`);
+    await assertFails(getDoc(sub(as(OUT), coll, 'seed')), `${coll}: outsider read`);
+    await assertFails(setDoc(sub(as(OUT), coll, 'o'), packed(OUT, { owner: OUT })), `${coll}: outsider create`);
+    // P2 deleting P1's document: only in the fully shared collections
+    if (group === 'shared') await assertSucceeds(deleteDoc(sub(as(P2), coll, 'seed')), `${coll}: player delete`);
+    else await assertFails(deleteDoc(sub(as(P2), coll, 'seed')), `${coll}: player delete`);
+    // the owner can delete from every one of them (append-only ones too, when a campaign goes)
+    await env.withSecurityRulesDisabled(ctx => setDoc(sub(ctx.firestore(), coll, 'seed2'), packed(P1, { owner: P1 })));
+    await assertSucceeds(deleteDoc(sub(as(GM), coll, 'seed2')), `${coll}: owner delete`);
+  }
 });

@@ -300,6 +300,29 @@ export function dayRollLines(rolls, iso, { zone } = {}) {
   });
 }
 
+/**
+ * The scene chat for one in-game day (`iso`), oldest first, as Discord lines: in-character lines
+ * by the speaker's name, /me actions and the Narrator in italics, out-of-character lines marked
+ * OOC under the player's name, and stickers as "(Pikachu sticker)". Pass only the shared chat:
+ * whispers are private and never go to Discord. `zone` is for tests.
+ */
+export function dayChatLines(chat, iso, { zone } = {}) {
+  const day = chat.filter(m => m.gameDate === iso && !m._chat).sort((a, b) => (a.at || 0) - (b.at || 0));
+  const clock = at => new Date(at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: zone });
+  const player = m => discordSafe(m.byName || String(m.by || '').split('@')[0]);
+  // the chat's own **bold**, *italic* and `code` are Discord's too, so they're kept; the rest is escaped
+  const chatSafe = t => String(t ?? '').replace(/([\\_~|[\]])/g, '\\$1').replace(/@/g, '@\u200b');
+  return day.map(m => {
+    const text = m.sticker ? `(${discordSafe(m.sticker)} sticker)` : chatSafe(String(m.text || '').replace(/\s*\n\s*/g, ' ')).trim();
+    const who = discordSafe(m.as?.name || m.byName || 'Someone');
+    const line = m.kind !== 'ic' ? `(OOC) ${player(m)}: ${text}`
+      : m.as?.kind === 'narrator' ? `*${text}*`
+      : m.emote ? `*${who} ${text}*`
+      : `**${who}:** ${text}`;
+    return `• \`${clock(m.at)}\` ${line}`;
+  });
+}
+
 /** Splits lines into Discord messages of at most `limit` characters, the header on the first. */
 export function chunkLines(header, lines, limit = 1900) {
   const out = [];

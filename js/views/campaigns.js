@@ -1,7 +1,7 @@
 // Campaigns: the list you see after signing in, plus creating, opening, members, archiving,
 // backups and deleting. The full step-by-step setup (feature 26) builds on the "New campaign" form.
 import { esc, modal, confirmBox, toast, download, slug, when } from '../ui.js';
-import { Campaign, COLLECTIONS, importCollections, privateColl } from '../store.js';
+import { Campaign, COLLECTIONS, importCollections, privateColl, whisperColl } from '../store.js';
 import { newCode } from './setup.js';
 import { checkRulesFile, saveRulesFile } from '../rules.js';
 
@@ -208,7 +208,7 @@ export function mount(root, ctx) {
     if (ctx.campaign?.id === c.id) ctx.closeCampaign();
     // every player's private collection too (notes, whispers), including people removed since
     const people = [...new Set([c.ownerEmail, ...(c.members || []), ...(c.formerMembers || [])].filter(Boolean))];
-    await ctx.backend.deleteCampaign(c.id, [...COLLECTIONS, ...people.map(privateColl)]);
+    await ctx.backend.deleteCampaign(c.id, [...COLLECTIONS, ...people.map(privateColl), ...people.map(whisperColl)]);
     toast(`${c.name} was deleted.`);
   }
 

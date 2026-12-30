@@ -11,6 +11,7 @@
 //   set(cid, coll, id, value)
 //   setMany(cid, coll, values)           values each carry their own id; written together
 //   remove(cid, coll, id)
+//   removeMany(cid, coll, ids)           deletes them together (in batches)
 //   joinCampaign(cid, code)              adds the signed-in person to a campaign by its invite code
 //   leaveCampaign(cid)                   takes the signed-in person (not the owner) out of a campaign
 //   status                               'local' | 'synced' | 'offline'
@@ -78,7 +79,9 @@ export async function deleteFile(path) {
 export const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 const clone = v => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
 // the n documents with the latest `updated`
-const newest = (map, n) => new Map([...map].sort((a, b) => (b[1]?.updated || 0) - (a[1]?.updated || 0)).slice(0, n));
+// (a roll saved before rolls were capped may have only `at`)
+const when = v => v?.updated || v?.at || 0;
+const newest = (map, n) => new Map([...map].sort((a, b) => when(b[1]) - when(a[1])).slice(0, n));
 
 // ---------------------------------------------------------------- incoming documents
 // Every document but the owner-only rules data arrives through tidy(). Fields that should only hold a number, a die or a
@@ -103,13 +106,16 @@ export function tidy(v, key = '') {
 const SHEET_LISTS = ['moves', 'types', 'status', 'vitamins', 'badges', 'ribbons', 'stickers', 'specs', 'archetypes', 'typeSpecs'];
 const SHEET_RECORDS = ['stats', 'skills', 'fame', 'dex', 'companion', 'base'];
 const SHEETS = new Set(['trainers', 'pokemon', 'eggs']);
-function shapeSheet(v) {
-  for (const k of SHEET_LISTS) if (k in v && !Array.isArray(v[k])) v[k] = [];
+// An Egg's `status` is a word ('egg', 'hatched', 'sold'), not a list of conditions.
+const NOT_LISTS = { eggs: new Set(['status']) };
+function shapeSheet(v, coll) {
+  for (const k of SHEET_LISTS) if (k in v && !Array.isArray(v[k]) && !NOT_LISTS[coll]?.has(k)) v[k] = [];
+  if (coll === 'eggs' && 'status' in v && typeof v.status !== 'string') v.status = 'egg';
   for (const k of SHEET_RECORDS) if (k in v && (!v[k] || typeof v[k] !== 'object' || Array.isArray(v[k]))) v[k] = {};
   for (const k of ['name', 'nickname', 'species']) if (k in v && typeof v[k] !== 'string') v[k] = v[k] == null ? '' : String(v[k]);
   return v;
 }
-export const tidyDoc = (coll, v) => (v && typeof v === 'object' && SHEETS.has(coll) ? shapeSheet(tidy(v)) : tidy(v));
+export const tidyDoc = (coll, v) => (v && typeof v === 'object' && SHEETS.has(coll) ? shapeSheet(tidy(v), coll) : tidy(v));
 // Append-only collections, where `by` is who sent the entry (and the rules check it)
 const SENT = new Set(['chat', 'rolls', 'history', 'gm_history', 'ledger']);
 
@@ -189,14 +195,14 @@ function localBackend() {
       return this.watch(cid, coll, map => cb(newest(map, n)));
     },
     async fetchOlder(cid, coll, before, n) {
-      const all = Object.entries(read(ckey(cid, coll))).filter(([, v]) => (v.updated || 0) < before).map(([id, d]) => [id, tidyDoc(coll, d)]);
+      const all = Object.entries(read(ckey(cid, coll))).filter(([, v]) => when(v) < before).map(([id, d]) => [id, tidyDoc(coll, d)]);
       return newest(new Map(all), n);
     },
     async set(cid, coll, id, value) { return this.setMany(cid, coll, [{ ...value, id }]); },
     async setMany(cid, coll, values) {
       const k = ckey(cid, coll);
       const all = BIG.has(coll) ? (await idb.get(k)) || {} : read(k);
-      for (const v of values) all[v.id] = clone(v);
+      for (const v of values) all[v.id] = { ...clone(v), updated: v.updated || Date.now() };   // sorted on, as in Firestore
       if (BIG.has(coll)) await idb.put(k, all); else write(k, all);
       emit(k);
     },
@@ -204,6 +210,13 @@ function localBackend() {
       const k = ckey(cid, coll);
       const all = BIG.has(coll) ? (await idb.get(k)) || {} : read(k);
       delete all[id];
+      if (BIG.has(coll)) await idb.put(k, all); else write(k, all);
+      emit(k);
+    },
+    async removeMany(cid, coll, ids) {
+      const k = ckey(cid, coll);
+      const all = BIG.has(coll) ? (await idb.get(k)) || {} : read(k);
+      for (const id of ids) delete all[id];
       if (BIG.has(coll)) await idb.put(k, all); else write(k, all);
       emit(k);
     },
@@ -347,6 +360,7 @@ async function firebaseBackend() {
     try { v = typeof x?.json === 'string' ? JSON.parse(x.json) : { ...x }; } catch { return null; }
     if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
     v.id = d.id;
+    if (typeof x.updated === 'number') v.updated = x.updated;   // the saved time, which the capped queries sort on
     if (typeof x.owner === 'string') v.owner = x.owner; else delete v.owner;
     if ((SENT.has(coll) || v._chat) && typeof x.by === 'string') {
       v.by = x.by;
@@ -451,9 +465,16 @@ async function firebaseBackend() {
     // The rules let anyone signed in add themselves (and only themselves) to `members`, if the
     // code they send matches the campaign's invite code. They can't read the campaign first.
     joinCampaign: (cid, code) => Fs.updateDoc(cdoc(cid), { members: Fs.arrayUnion(email), joinCode: code }),
-    // formerMembers: so deleting the campaign later also deletes this person's private notes and whispers
+    // formerMembers: so deleting the campaign later also deletes this person's private notes and whispers (private_ and whispers_)
     leaveCampaign: cid => Fs.updateDoc(cdoc(cid), { members: Fs.arrayRemove(email), formerMembers: Fs.arrayUnion(email) }),
     remove: (cid, coll, id) => settle(Fs.deleteDoc(Fs.doc(fs, 'campaigns', cid, coll, id)), `${coll}/${id}`),
+    async removeMany(cid, coll, ids) {
+      for (let i = 0; i < ids.length; i += 400) {
+        const b = Fs.writeBatch(fs);
+        ids.slice(i, i + 400).forEach(id => b.delete(Fs.doc(fs, 'campaigns', cid, coll, id)));
+        await settle(b.commit(), coll);
+      }
+    },
   };
   return backend;
 }

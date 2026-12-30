@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Calendar, Notes and Travel buttons</title>
+<style>body{font:14px system-ui;padding:1rem} .ok{color:#2f7a3d} .bad{color:#a3302a;font-weight:700}</style></head>
+<body><h1>Calendar, Notes and Travel buttons</h1>
+<p>Clicks through the Calendar, Notes and Travel screens of the real app with a throwaway campaign and checks what each
+button saves. Puts this browser's saved app data back when it ends. Close other tabs of the app first.</p>
+<ol id="out"></ol><p id="sum"></p>
+<script type="module">
+import { startApp, finish, t, eq, ok, sleep, BASIC, ME } from './harness.js';
+
+const TODAY = '2026-12-31', NEXT = '2027-01-01';
+// hurt, so a night's rest shows; with rations and Pokemon food in the bag
+const seed = () => {
+  const s = BASIC();
+  s.trainers[0].health = 10;
+  s.pokemon[0].health = 9;
+  s.ledger.push({ id: 'l2', holder: 't1', item: 'Rations', qty: 5, money: 0, reason: 'starting', by: ME, at: 2 },
+    { id: 'l3', holder: 't1', item: 'Pokemon Food', qty: 5, money: 0, reason: 'starting', by: ME, at: 3 });
+  return s;
+};
+let app = await startApp({ seed: seed(), hash: 'calendar' });
+const day = iso => app.get('days', iso);
+const current = () => app.get('meta', 'calendar')?.current;
+const held = (item) => app.docs('ledger').filter(e => e.holder === 't1' && e.item === item).reduce((n, e) => n + (+e.qty || 0), 0);
+
+await t('the calendar opens on the campaign\'s day', async () => {
+  await app.waitFor('Thursday 31 December 2026');
+  app.noErrors();
+});
+
+await t('Add puts an event on the day, and × removes it', async () => {
+  const f = app.$('form.add-event');
+  app.fill(f.text, 'Met Professor Oak');
+  await app.submit(f);
+  await app.waitFor(() => day(TODAY)?.events?.length === 1);
+  eq([day(TODAY).events[0].text, day(TODAY).events[0].by], ['Met Professor Oak', ME]);
+  await app.waitFor('Met Professor Oak');
+  await app.click('.remove-event');
+  await app.waitFor(() => day(TODAY).events.length === 0);
+  app.noErrors();
+});
+
+await t('an empty event saves nothing', async () => {
+  const f = app.$('form.add-event');
+  app.fill(f.text, '   ');
+  await app.submit(f);
+  await sleep(150);
+  eq(day(TODAY).events.length, 0);
+});
+
+await t('Roll it rolls the day\'s weather and logs the 2d6', async () => {
+  const rolls = app.docs('rolls').length;
+  await app.click('.roll-weather');
+  await app.waitFor(() => day(TODAY)?.weather?.key);
+  ok(app.docs('rolls').length === rolls + 1, 'no roll logged');
+  await app.waitFor(() => !app.$('.roll-weather'), { what: 'the weather to show instead of Roll it' });
+  app.noErrors();
+});
+
+await t('‹ and › change the month shown, and a day can be picked', async () => {
+  await app.click('.next-month');
+  await app.waitFor('January 2027');
+  await app.click('.prev-month');
+  await app.click('.prev-month');
+  await app.waitFor('November 2026');
+  await app.click('.next-month');
+  await app.click('.cal-cell[data-day="2026-12-25"]');
+  await app.waitFor(() => app.w.location.hash === '#calendar/2026-12-25');
+  app.noErrors();
+});
+
+await t('Spend the day records an activity for the trainer and gives the picked Pokemon its EXP', async () => {
+  await app.click('.cal-cell[data-day="2026-12-31"]');
+  const exp = +app.get('pokemon', 'p1').exp;
+  await app.click('.spend[data-t="t1"]');
+  const f = app.dialog().querySelector('form');
+  const opts = [...f.type.options].map(o => o.value);
+  const type = opts.find(v => /train/i.test(v)) || opts[0];
+  app.fill(f.type, type);
+  const box = f.querySelector('[name=pk][value="p1"]');
+  if (box && !box.closest('.pick-wrap').hidden) app.fill(box, true);
+  app.fill(f.note, 'Practised on the beach');
+  await app.submit(f);
+  const a = await app.waitFor(() => app.docs('activities')[0]);
+  eq([a.trainerId, a.type, a.date || a.iso || TODAY], ['t1', type, TODAY]);
+  if (box) ok(+app.get('pokemon', 'p1').exp >= exp, 'EXP went down');
+  app.noErrors();
+});
+
+await t('removing the activity asks first and takes back what it gave', async () => {
+  const p = app.get('pokemon', 'p1'), a = app.docs('activities')[0];
+  await app.click(`.remove-act[data-id="${a.id}"]`);
+  await app.waitFor(() => /take back/.test(app.dialog()?.textContent));
+  await app.click(app.dialog().querySelector('button.danger'));
+  await app.waitFor(() => !app.docs('activities').length);
+  ok(+app.get('pokemon', 'p1').exp <= +p.exp, 'the EXP was not taken back');
+  app.noErrors();
+});
+
+await t('End the day: rests everyone, eats the rations, and moves the calendar on', async () => {
+  const rations = held('Rations');
+  await app.click('.end-day');
+  const f = await app.waitFor(() => app.dialog()?.querySelector('form'));
+  eq(f.hours.value, '8');
+  await app.submit(f);
+  await app.waitFor(() => current() === NEXT, { timeout: 8000 });
+  ok(day(TODAY).ended, 'the day is not marked ended');
+  eq(app.get('trainers', 't1').health, 13, 'the trainer rested to full');
+  eq(app.get('pokemon', 'p1').health, 13, 'the Pokemon rested to full');
+  ok(held('Rations') === rations - 1, `Rations: ${held('Rations')} (was ${rations})`);
+  await app.waitFor('Friday 1 January 2027');
+  app.noErrors();
+});
+
+await t('Undo it puts the day back as it was', async () => {
+  await app.click('.prev-month');
+  await app.click(`.cal-cell[data-day="${TODAY}"]`);
+  await app.click('.undo-end');
+  await app.waitFor(() => current() === TODAY, { timeout: 6000 }).catch(async () => {
+    // a confirm box first
+    await app.click(app.dialog().querySelector('button.primary, button.danger'));
+    await app.waitFor(() => current() === TODAY);
+  });
+  ok(!day(TODAY).ended, 'still ended');
+  eq(app.get('trainers', 't1').health, 10, "the trainer's Health is back");
+  eq(app.get('pokemon', 'p1').health, 9, "the Pokemon's Health is back");
+  eq(held('Rations'), 5, 'the Rations are back');
+  app.noErrors();
+});
+
+await t('Set the date… moves the calendar to the date given', async () => {
+  await app.click('.set-date');
+  const f = app.dialog().querySelector('form');
+  app.fill(f.d, '2027-02-14');
+  await app.submit(f);
+  await app.waitFor(() => current() === '2027-02-14');
+  await app.waitFor('February 2027');
+  app.noErrors();
+});
+
+await t('Write the daily recap saves a note for the day', async () => {
+  await app.click('.recap');
+  const f = await app.waitFor(() => app.dialog()?.querySelector('form'));
+  const text = f.querySelector('textarea');
+  app.fill(text, 'A quiet day at the lake.');
+  await app.submit(f);
+  const n = await app.waitFor(() => app.docs('notes').find(x => /quiet day/.test(x.body || x.text || '')));
+  eq(n.owner, ME);
+  app.noErrors();
+});
+
+// ------------------------------------------------------------------ Notes
+await t('New note: saved as a shared note with its title, tags and text', async () => {
+  app = await startApp({ hash: 'notes' });
+  await app.click('.new-note');
+  const f = await app.waitFor(() => app.$('form.note-form'));
+  app.fill(f.title, 'Gym plans');
+  app.fill(f.tags, 'gym, plot');
+  app.fill(f.body, '# Plan\nBeat **Brock**.');
+  await app.submit(f);
+  const n = await app.waitFor(() => app.docs('notes').find(x => x.title === 'Gym plans'));
+  eq([n.owner, n.tags, n.body], [ME, ['gym', 'plot'], '# Plan\nBeat **Brock**.']);
+  await app.waitFor(() => app.$$('#view strong').some(x => x.textContent === 'Brock'), { what: 'the note shown as Markdown' });
+  app.noErrors();
+});
+
+await t('a tag chip shows only the notes with that tag', async () => {
+  await app.click('.new-note');
+  const f = await app.waitFor(() => app.$('form.note-form'));
+  app.fill(f.title, 'Shopping');
+  await app.submit(f);
+  await app.waitFor(() => app.docs('notes').length === 2);
+  await app.click('.tag-chip[data-t="gym"], .tag-chip');
+  await app.waitFor(() => app.$$('.open-note').length === 1);
+  ok(/Gym plans/.test(app.$('.open-note').textContent));
+  await app.click('.tag-chip.on');
+  app.noErrors();
+});
+
+await t('Edit, then making a note private moves it to my private notes', async () => {
+  const n = app.docs('notes').find(x => x.title === 'Gym plans');
+  await app.click(`.open-note[data-id="${n.id}"]`);
+  await app.click('.edit-note');
+  const f = await app.waitFor(() => app.$('form.note-form'));
+  app.fill(f.title, 'Gym plans (secret)');
+  f.querySelector('[name=vis][value=private]').click();
+  await app.submit(f);
+  await app.waitFor(() => !app.get('notes', n.id));
+  const mine = app.docs(`private_${ME}`).find(x => x.id === n.id);
+  ok(mine && mine.title === 'Gym plans (secret)', 'not in the private notes');
+  app.noErrors();
+});
+
+await t('Delete asks first, then removes the note', async () => {
+  const n = app.docs('notes').find(x => x.title === 'Shopping');
+  await app.click(`.open-note[data-id="${n.id}"]`);
+  await app.click('.edit-note');
+  await app.click('.delete-note');
+  await app.waitFor(() => app.dialog()?.querySelector('button.danger'));
+  await app.click(app.dialog().querySelector('button.danger'));
+  await app.waitFor(() => !app.get('notes', n.id));
+  app.noErrors();
+});
+
+// ------------------------------------------------------------------ Travel
+await t('Travel: Roll the weather saves today\'s weather', async () => {
+  app = await startApp({ hash: 'travel' });
+  await app.submit('form.weather-form');
+  await app.waitFor(() => app.get('days', TODAY)?.weather?.key);
+  app.noErrors();
+});
+
+await t('Travel: Set by hand… sets the weather to the one picked', async () => {
+  await app.click('.set-weather');
+  const f = await app.waitFor(() => app.dialog()?.querySelector('form'));
+  const sel = f.querySelector('select');
+  const pick = [...sel.options].map(o => o.value).filter(Boolean).find(v => v !== app.get('days', TODAY).weather.key);
+  app.fill(sel, pick);
+  await app.submit(f);
+  await app.waitFor(() => app.get('days', TODAY).weather.key === pick);
+  app.noErrors();
+});
+
+await t('Travel: Set out stays off until there is somewhere to go', async () => {
+  ok(app.$('.set-out').disabled, 'Set out is on with no places picked');
+  app.noErrors();
+});
+
+await finish();
+</script></body></html>

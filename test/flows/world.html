@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>World, Story, Shopping and Trades buttons</title>
+<style>body{font:14px system-ui;padding:1rem} .ok{color:#2f7a3d} .bad{color:#a3302a;font-weight:700}</style></head>
+<body><h1>World, Story, Shopping and Trades buttons</h1>
+<p>Clicks through the Region, Story, Rumors, Random NPC, Marts and Trades screens of the real app with a throwaway campaign
+(all names made up) and checks what each button saves. Puts this browser's saved app data back when it ends. Close other
+tabs of the app first.</p>
+<ol id="out"></ol><p id="sum"></p>
+<script type="module">
+import { startApp, finish, t, eq, ok, sleep, BASIC, ME } from './harness.js';
+
+let app = await startApp({ hash: 'region' });
+const place = name => app.docs('locations').find(p => p.name === name);
+
+// ------------------------------------------------------------------ Region
+const addPlace = async (kind, fill) => {
+  await app.click('#view .add');
+  await app.click(app.find(kind, app.dialog()));
+  const f = await app.waitFor(() => app.$('.place-form'));
+  fill(f);
+  await app.submit(f);
+};
+
+await t('Region: + Add a town saves it with its services and GM notes kept apart', async () => {
+  await addPlace('Town', f => {
+    app.fill(f.name, 'Mossvale');
+    app.fill(f.pokemart, true);
+    app.fill(f.pokemonCenter, true);
+    app.fill(f.description, 'A sleepy town by a lake.');
+    app.fill(f.gmText, 'The mayor is a spy.');
+  });
+  const p = await app.waitFor(() => place('Mossvale'));
+  eq([p.kind, p.services?.pokemart, p.services?.pokemonCenter], ['town', true, true]);
+  ok(!JSON.stringify(p).includes('spy'), 'the GM notes are in the shared place');
+  eq(app.get('gm_notes', p.id)?.text, 'The mayor is a spy.');
+  await app.waitFor('Mossvale');
+  app.noErrors();
+});
+
+await t('Region: a route and a hidden place', async () => {
+  await addPlace('Route', f => { app.fill(f.name, 'Route 1'); app.fill(f.number, '1'); });
+  await app.waitFor(() => place('Route 1'));
+  eq(place('Route 1').kind, 'route');
+  await addPlace('Point of interest', f => { app.fill(f.name, 'Secret Cave'); app.fill(f.hidden, true); });
+  await app.waitFor(() => app.docs('gm_locations').some(p => p.name === 'Secret Cave') || place('Secret Cave')?.hidden);
+  ok(!place('Secret Cave'), 'a hidden place is saved where players can read it');
+  app.noErrors();
+});
+
+await t('Region: editing a place keeps its id', async () => {
+  const p = place('Mossvale');
+  await app.click('Towns');
+  await app.click(`.open-place[data-id="${p.id}"]`);
+  await app.click('#view .edit');
+  const f = await app.waitFor(() => app.$('.place-form'));
+  app.fill(f.name, 'Mossvale Town');
+  await app.submit(f);
+  await app.waitFor(() => app.get('locations', p.id)?.name === 'Mossvale Town');
+  app.noErrors();
+});
+
+// ------------------------------------------------------------------ Marts
+await t('Marts: the party\'s town opens its Pokemart, and buying charges the buyer', async () => {
+  const p = app.docs('locations').find(x => /Mossvale/.test(x.name));
+  app = await startApp({ hash: 'marts', seed: { ...BASIC(), locations: [p], meta: [{ id: 'calendar', current: '2026-12-31' }, { id: 'party', placeId: p.id }] } });
+  await app.waitFor(() => app.$('.open-mart') || /Pokemart/.test(app.text()));
+  app.noErrors();
+  const more = app.$('.b-more');
+  if (!more) return;   // no stock yet: the restock rolls it on Sunday night or when the party arrives
+  await app.click(more);
+  await app.click('.buy, .checkout');
+  await app.waitFor(() => app.docs('ledger').some(e => e.money < 0));
+  app.noErrors();
+});
+
+// ------------------------------------------------------------------ Story
+await t('Story: + Thread saves a quest, and a hidden one goes to the GM\'s threads', async () => {
+  app = await startApp({ hash: 'story' });
+  await app.click('+ Thread');   // a link to #story/thread/new
+  let f = await app.waitFor(() => app.$('.thread-form'));
+  app.fill(f.title, 'Find the lost egg');
+  app.fill(f.kind, 'quest');
+  app.fill(f.notes, 'Last seen near the lake.');
+  await app.submit(f);
+  const th = await app.waitFor(() => app.docs('threads').find(x => x.title === 'Find the lost egg'));
+  eq([th.kind, th.status], ['quest', 'open']);
+  await app.go('story');
+  await app.click('+ Thread');
+  f = await app.waitFor(() => app.$('.thread-form'));
+  app.fill(f.title, 'The villain\'s plan');
+  app.fill(f.hidden, true);
+  await app.submit(f);
+  await app.waitFor(() => app.docs('gm_threads').some(x => x.title === 'The villain\'s plan'));
+  ok(!app.docs('threads').some(x => x.title === 'The villain\'s plan'), 'the hidden thread is visible to players');
+  app.closeDialogs();
+  app.noErrors();
+});
+
+await t('Story: a thread\'s log line is added', async () => {
+  const th = app.docs('threads').find(x => x.title === 'Find the lost egg');
+  await app.go(`story/thread/${th.id}`);
+  const f = await app.waitFor(() => app.$('.log-form'));
+  const text = f.querySelector('input[type=text], input:not([type]), textarea');
+  app.fill(text, 'Found a trail of shells.');
+  await app.submit(f);
+  await app.waitFor(() => JSON.stringify(app.get('threads', th.id)).includes('trail of shells'));
+  app.noErrors();
+});
+
+await t("Story: + NPC is hidden from players at first, and saved to People once it isn't", async () => {
+  await app.go('story');
+  await app.click('.tab[data-tab="people"]');
+  await app.click('+ NPC');
+  let f = await app.waitFor(() => app.$('.npc-form'));
+  ok(f.hidden.checked, 'a new NPC starts visible to players');
+  app.fill(f.name, 'Old Man Reed');
+  await app.submit(f);
+  await app.waitFor(() => app.docs('gm_npcs').some(n => n.name === 'Old Man Reed'));
+  await app.go('story');
+  await app.click('.tab[data-tab="people"]');
+  await app.click('+ NPC');
+  f = await app.waitFor(() => app.$('.npc-form'));
+  app.fill(f.name, 'Nurse Joy');
+  app.fill(f.hidden, false);
+  await app.submit(f);
+  await app.waitFor(() => app.docs('npcs').some(n => n.name === 'Nurse Joy'));
+  app.noErrors();
+});
+
+await t('Random NPC: Roll an NPC rolls one, and keeping it saves it to People', async () => {
+  await app.go('npcgen');
+  const rolls = app.docs('rolls').length;
+  await app.click('.roll');
+  const f = await app.waitFor(() => app.$('.keep-form'));
+  ok(app.docs('rolls').length > rolls || app.$('#view .secret, #view input[type=checkbox]'), 'nothing rolled');
+  const n = app.docs('npcs').length + app.docs('gm_npcs').length;
+  await app.submit(f);
+  await app.waitFor(() => app.docs('npcs').length + app.docs('gm_npcs').length === n + 1);
+  app.noErrors();
+});
+
+// ------------------------------------------------------------------ Rumors
+await t('Rumors: + I heard one saves a heard rumor, with the GM\'s truth kept apart', async () => {
+  await app.go('rumors');
+  await app.click('+ I heard one');
+  const f = await app.waitFor(() => app.$('.rumor-form'));
+  app.fill(f.text, 'A golden Magikarp swims in the lake.');
+  app.fill(f.truth, 'false');
+  app.fill(f.gmText, 'It is a painted Goldeen.');
+  await app.submit(f);
+  const r = await app.waitFor(() => app.docs('rumors').find(x => /golden Magikarp/.test(x.text)));
+  ok(!JSON.stringify(r).includes('painted'), 'the GM text is in the shared rumor');
+  const g = app.get('gm_notes', r.id);
+  eq([g?.truth, g?.text], ['false', 'It is a painted Goldeen.']);
+  app.noErrors();
+});
+
+await t('Rumors: Random rumor rolls one for the GM only, until shared', async () => {
+  await app.go('rumors');
+  const heard = app.docs('rumors').length;
+  await app.click('.generate');
+  await app.waitFor(() => app.$('.gen-form'));
+  eq(app.docs('rumors').length, heard, 'a rolled rumor is shared before the GM shares it');
+  app.noErrors();
+});
+
+// ------------------------------------------------------------------ Trades
+await t('Trades: an offer between two of my trainers, accepted, moves the Pokemon and the money', async () => {
+  const s = BASIC();
+  s.trainers.push({ ...s.trainers[0], id: 't2', name: 'Brock', dex: { seen: [], caught: [] } });
+  s.ledger.push({ id: 'l2', holder: 't2', item: '', qty: 0, money: 1000, reason: 'starting', by: ME, at: 2 });
+  app = await startApp({ seed: s, hash: 'trades/new/t1' });
+  const f = await app.waitFor(() => app.$('.trade-form'));
+  app.fill(f.bId, 't2');
+  await sleep(200);
+  const pk = app.$('.trade-form .pk-pick[value="p1"], .trade-form input[type=checkbox][value="p1"]');
+  ok(pk, 'Pip is not offered');
+  pk.click();
+  await sleep(150);
+  const money = [...app.$$('.trade-form input[type=number]')].pop();
+  app.fill(money, '0');
+  await app.submit(app.$('.trade-form'));
+  const tr = await app.waitFor(() => app.docs('trades')[0]);
+  eq(tr.status, 'offered');
+  eq(app.get('pokemon', 'p1').trainerId, 't1', 'the Pokemon moved before the trade was accepted');
+  await app.click(`.open-trade[data-id="${tr.id}"]`).catch(() => {});
+  await app.click('.accept');
+  await app.click(app.dialog()?.querySelector('button.primary') || '.accept').catch(() => {});
+  await app.waitFor(() => app.get('pokemon', 'p1').trainerId === 't2', { timeout: 6000 });
+  ok(app.docs('trades')[0].status !== 'offered', 'the trade is still waiting');
+  app.noErrors();
+});
+
+await t('Trades: Decline leaves everything where it was', async () => {
+  const s = BASIC();
+  s.trainers.push({ ...s.trainers[0], id: 't2', name: 'Brock', dex: { seen: [], caught: [] } });
+  app = await startApp({ seed: s, hash: 'trades/new/t1' });
+  const f = await app.waitFor(() => app.$('.trade-form'));
+  app.fill(f.bId, 't2');
+  await sleep(200);
+  app.$('.trade-form .pk-pick[value="p1"]').click();
+  await sleep(150);
+  await app.submit(app.$('.trade-form'));   // the form is drawn again as the offer changes
+  const tr = await app.waitFor(() => app.docs('trades').find(x => x.status === 'offered'));
+  await app.click(`.open-trade[data-id="${tr.id}"]`).catch(() => {});
+  await app.click('.decline');
+  await app.waitFor(() => /Decline this trade/.test(app.dialog()?.textContent));
+  await app.click(app.dialog().querySelector('button.primary'));
+  await app.waitFor(() => app.get('trades', tr.id).status === 'declined');
+  eq(app.get('pokemon', 'p1').trainerId, 't1');
+  app.noErrors();
+});
+
+await finish();
+</script></body></html>

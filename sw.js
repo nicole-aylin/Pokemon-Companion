@@ -10,9 +10,13 @@
 //   offline once loaded. Without them the app uses the system fonts.
 // - The map library (unpkg.com/leaflet@<version>/): its address names the version, so the copy
 //   is used first.
+// - Only opening the app itself (its folder or index.html, with any ?query) is kept as the page.
+//   Opening any other page of the site (the test pages, say) goes straight to the network, so it
+//   can't replace the app's offline page, and a moment's network trouble can't show the app instead.
 // - Nothing else is touched: sign-in and Firestore's own traffic go straight to Google.
 const CACHE = 'tasmere-app';
 const SHELL = new URL('./', self.registration.scope).href;   // the page itself, whatever its #view
+const APP_PAGES = [new URL(SHELL).pathname, new URL('./index.html', SHELL).pathname];
 
 self.addEventListener('install', e => {
   self.skipWaiting();
@@ -24,6 +28,7 @@ self.addEventListener('fetch', e => {
   const req = e.request;
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
+  if (req.mode === 'navigate' && (url.origin !== location.origin || !APP_PAGES.includes(url.pathname))) return;
   if (url.origin === location.origin) e.respondWith(networkFirst(req, url));
   else if (url.hostname === 'www.gstatic.com' && url.pathname.startsWith('/firebasejs/')) e.respondWith(cacheFirst(req));
   else if (url.hostname === 'unpkg.com' && url.pathname.startsWith('/leaflet@')) e.respondWith(cacheFirst(req));

@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Battle and Contest buttons</title>
+<style>body{font:14px system-ui;padding:1rem} .ok{color:#2f7a3d} .bad{color:#a3302a;font-weight:700}</style></head>
+<body><h1>Battle and Contest buttons</h1>
+<p>Clicks through the Battles and Contests screens of the real app with a throwaway campaign and checks what each button
+saves. Puts this browser's saved app data back when it ends. Close other tabs of the app first.</p>
+<ol id="out"></ol><p id="sum"></p>
+<script type="module">
+import { startApp, finish, t, eq, ok, sleep, ME } from './harness.js';
+
+let app = await startApp({ hash: 'battles' });
+const battle = () => app.docs('battles')[0];
+const by = name => battle().combatants.find(c => c.name === name || c.species === name);
+
+const newBattle = async (species, { foeName = '', count = 1 } = {}) => {
+  await app.click('.new-battle');
+  const f = await app.waitFor(() => app.$('.new-battle-form'));
+  f.querySelector('.foe-species').value = species;
+  f.querySelector('.foe-count').value = String(count);
+  if (foeName) app.fill(f.foeName, foeName);
+  await app.submit(f);
+  return f;
+};
+
+await t('New battle refuses a species that isn\'t in the dex, and saves nothing', async () => {
+  const f = await newBattle('Missingno');
+  ok(/isn't in this campaign's dex/.test(f.querySelector('.err').textContent), f.querySelector('.err').textContent);
+  eq(app.docs('battles').length, 0);
+  app.closeDialogs();
+  app.noErrors();
+});
+
+await t('New battle refuses a battle with nobody on the other side', async () => {
+  const f = await newBattle('');
+  ok(/someone on each side/.test(f.querySelector('.err').textContent), f.querySelector('.err').textContent);
+  eq(app.docs('battles').length, 0);
+  app.closeDialogs();
+});
+
+await t('New battle: the party\'s trainer and lead Pokemon against a rolled wild Pidgey', async () => {
+  const rolls = app.docs('rolls').length;
+  await newBattle('pidgey');
+  const b = await app.waitFor(battle);
+  eq([b.status, b.round, b.by], ['active', 1, ME]);
+  ok(b.combatants.some(c => c.side === 'party' && c.kind === 'trainer'), 'no trainer');
+  const pip = b.combatants.find(c => c.ref?.id === 'p1');
+  ok(pip?.inBattle, 'Pip is not sent out');
+  const foe = b.combatants.find(c => c.side === 'enemy');
+  ok(foe && /Pidgey/.test(foe.species || foe.name), JSON.stringify(foe));
+  ok(app.docs('rolls').length > rolls, 'the wild Pokemon\'s rolls are not logged');
+  await app.waitFor(() => app.w.location.hash === `#battles/${b.id}`);
+  app.noErrors();
+});
+
+await t('the Health buttons on a combatant change its Health in the battle', async () => {
+  const foe = battle().combatants.find(c => c.side === 'enemy');
+  const h = foe.health;
+  await app.click(`[data-cid="${foe.cid}"] .pick-c, .pick-c[data-cid="${foe.cid}"]`).catch(() => {});
+  const minus = await app.waitFor(() => app.$(`[data-cid="${foe.cid}"] .hp[data-d^="-"]`) || app.$('.bt-focus .hp[data-d^="-"]'));
+  const n = -minus.dataset.d;
+  await app.click(minus);
+  await app.waitFor(() => battle().combatants.find(c => c.cid === foe.cid).health === h - n);
+  app.noErrors();
+});
+
+await t('Begin turns, then End turn for everyone in battle, starts the next round', async () => {
+  const round = battle().round;
+  await app.click('.begin-turns');
+  await app.waitFor(() => battle().phase === 'turns');
+  for (let i = 0; i < 10 && battle().round === round; i++) {
+    const turn = battle().turn;
+    await app.click('.end-turn');
+    await app.waitFor(() => battle().turn !== turn || battle().round !== round);
+  }
+  eq([battle().round, battle().phase], [round + 1, 'priority']);
+  ok(battle().log.length > 1, 'nothing in the battle log');
+  app.noErrors();
+});
+
+await t('End the battle as won: the battle ends and the picked Pokemon get their Battle EXP', async () => {
+  const exp = +app.get('pokemon', 'p1').exp;
+  await app.click('.end-battle');
+  const f = await app.waitFor(() => app.$('.end-form'));
+  f.querySelector('[name=outcome][value=won]').click();
+  const pick = f.querySelector('[name=exp][value="p1"]');
+  ok(pick, 'Pip is not offered EXP');
+  app.fill(pick, true);
+  await app.submit(f);
+  await app.waitFor(() => battle().status !== 'active');
+  await app.waitFor(() => +app.get('pokemon', 'p1').exp > exp, { what: "Pip's EXP to go up" });
+  app.noErrors();
+});
+
+await t('Reopen, then Delete asks first and removes the battle', async () => {
+  await app.click('.reopen');
+  await app.waitFor(() => battle().status === 'active');
+  await app.click('.end-battle');
+  const f = await app.waitFor(() => app.$('.end-form'));
+  f.querySelector('[name=outcome][value=fled]').click();
+  f.querySelectorAll('[name=exp]').forEach(x => { x.checked = false; });
+  await app.submit(f);
+  await app.waitFor(() => battle().status !== 'active');
+  await app.click('.del-battle');
+  await app.waitFor(() => app.dialog()?.querySelector('button.danger'));
+  await app.click(app.dialog().querySelector('button.danger'));
+  await app.waitFor(() => !app.docs('battles').length);
+  app.noErrors();
+});
+
+await t('a battle against a trainer: only their first Pokemon starts in battle', async () => {
+  await app.go('battles');
+  await newBattle('Squirtle', { foeName: 'Rival Gary', count: 2 });
+  const b = await app.waitFor(battle);
+  const foes = b.combatants.filter(c => c.side === 'enemy' && c.kind !== 'trainer');
+  eq([foes.length, foes.filter(c => c.inBattle).length], [2, 1]);
+  ok(b.combatants.some(c => c.side === 'enemy' && c.kind === 'trainer' && c.name === 'Rival Gary'), 'no Rival Gary');
+  app.noErrors();
+});
+
+// ------------------------------------------------------------------ Contests
+const contest = () => app.docs('contests')[0];
+
+await t('New contest: saved with its settings and the trainer entered', async () => {
+  app = await startApp({ hash: 'contests' });
+  await app.click('.new-contest');
+  const f = await app.waitFor(() => app.dialog()?.querySelector('form'));
+  app.fill(f.cname, 'Beach Contest');
+  app.fill(f.category, 'Cute');
+  app.fill(f.judges, '3');
+  app.fill(f.npcs, 'Rhea and Milcery, d8! + 3, d10! + 4');
+  await app.submit(f);
+  const c = await app.waitFor(contest);
+  eq([c.title, c.category, c.judges, c.by], ['Beach Contest', 'Cute', 3, ME]);
+  const names = (c.entrants || []).map(e => e.name);
+  ok(names.some(n => /Ash/.test(n)) && names.some(n => /Rhea/.test(n)), `entrants: ${names}`);
+  app.noErrors();
+});
+
+await t('Talent Round: rolling an entrant\'s check saves the result and logs the roll', async () => {
+  const rolls = app.docs('rolls').length;
+  await app.click('.roll-check');
+  await app.waitFor(() => Object.keys(contest().talent || {}).length === 1);
+  ok(app.docs('rolls').length > rolls, 'no roll logged');
+  app.noErrors();
+});
+
+await t('the contest settings form saves judges and the DC', async () => {
+  const f = app.$('form.contest-set');
+  if (!f) return;   // only while the contest is open for changes
+  app.fill(f.talentDC, '14');
+  await app.waitFor(() => contest().talentDC === 14);
+  app.noErrors();
+});
+
+await t('Delete asks first and removes the contest', async () => {
+  await app.click('.del-contest');
+  await app.waitFor(() => app.dialog()?.querySelector('button.danger'));
+  await app.click(app.dialog().querySelector('button.danger'));
+  await app.waitFor(() => !app.docs('contests').length);
+  app.noErrors();
+});
+
+await finish();
+</script></body></html>

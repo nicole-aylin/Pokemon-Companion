@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Sprite tests</title>
+<style>body{font:14px system-ui;padding:1rem} .ok{color:#2f7a3d} .bad{color:#a3302a;font-weight:700} #scratch{display:none}</style></head>
+<body><h1>Sprite tests</h1>
+<p>Runs in this-browser-only mode (<code>?local</code>), so nothing is fetched from the sprite bucket.</p>
+<ol id="out"></ol><p id="sum"></p><div id="scratch"></div>
+<script type="module">
+// The sprite source is fixed when backend.js loads, so make sure it loads in local mode.
+if (!new URLSearchParams(location.search).has('local')) location.replace(`${location.pathname}?local`);
+const S = await import('../js/sprites.js');
+const { spritesFromBucket } = await import('../js/backend.js');
+const out = document.getElementById('out');
+let pass = 0, fail = 0;
+const t = async (name, fn) => { try { await fn(); pass++; out.insertAdjacentHTML('beforeend', `<li class="ok">${name}</li>`); }
+  catch (e) { fail++; out.insertAdjacentHTML('beforeend', `<li class="bad">${name}: ${e.message}</li>`); } };
+const eq = (a, b, m = '') => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${m} expected ${JSON.stringify(b)}, got ${JSON.stringify(a)}`); };
+/** The avatar's HTML as an element. */
+const el = html => { const d = document.getElementById('scratch'); d.innerHTML = html; return d.firstElementChild; };
+
+await t('local mode: sprites come from assets/sprites, not the bucket', () => eq(spritesFromBucket, false));
+
+await t('a species with no sprite shows its initial on the type colour', () => {
+  eq(S.hasSprite('Notamon'), false);
+  eq(S.hasSprite(''), false);
+  const a = el(S.avatar({ species: 'Notamon', bg: '#7ac74c', cls: 'big' }));
+  eq([a.tagName, a.className, a.textContent, a.style.background.includes('122, 199, 76')], ['SPAN', 'mono big', 'N', true]);
+  eq(el(S.avatar({ species: 'Notamon', label: 'pip', bg: 'red' })).textContent, 'p', 'the label wins');
+  eq(el(S.avatar({ bg: 'red' })).textContent, '?');
+});
+
+await t('a species with a sprite: the image, its name matched loosely', () => {
+  eq(S.hasSprite('Pikachu'), true);
+  eq(S.hasSprite('  PIKA-CHU '), true, 'case, spaces and punctuation are ignored');
+  const a = el(S.avatar({ species: 'Pikachu', gender: 'Female', bg: 'red' }));
+  eq(a.classList.contains('has-sprite'), true);
+  eq([a.dataset.initial, a.dataset.bg], ['P', 'red']);
+  eq(/^assets\/sprites\/1abd9088\.webp\?v=\w+$/.test(a.querySelector('img').getAttribute('src')), true, 'no female sprite: the any-gender one');
+});
+
+await t('the initial and colour are escaped', () => {
+  const a = el(S.avatar({ species: 'x', label: '<b>', bg: 'red"><script>' }));
+  eq([a.textContent, a.querySelector('b'), a.querySelector('script')], ['<', null, null]);
+});
+
+const tiny = 'data:image/webp;base64,UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA==';
+await t('an uploaded sprite (this browser only) shows as its own image', () => {
+  const a = el(S.avatar({ species: 'Pikachu', bg: 'red', upload: { data: tiny, v: 1 } }));
+  eq(a.querySelector('img').getAttribute('src'), tiny);
+});
+
+await t('an upload the app did not make is ignored', () => {
+  for (const upload of [
+    { data: 'javascript:alert(1)' },
+    { data: 'data:image/svg+xml;base64,PHN2Zz4=' },
+    { data: 'data:image/webp;base64,abc"onerror="x' },
+    { data: `data:image/webp;base64,${'A'.repeat(200000)}` },
+    { path: 'trainers/c1/t1/sprite.webp', v: 1 },   // a bucket path does nothing without the bucket
+    'data:image/webp;base64,AAAA',
+  ]) {
+    const a = el(S.avatar({ species: 'Notamon', bg: 'red', upload }));
+    eq([a.querySelector('img'), a.textContent], [null, 'N'], JSON.stringify(upload).slice(0, 50));
+  }
+});
+
+await t("a trainer sprite's place in the bucket", () => {
+  eq(S.trainerSpritePath('c1', 't1'), 'trainers/c1/t1/sprite.webp');
+  eq(S.UPLOAD_SIZE, 256);
+});
+
+/** A real WebP file drawn on a canvas. */
+const webp = (size, name = 'me.webp') => new Promise(resolve => {
+  const c = document.createElement('canvas'); c.width = c.height = size;
+  c.getContext('2d').fillRect(0, 0, size / 2, size / 2);
+  c.toBlob(b => resolve(new File([b], name, { type: b.type })), 'image/webp');
+});
+
+await t('checking an upload: a 256 × 256 WebP passes', async () => {
+  const f = await webp(256);
+  eq(f.type, 'image/webp', 'this browser can make WebP');
+  eq(await S.checkSprite(f), { ok: true });
+});
+
+await t('checking an upload: wrong size, wrong type, too big, or not really WebP', async () => {
+  eq(await S.checkSprite(null), { ok: false, error: 'Pick a file first.' });
+  eq((await S.checkSprite(await webp(128))).error, 'That image is 128 × 128 pixels. A sprite must be exactly 256 × 256, like the Pokemon sprites.');
+  eq(/isn't a WebP file/.test((await S.checkSprite(new File(['x'], 'me.png', { type: 'image/png' }))).error), true);
+  eq(/101 KB/.test((await S.checkSprite(new File([new Uint8Array(101 * 1024)], 'me.webp'))).error), true);
+  eq(/isn't really a WebP image/.test((await S.checkSprite(new File(['GIF89a not webp'], 'me.webp'))).error), true);
+  const broken = new File(['RIFF\0\0\0\0WEBPjunkjunk'], 'me.webp', { type: 'image/webp' });
+  eq(/can't be opened/.test((await S.checkSprite(broken)).error), true);
+});
+
+await t('a picked file as a data: address', async () => {
+  eq(await S.asDataUrl(new File(['hi'], 'a.txt', { type: 'text/plain' })), 'data:text/plain;base64,aGk=');
+});
+
+document.getElementById('sum').textContent = `${pass} passed, ${fail} failed`;
+</script></body></html>

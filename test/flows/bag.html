@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Bag and Breeding buttons</title>
+<style>body{font:14px system-ui;padding:1rem} .ok{color:#2f7a3d} .bad{color:#a3302a;font-weight:700}</style></head>
+<body><h1>Bag and Breeding buttons</h1>
+<p>Clicks through a trainer's Bag (the inventory ledger) and the Breeding screen of the real app with a throwaway
+campaign, and checks what each button saves. Puts this browser's saved app data back when it ends. Close other tabs of
+the app first.</p>
+<ol id="out"></ol><p id="sum"></p>
+<script type="module">
+import { startApp, finish, t, eq, ok, sleep, BASIC, ME } from './harness.js';
+
+// a second trainer to give things to
+const seed = () => {
+  const s = BASIC();
+  s.trainers.push({ ...s.trainers[0], id: 't2', name: 'Brock', dex: { seen: [], caught: [] } });
+  return s;
+};
+let app = await startApp({ seed: seed(), hash: 'team/t1' });
+const entries = () => app.docs('ledger').filter(e => e.id !== 'l1');
+const newest = () => entries().sort((a, b) => (b.at || 0) - (a.at || 0))[0];
+const sum = (holder, item) => app.docs('ledger').filter(e => e.holder === holder).reduce((n, e) => n + (item ? (e.item === item ? +e.qty || 0 : 0) : +e.money || 0), 0);
+const form = () => app.$('.ledger-form');
+const mode = async m => app.click(`.ledger-form .lg-mode[data-m="${m}"]`);
+const add = async (item, qty = 1, reason) => {
+  app.fill(form().item, item);
+  app.fill(form().qty, String(qty));
+  if (reason) app.fill(form().reason, reason);
+  await app.submit(form());
+};
+
+await t('the Bag shows the money and items from the ledger', async () => {
+  await app.click('[data-tab="bag"]');
+  await app.waitFor('P2,000');
+  ok(app.text().includes('Pokeball'), 'no Pokeball');
+  app.noErrors();
+});
+
+await t('Use and +1 on an item add a ledger entry each', async () => {
+  await app.click('.quick-item[data-q="-1"]');
+  await app.waitFor(() => sum('t1', 'Pokeball') === 2);
+  eq([newest().reason, newest().by], ['used', ME]);
+  await app.click('.quick-item[data-q="1"]');
+  await app.waitFor(() => sum('t1', 'Pokeball') === 3);
+  app.noErrors();
+});
+
+await t('Gain: an item found, then one bought, which charges its price', async () => {
+  await mode('gain');
+  await add('potion', 2, 'found');
+  await app.waitFor(() => sum('t1', 'Potion') === 2);
+  eq(sum('t1'), 2000, 'found: no charge');
+  await add('Potion', 1, 'bought');
+  await app.waitFor(() => sum('t1', 'Potion') === 3);
+  const price = -newest().money;
+  ok(price > 0, `no price charged: ${JSON.stringify(newest())}`);
+  eq(sum('t1'), 2000 - price);
+  eq(form().item.value, '', 'the form is cleared');
+  app.noErrors();
+});
+
+await t('Gain and Spend money: "P500" and "1,000"', async () => {
+  const before = sum('t1');
+  await mode('gain');
+  await add('P500', 1, 'reward');
+  await app.waitFor(() => sum('t1') === before + 500);
+  await mode('spend');
+  await add('1,000', 1, 'used');
+  await app.waitFor(() => sum('t1') === before - 500);
+  app.noErrors();
+});
+
+await t('an empty item is refused with a message, and nothing is saved', async () => {
+  const n = entries().length;
+  await mode('gain');
+  await add('', 1);
+  await sleep(150);
+  eq(entries().length, n);
+  ok(/Name an item/.test(app.toast()), app.toast());
+  app.noErrors();
+});
+
+await t('Give: both sides of the gift are saved, linked as one transfer', async () => {
+  await mode('give');
+  app.fill(form().to, 't2');
+  await add('Pokeball', 2, 'gifted');
+  await app.waitFor(() => sum('t2', 'Pokeball') === 2);
+  eq(sum('t1', 'Pokeball'), 1);
+  const [a, b] = entries().filter(e => e.transfer).slice(-2);
+  ok(a.transfer === b.transfer, 'not one transfer');
+  app.noErrors();
+});
+
+await t('Stash: into the party stash, and the stash view shows it', async () => {
+  await mode('stash');
+  await add('P300');
+  await app.waitFor(() => sum('stash') === 300);
+  await app.click('.holder[data-h="stash"]');
+  await app.waitFor('P300');
+  await app.click('.holder:not([data-h="stash"])');
+  app.noErrors();
+});
+
+await t('Undo asks first, then adds a reversing entry and keeps the original', async () => {
+  const before = sum('t1', 'Potion'), n = entries().length;
+  // the newest Potion entry: the bought one
+  const target = entries().filter(e => e.item === 'Potion' && !e.transfer).pop();
+  await app.click(`.undo-entry[data-id="${target.id}"]`);
+  await app.waitFor(() => /Undo/.test(app.dialog()?.textContent));
+  await app.click(app.dialog().querySelector('button.primary'));
+  await app.waitFor(() => sum('t1', 'Potion') === before - target.qty);
+  ok(app.get('ledger', target.id), 'the original entry is gone');
+  ok(entries().length === n + 1, 'no reversing entry');
+  app.noErrors();
+});
+
+await t('Undo on half of a gift undoes both sides', async () => {
+  const gift = entries().find(e => e.transfer && e.holder === 't1' && e.item === 'Pokeball');
+  await app.click(`.undo-entry[data-id="${gift.id}"]`);
+  await app.waitFor(() => /both sides/.test(app.dialog()?.textContent));
+  await app.click(app.dialog().querySelector('button.primary'));
+  await app.waitFor(() => sum('t2', 'Pokeball') === 0);
+  eq(sum('t1', 'Pokeball'), 3);
+  app.noErrors();
+});
+
+await t('Trade with someone… opens the Trades screen for this trainer', async () => {
+  await app.click('.start-trade');
+  await app.waitFor(() => app.w.location.hash.startsWith('#trades/new/t1'));
+  app.noErrors();
+});
+
+// ------------------------------------------------------------------ Breeding
+await t('Breeding: add a found Egg, and it shows on the trainer', async () => {
+  app = await startApp({ seed: seed(), hash: 'breeding/t1' });
+  await app.click('.shop-mode[data-m="found"]');
+  await app.click('.found-egg');
+  const f = app.dialog().querySelector('form');
+  app.fill(f.species, 'Eevee');
+  app.fill(f.days, '0');
+  await app.submit(f);
+  const egg = await app.waitFor(() => app.docs('eggs')[0]);
+  eq([egg.species, egg.status, egg.trainerId, egg.owner, egg.source], ['Eevee', 'egg', 't1', ME, 'found']);
+  eq(app.docs('ledger').length, 1, 'a found Egg costs nothing');
+  app.noErrors();
+});
+
+await t('Breeding: hatching the Egg makes a Rank 1 Pokemon and marks the Egg hatched', async () => {
+  const egg = app.docs('eggs')[0];
+  await app.click(`.hatch[data-id="${egg.id}"]`);
+  await app.waitFor(() => /Hatch Eevee\?/.test(app.dialog()?.textContent));
+  await app.click(app.dialog().querySelector('button.primary'));
+  const pk = await app.waitFor(() => app.docs('pokemon').find(p => p.species === 'Eevee'));
+  eq([pk.rank, pk.trainerId, pk.owner, pk.hatchedFrom], [1, 't1', ME, egg.id]);
+  await app.waitFor(() => app.get('eggs', egg.id).status === 'hatched');
+  ok(app.get('trainers', 't1').dex.caught.includes('Eevee'), 'not in the Pokedex');
+  app.noErrors();
+});
+
+await t('Breeding: buying an Egg takes its price from the trainer\'s money', async () => {
+  await app.click('.shop-mode[data-m="buy"]');
+  await app.click('.get-egg');
+  const f = app.dialog().querySelector('form');
+  app.fill(f.species, 'Pidgey');
+  await sleep(100);
+  const go = f.querySelector('.go');
+  if (go.disabled) { ok(/no listed Egg price|has P/.test(f.textContent), 'the Buy button is off with no reason given'); app.closeDialogs(); return; }
+  await app.submit(f);
+  await app.waitFor(() => app.docs('eggs').some(e => e.species === 'Pidgey'));
+  const paid = app.docs('ledger').find(e => e.id !== 'l1' && e.money < 0);
+  ok(paid && paid.holder === 't1', 'no payment in the ledger');
+  app.noErrors();
+});
+
+await t('Breeding: an Egg costing more than the trainer has can\'t be bought', async () => {
+  const s = seed(); s.ledger[0].money = 0;
+  app = await startApp({ seed: s, hash: 'breeding/t1' });
+  await app.click('.get-egg');
+  const f = app.dialog().querySelector('form');
+  app.fill(f.species, 'Pikachu');
+  await sleep(100);
+  ok(f.querySelector('.go').disabled, 'Buy is on with P0');
+  app.noErrors();
+});
+
+await t('Breeding: a pair on the team gets a weekly check, which is rolled, logged and saved once a week', async () => {
+  const s = seed(), base = s.pokemon[0];
+  s.pokemon = [{ ...base, id: 'f1', nickname: 'Mum', gender: 'Female', companion: { kind: 'friendship', points: 7 } },
+    { ...base, id: 'm1', nickname: 'Dad', gender: 'Male', order: 1, companion: { kind: 'friendship', points: 8 } }];
+  app = await startApp({ seed: s, hash: 'breeding/t1' });
+  await app.waitFor('Mum');
+  const rolls = app.docs('rolls').length;
+  await app.click('.weekly');
+  const chk = await app.waitFor(() => app.docs('breeding')[0]);
+  eq([chk.owner, chk.trainerId], [ME, 't1']);
+  ok(app.docs('rolls').length > rolls, 'the d20 is not in the roll log');
+  await app.waitFor(() => !app.$('.weekly') || app.$('.weekly').disabled, { what: 'the check to be used up for the week' });
+  app.noErrors();
+});
+
+await finish();
+</script></body></html>

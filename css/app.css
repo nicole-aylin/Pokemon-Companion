@@ -2003,6 +2003,7 @@ main:has(.map-scr) { max-width: 2200px; }
 .ch-stk:hover, .ch-stk:focus-visible { background: var(--bg); }
 .ch-stk .mono { width: 48px; height: 48px; }
 .ch-find { min-height: 36px; flex: none; border-radius: 99px; padding: 0 14px; }
+.ch-faces { flex: none; margin: 0; padding-top: 6px; border-top: 1px solid var(--line); color: var(--muted); }
 
 /* the composer: who's speaking, then a rounded message box and a round send button */
 .ch-compose { flex: none; background: var(--card); border-top: 1px solid var(--line); padding: 8px 10px 10px; }

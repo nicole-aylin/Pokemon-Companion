@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Store tests</title>
+<style>body{font:14px system-ui;padding:1rem} .ok{color:#2f7a3d} .bad{color:#a3302a;font-weight:700}</style></head>
+<body><h1>Store tests</h1><p>The campaign cache, history, undo, rolls, chat and backups, against a fake backend.</p>
+<ol id="out"></ol><p id="sum"></p>
+<script type="module">
+import * as St from '../js/store.js';
+import * as C from '../js/characters.js';
+const out = document.getElementById('out');
+let pass = 0, fail = 0;
+const open = [];
+const t = async (name, fn) => {
+  try { await fn(); pass++; out.insertAdjacentHTML('beforeend', `<li class="ok">${name}</li>`); }
+  catch (e) { fail++; out.insertAdjacentHTML('beforeend', `<li class="bad">${name}: ${e.message}</li>`); }
+  open.splice(0).forEach(c => c.close());
+};
+const eq = (a, b, m = '') => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${m} expected ${JSON.stringify(b)}, got ${JSON.stringify(a)}`); };
+
+const OWNER = 'gm@x', PLAYER = 'pat@x';
+function fakeBackend(email) {
+  const b = {
+    me: { email, name: email.split('@')[0] },
+    sets: [], removes: [], many: [],
+    set: async (cid, coll, id, doc) => { b.sets.push([coll, id, structuredClone(doc)]); },
+    remove: async (cid, coll, id) => { b.removes.push([coll, id]); },
+    setMany: async (cid, coll, list) => { b.many.push([coll, list.length]); },
+    watch: (cid, coll, cb) => { cb(new Map()); return () => {}; },
+    watchLatest: (cid, coll, n, cb) => { cb(new Map()); return () => {}; },
+    fetchOlder: async () => new Map(),
+  };
+  return b;
+}
+function campaign(email = OWNER, record = {}) {
+  const c = new St.Campaign(fakeBackend(email), { id: 'c1', ownerEmail: OWNER, members: [PLAYER], config: { calendar: { start: '2026-01-01' } }, ...record });
+  c.open();
+  open.push(c);
+  return c;
+}
+const hist = c => c.all('history');
+
+await t('players read shared collections and their own private one; the owner reads everything', () => {
+  const p = campaign(PLAYER);
+  eq(p.isOwner, false);
+  eq(p.readable.includes('gm_notes'), false);
+  eq(p.privateColls, ['private_pat@x']);
+  const o = campaign();
+  eq(St.GM_ONLY.every(c => o.readable.includes(c)), true);
+  eq(o.privateColls, ['private_gm@x', 'private_pat@x']);
+  eq([p.whisperColls, o.whisperColls], [['whispers_pat@x'], ['whispers_pat@x']]);
+  eq([p.readable.includes('whispers_pat@x'), o.readable.includes('whispers_pat@x')], [true, true]);
+});
+
+await t('chat, rolls and whispers load only their newest; the rest load whole', async () => {
+  const c = campaign();
+  eq(St.HISTORY_LIMIT, 50);
+  eq([St.latestLimit('chat'), St.latestLimit('rolls'), St.latestLimit('whispers_pat@x'), St.latestLimit('history'), St.latestLimit('gm_history'), St.latestLimit('private_pat@x'), St.latestLimit('pokemon')],
+    [St.CHAT_LIMIT, St.ROLL_LIMIT, St.WHISPER_LIMIT, St.HISTORY_LIMIT, St.HISTORY_LIMIT, 0, 0]);
+});
+
+await t('deleting old history: entries older than the cut-off go, in pages, and notes and whispers stay', async () => {
+  const be = fakeBackend(OWNER);
+  const DAY = 864e5, now = Date.now();
+  const store = {
+    history: Object.fromEntries(Array.from({ length: 900 }, (_, i) => [`h${i}`, { id: `h${i}`, _h: true, coll: 'notes', at: now - (i + 0.5) * DAY / 10, updated: now - (i + 0.5) * DAY / 10 }])),
+    gm_history: { g1: { id: 'g1', _h: true, coll: 'gm_notes', at: now - 40 * DAY, updated: now - 40 * DAY } },
+    'private_pat@x': {
+      n1: { id: 'n1', text: 'an old note', updated: now - 60 * DAY },
+      w1: { id: 'w1', _chat: true, text: 'an old whisper', updated: now - 60 * DAY },
+      h1: { id: 'h1', _h: true, coll: 'private_pat@x', at: now - 60 * DAY, updated: now - 60 * DAY },
+    },
+  };
+  be.fetchOlder = async (cid, coll, before, n) => new Map(Object.values(store[coll] || {}).filter(v => v.updated < before).sort((a, b) => b.updated - a.updated).slice(0, n).map(v => [v.id, v]));
+  be.removeMany = async (cid, coll, ids) => { for (const id of ids) delete store[coll][id]; };
+  const c = new St.Campaign(be, { id: 'c1', ownerEmail: OWNER, members: [PLAYER], config: {} });
+  c.open(); open.push(c);
+  const progress = [];
+  const n = await c.pruneHistory(30, d => progress.push(d));
+  // entry i is (i + 0.5) / 10 days old, so the 600 from just under 90 days back to just over 30 go
+  eq(Object.keys(store.history).length, 300, 'the newest 30 days of history stay');
+  eq([Object.keys(store.gm_history).length, Object.keys(store['private_pat@x']).sort()], [0, ['n1', 'w1']]);
+  eq(n, 600 + 1 + 1);
+  eq(progress.length > 1, true, 'in pages');
+  let refused = false;
+  try { await campaign(PLAYER).pruneHistory(); } catch { refused = true; }
+  eq(refused, true, 'players cannot');
+});
+
+await t('rolling up the bags: old entries become one opening balance, and the bags stay the same', async () => {
+  const be = fakeBackend(OWNER);
+  const DAY = 864e5, now = Date.now(), old = now - 40 * DAY;
+  const ledger = [
+    { id: 'a', holder: 't1', item: 'Potion', qty: 3, money: -600, reason: 'bought', at: old, gameDate: '2026-01-02' },
+    { id: 'b', holder: 't1', item: 'Potion', qty: -1, money: 0, reason: 'used', at: old + 1, gameDate: '2026-01-03' },
+    { id: 'c', holder: 't1', item: '', qty: 0, money: 2000, reason: 'reward', at: old + 2, gameDate: '2026-01-03' },
+    { id: 'd', holder: 't1', item: 'Antidote', qty: 1, money: 0, reason: 'found', at: old + 3, gameDate: '2026-01-04' },
+    { id: 'e', holder: 't1', item: 'Antidote', qty: -1, money: 0, reason: 'undo', reverses: 'd', at: old + 4, gameDate: '2026-01-04' },
+    { id: 'f', holder: 't1', item: 'Potion', qty: 1, money: 0, reason: 'found', at: now - DAY, gameDate: '2026-02-01' },
+    { id: 's', holder: 'stash', item: 'Rations', qty: 5, money: 0, reason: 'bought', at: now - DAY, gameDate: '2026-02-01' },
+  ];
+  let removed = [];
+  be.watch = (cid, coll, cb) => { cb(new Map(coll === 'ledger' ? ledger.map(e => [e.id, e]) : [])); return () => {}; };
+  be.removeMany = async (cid, coll, ids) => { removed.push(...ids); };
+  const c = new St.Campaign(be, { id: 'c1', ownerEmail: OWNER, members: [PLAYER], config: {} });
+  c.open(); open.push(c);
+  const before = [C.holdings(c.all('ledger'), 't1'), C.holdings(c.all('ledger'), 'stash')];
+  eq(await c.rollUpLedger(30), 5);
+  eq(removed.sort(), ['a', 'b', 'c', 'd', 'e']);
+  // the deletes haven't reached this copy, so the old entries are still here: they mustn't count twice
+  const after = [C.holdings(c.all('ledger'), 't1'), C.holdings(c.all('ledger'), 'stash')];
+  eq(after.map(h => [h.money, [...h.items]]), before.map(h => [h.money, [...h.items]]));
+  eq([after[0].money, [...after[0].items]], [1400, [['Potion', 3]]]);
+  const r = c.all('ledger').find(e => e.reason === 'rollup');
+  eq([r.items, r.money, r.gameDate], [{ Potion: 2 }, 1400, '2026-01-04']);
+  eq(C.liveLedger(c.all('ledger')).filter(e => e.holder === 't1').map(e => e.id).sort(), ['f', r.id].sort(), 'the bag history shows the opening balance and what came after');
+  eq(C.describeEntry(r), 'Opening balance: P1,400 and 1 kind of item');
+  // once the deletes land, a second roll-up later takes the first opening balance in
+  for (const id of removed) c.data.get('ledger').delete(id);
+  removed = [];
+  // (half a day as the cut-off stands for a month passing: 'f', a day old, is now old enough too)
+  eq(await c.rollUpLedger(0.5), 3, "t1's opening balance and 'f', and the stash's 's'");
+  const h2 = C.holdings([...c.data.get('ledger').values()], 't1');
+  eq([h2.money, [...h2.items]], [1400, [['Potion', 3]]]);
+  eq([...C.holdings([...c.data.get('ledger').values()], 'stash').items], [['Rations', 5]]);
+});
+
+await t('fetching back to a day: older rolls until one is from before it, then stop', async () => {
+  const be = fakeBackend(OWNER);
+  const L = St.ROLL_LIMIT;
+  // a full limit's worth of rolls on each day from the 1st to the 5th; only the newest are watched
+  const rolls = Array.from({ length: 5 * L }, (_, i) => ({ id: `r${i}`, gameDate: `2026-01-0${Math.floor(i / L) + 1}`, at: 1000 + i, updated: 1000 + i }));
+  let asked = 0;
+  be.watchLatest = (cid, coll, n, cb) => { cb(new Map(coll === 'rolls' ? rolls.slice(-n).map(r => [r.id, r]) : [])); return () => {}; };
+  be.fetchOlder = async (cid, coll, before, n) => { asked++; return new Map(rolls.filter(r => r.updated < before).slice(-n).map(r => [r.id, r])); };
+  const c = new St.Campaign(be, { id: 'c1', ownerEmail: OWNER, members: [], config: {} });
+  c.open(); open.push(c);
+  eq(c.hasOlder('rolls'), true);
+  await c.loadBackTo('rolls', '2026-01-03');
+  eq(c.all('rolls').filter(r => r.gameDate === '2026-01-03').length, L, 'all of the 3rd');
+  eq(c.all('rolls').some(r => r.gameDate === '2026-01-01'), false, 'not further back than needed');
+  eq(asked, 3, 'the 4th, the 3rd, then the 2nd, which shows the 3rd is whole');
+  await c.loadBackTo('rolls', '2025-12-01');
+  eq([c.all('rolls').length, c.hasOlder('rolls')], [5 * L, false], 'back to the start, and then nothing older');
+});
+
+await t('opening resolves once every collection has arrived', async () => {
+  const c = campaign();
+  eq(await c.whenLoaded(), c);
+});
+
+await t('the in-game date: the shared calendar, else the start date', async () => {
+  const c = campaign();
+  eq(c.today(), '2026-01-01');
+  await c.put('meta', { id: 'calendar', current: '2026-03-05' });
+  eq(c.today(), '2026-03-05');
+});
+
+await t('get returns a copy', async () => {
+  const c = campaign();
+  await c.put('notes', { id: 'n1', text: 'a' });
+  c.get('notes', 'n1').text = 'changed';
+  eq(c.get('notes', 'n1').text, 'a');
+  eq(c.get('notes', 'none'), null);
+});
+
+await t('a change is saved and shown in the history at once; the history is saved when the window closes', async () => {
+  const c = campaign();
+  await c.put('trainers', { id: 't1', name: 'Ash' }, 'New trainer');
+  eq(c.backend.sets.map(s => s[0]), ['trainers'], 'history not saved yet');
+  const [h] = hist(c);
+  eq([h.coll, h.docId, h.before, h.after.name, h.by, h.label, h.gameDate], ['trainers', 't1', null, 'Ash', OWNER, 'New trainer', '2026-01-01']);
+  c.flushHistory();
+  eq(c.backend.sets.map(s => s[0]), ['trainers', 'history']);
+});
+
+await t('quick edits with the same label merge; a different label starts a new entry', async () => {
+  const c = campaign();
+  await c.put('notes', { id: 'n1', text: 'a' }, 'Edit note');
+  await c.put('notes', { id: 'n1', text: 'ab' }, 'Edit note');
+  await c.put('notes', { id: 'n1', text: 'abc' }, 'Edit note');
+  eq(hist(c).length, 1);
+  eq([hist(c)[0].before, hist(c)[0].after.text], [null, 'abc']);
+  await c.put('notes', { id: 'n1', text: 'abc', pinned: true }, 'Pin note');
+  eq(hist(c).length, 2);
+  eq(c.backend.sets.filter(s => s[0] === 'history').length, 1, 'the first entry was saved when the second began');
+});
+
+await t('saving a document unchanged adds no history', async () => {
+  const c = campaign();
+  await c.put('notes', { id: 'n1', text: 'a' });
+  c.flushHistory();
+  await c.put('notes', { id: 'n1', text: 'a', updated: 5 });
+  eq(hist(c).length, 1);
+});
+
+await t('history goes where it belongs: gm_history for gm_, the private collection for private_, none for ledger and rolls', async () => {
+  const c = campaign();
+  await c.put('gm_notes', { id: 'g1', text: 'secret' });
+  eq([c.all('gm_history').length, hist(c).length], [1, 0]);
+  await c.put('private_gm@x', { id: 'p1', text: 'mine' });
+  eq(c.all('private_gm@x').filter(d => d._h).length, 1);
+  await c.put('ledger', { id: 'l1', item: 'Potion', qty: 1 });
+  await c.put('rolls', { id: 'r1' });
+  await c.put('battles', { id: 'b1', round: 1 }, 'Battle: round 1');
+  await c.put('contests', { id: 'k1' }, 'Contest');
+  eq(hist(c).length, 0, 'battles and contests are not recorded either');
+  eq([St.historyCollFor('gm_x'), St.historyCollFor('private_a'), St.historyCollFor('pokemon')], ['gm_history', 'private_a', 'history']);
+});
+
+await t('deleting: removed, with a history entry; deleting nothing does nothing', async () => {
+  const c = campaign();
+  await c.put('notes', { id: 'n1', text: 'a' }, 'Add');
+  await c.del('notes', 'n1');
+  eq([c.get('notes', 'n1'), c.backend.removes], [null, [['notes', 'n1']]]);
+  const del = hist(c).find(h => h.label === 'Deleted');
+  eq([del.before.text, del.after], ['a', null]);
+  await c.del('notes', 'n1');
+  eq(c.backend.removes.length, 1);
+});
+
+await t('undo puts the old version back, as a new history entry', async () => {
+  const c = campaign();
+  await c.put('notes', { id: 'n1', text: 'a' }, 'Add');
+  await c.put('notes', { id: 'n1', text: 'b' }, 'Edit');
+  const edit = hist(c).find(h => h.label === 'Edit');
+  eq(await c.undo(edit), 'done');
+  eq(c.get('notes', 'n1').text, 'a');
+  const u = hist(c).find(h => h.undoOf === edit.id);
+  eq(u.label, 'Undo: Edit');
+  eq(await c.undo(edit), 'nothing', 'already undone');
+});
+
+await t('undo refuses when the document changed since, unless forced', async () => {
+  const c = campaign();
+  await c.put('notes', { id: 'n1', text: 'a' }, 'Add');
+  await c.put('notes', { id: 'n1', text: 'b' }, 'Edit');
+  const edit = hist(c).find(h => h.label === 'Edit');
+  await c.put('notes', { id: 'n1', text: 'c' }, 'Edit again');
+  eq(await c.undo(edit), 'conflict');
+  eq(c.get('notes', 'n1').text, 'c');
+  eq(await c.undo(edit, { force: true }), 'done');
+  eq(c.get('notes', 'n1').text, 'a');
+});
+
+await t('undoing a creation deletes the document', async () => {
+  const c = campaign();
+  await c.put('notes', { id: 'n1', text: 'a' }, 'Add');
+  eq(await c.undo(hist(c)[0]), 'done');
+  eq(c.get('notes', 'n1'), null);
+  eq(c.backend.removes, [['notes', 'n1']]);
+});
+
+await t('who can undo what (matches firestore.rules)', () => {
+  const p = campaign(PLAYER);
+  const mine = { coll: 'notes', by: PLAYER, before: {}, after: {} };
+  eq(p.canUndo(mine), true);
+  eq(p.canUndo({ ...mine, by: 'other@x' }), false, "someone else's");
+  eq(p.canUndo({ ...mine, coll: 'rules' }), false, 'owner-written collection');
+  eq(p.canUndo({ ...mine, coll: 'locations', before: null }), false, 'undoing a creation deletes, which only the owner may');
+  eq(p.canUndo({ ...mine, coll: 'locations' }), true);
+  eq(p.canUndo({ ...mine, bulk: 3 }), false);
+  eq(campaign().canUndo({ ...mine, by: 'other@x' }), true, 'the owner');
+});
+
+await t('bulk writes: one history entry for the lot', async () => {
+  const c = campaign();
+  const ids = await c.putMany('locations', [{ id: 'a', name: 'A' }, { name: 'B' }], 'Imported places');
+  eq(ids.length, 2); eq(ids[0], 'a');
+  eq(c.all('locations').length, 2);
+  eq(hist(c).map(h => [h.bulk, h.label]), [[2, 'Imported places']]);
+  await c.putMany('rules', [{ id: 'r' }], 'Rules loaded');
+  eq(hist(c).length, 2, 'rules data gets a bulk entry too');
+  await c.putMany('ledger', [{ id: 'x' }], 'Ledger import');
+  eq(hist(c).length, 2, 'but not the ledger');
+  await c.delMany('locations', ['a', 'b-none'], 'Removed places');
+  eq([c.all('locations').length, hist(c).length], [1, 3]);
+  await c.putMany('notes', [{ id: 'q' }]);
+  eq(hist(c).length, 3, 'no label, no entry');
+});
+
+await t('moving a document between collections keeps its id', async () => {
+  const c = campaign();
+  await c.put('gm_locations', { id: 'cave', name: 'Cave' });
+  await c.move('gm_locations', 'locations', 'cave', 'Revealed');
+  eq([c.get('gm_locations', 'cave'), c.get('locations', 'cave').name], [null, 'Cave']);
+});
+
+await t('the history list: newest first, and players never see the GM history', async () => {
+  const o = campaign();
+  await o.put('notes', { id: 'n1' }, 'First');
+  await o.put('gm_notes', { id: 'g1' }, 'Secret');
+  await o.put('notes', { id: 'n2' }, 'Second');
+  eq(o.historyEntries().map(h => h.label), ['Second', 'Secret', 'First']);
+  const p = campaign(PLAYER);
+  await p.put('notes', { id: 'n1' }, 'Mine');
+  await p.put('private_pat@x', { id: 'p1' }, 'Private');
+  p.data.get('gm_history').set('x', { id: 'x', at: 1, label: 'leaked' });
+  eq(p.historyEntries().map(h => h.label), ['Private', 'Mine']);
+});
+
+await t('rolls carry the game date, the roller and their name', async () => {
+  const c = campaign(PLAYER);
+  const r = await c.addRoll({ expr: 'd6', result: { total: 4 }, by: 'spoof@x' });
+  eq([r.gameDate, r.by, r.byName, r.expr], ['2026-01-01', PLAYER, 'pat', 'd6'], 'by cannot be set by the caller');
+  eq(c.get('rolls', r.id).expr, 'd6');
+  eq((await c.addRoll({ expr: 'd4', gameDate: '2025-05-05' })).gameDate, '2025-05-05');
+});
+
+await t('chat: public messages, and whispers kept in the player\'s whisper collection', async () => {
+  const p = campaign(PLAYER);
+  await p.addChat({ kind: 'ooc', text: 'hi' });
+  const w = await p.addChat({ kind: 'ooc', text: 'psst', to: OWNER });
+  eq([p.all('chat').length, p.all('whispers_pat@x').length, p.all('private_pat@x').length], [1, 1, 0]);
+  eq(w.to, OWNER);
+  eq(p.chatMessages().map(m => [m.text, m.coll, !!m._chat]), [['hi', 'chat', false], ['psst', 'whispers_pat@x', true]]);
+  const o = campaign();
+  const back = await o.addChat({ kind: 'ooc', text: 'reply', to: PLAYER });
+  eq([back.to, o.all('whispers_pat@x').length], [PLAYER, 1], "the owner's reply goes in the player's collection");
+  // a whisper from before whispers_ had its own collection is still shown
+  o.data.get('private_pat@x').set('old', { id: 'old', _chat: true, kind: 'ooc', text: 'old one', at: 1 });
+  eq(o.chatMessages()[0].text, 'old one');
+});
+
+await t('backup export: every readable collection, the campaign without its id', async () => {
+  const c = campaign();
+  await c.put('notes', { id: 'n1', text: 'a' }, 'Add');
+  const b = c.exportJSON();
+  eq([b.app, b.version, b.campaign.id, b.campaign.ownerEmail], ['tasmere-companion', 1, undefined, OWNER]);
+  eq(Object.keys(b.collections).sort(), [...c.readable].sort());
+  eq(b.collections.notes.length, 1);
+  eq(b.collections.history.length, 1);
+});
+
+await t('backup import: known collections only, with progress', async () => {
+  const be = fakeBackend(OWNER);
+  const progress = [];
+  await St.importCollections(be, 'c2', { collections: { notes: [{ id: 'a' }, {}], private_x: [{ id: 'p' }], whispers_x: [{ id: 'w' }], evil: [{ id: 'z' }] } }, (d, n) => progress.push([d, n]));
+  eq(be.many, [['notes', 2], ['private_x', 1], ['whispers_x', 1]]);
+  eq(progress, [[2, 5], [3, 5], [4, 5]]);
+});
+
+await t('describing an entry', () => {
+  eq(St.describe({ coll: 'notes', before: null, after: {} }), 'Added note');
+  eq(St.describe({ coll: 'notes', before: {}, after: null }), 'Deleted note');
+  eq(St.describe({ coll: 'pokemon', before: {}, after: {} }), 'Changed pokemon');
+});
+
+document.getElementById('sum').textContent = `${pass} passed, ${fail} failed`;
+</script></body></html>

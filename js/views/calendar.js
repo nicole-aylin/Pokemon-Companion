@@ -31,6 +31,7 @@ import * as T from '../travel.js';
 import * as W from '../weather.js';
 import * as B from '../breeding.js';
 import * as RC from '../recap.js';
+import { tidy } from '../housekeeping.js';
 
 const WEBHOOK_KEY = cid => `utt:webhook:${cid}`;   // the Discord webhook stays on the owner's device
 const LK_KEY = LK.KEY_STORE;                         // and so does the LegendKeeper API key
@@ -62,7 +63,7 @@ export function mount(root, ctx, param = '') {
   const dayDoc = iso => camp.get('days', iso) || { id: iso, date: iso, events: [] };
   const activitiesOn = iso => camp.all('activities').filter(a => a.date === iso).sort((a, b) => (a.at || 0) - (b.at || 0));
   const rollsOn = iso => camp.all('rolls').filter(r => r.gameDate === iso).sort((a, b) => b.at - a.at);
-  const ledgerOn = iso => camp.all('ledger').filter(e => e.gameDate === iso).sort((a, b) => (a.at || 0) - (b.at || 0));
+  const ledgerOn = iso => camp.all('ledger').filter(e => e.gameDate === iso && e.reason !== 'rollup').sort((a, b) => (a.at || 0) - (b.at || 0));
   const holderName = h => h === 'stash' ? 'Party stash' : camp.get('trainers', h)?.name || 'someone';
   /** The latest ended day, if its end moved the calendar to today. */
   const lastEnded = () => camp.all('days').filter(d => d.ended && d.end?.next === today()).sort((a, b) => b.date.localeCompare(a.date))[0] || null;
@@ -226,7 +227,7 @@ export function mount(root, ctx, param = '') {
     for (const d of camp.all('days')) { if (d.events?.length) mark(d.date, 'event'); if (d.ended) mark(d.date, 'ended'); }
     for (const a of camp.all('activities')) mark(a.date, 'activity');
     for (const n of allDayNotes()) mark(n.day, 'note');
-    for (const e of camp.all('ledger')) mark(e.gameDate, 'bag');
+    for (const e of camp.all('ledger')) if (e.reason !== 'rollup') mark(e.gameDate, 'bag');
     for (const r of camp.all('rolls')) mark(r.gameDate, 'roll');
     const cells = [];
     for (let i = 0; i < startPad; i++) cells.push('<span class="cal-cell pad"></span>');
@@ -257,12 +258,21 @@ export function mount(root, ctx, param = '') {
     return out.filter(n => n.day);
   }
 
+  // A past day's rolls may be older than the ones loaded: fetch them once, and the screen redraws.
+  const fetched = new Set();
+  function fetchDay(iso) {
+    if (fetched.has(iso) || !camp.hasOlder('rolls')) return;
+    fetched.add(iso);
+    camp.loadBackTo('rolls', iso).catch(err => console.error('older rolls', err));
+  }
+
   function dayHtml(iso) {
     const d = dayDoc(iso);
     const isToday = iso === today();
     const acts = activitiesOn(iso);
     const notes = notesFor(camp, 'day', iso);
     const rolls = rollsOn(iso);
+    fetchDay(iso);
     const bag = ledgerOn(iso);
     const tag = isToday ? 'Today' : d.ended ? 'Ended' : iso > today() ? 'Not yet' : 'Past day';
     const happened = [
@@ -363,7 +373,8 @@ export function mount(root, ctx, param = '') {
     const fed = (e.rations || []).filter(r => r.fed);
     if (fed.length) lines.push(`Fed, no rations used: ${fed.map(r => esc(r.trainer)).join(', ')}.`);
     if (e.swarm) lines.push(`Monday swarm roll: ${e.swarm}${e.swarm === 4 ? ' (a swarm occurs)' : ''}.`);
-    if (e.restocked?.length) lines.push(`Pokemart stock rolled: ${e.restocked.length} mart${e.restocked.length > 1 ? 's' : ''}.`);
+    const marts = Array.isArray(e.restocked) ? e.restocked.length : +e.restocked || 0;
+    if (marts) lines.push(`Pokemart stock rolled: ${marts} mart${marts > 1 ? 's' : ''}.`);
     if (e.careDue?.length) lines.push(`Care Day due again: ${e.careDue.map(esc).join(', ')}.`);
     if (e.pending?.length) lines.push(`Rest still to apply: ${e.pending.map(id => esc(camp.get('trainers', id)?.name || '?')).join(', ')}.`);
     return `<h3>Day end</h3><ul class="plain small day-list">${lines.map(l => `<li>${l}</li>`).join('')}</ul>`;
@@ -577,7 +588,7 @@ export function mount(root, ctx, param = '') {
       <ul class="small">${D.weekday(next) === 1 ? `<li>It's Monday: the weekly swarm roll (1d4, a 4 means a swarm somewhere in the region) is rolled and logged.</li><li>Sunday night: ${M.partyTown(camp) ? `the ${esc(M.partyTown(camp).name)} Pokemart (where the party is) rolls a new week's stock, logged in the roll log` : 'no Pokemart restocks, because the party isn\'t in a town with one'}.</li>` : ''}
         ${C.teraOn(camp) ? '<li>Tera Orbs recharge, and "Terastallized this battle" is cleared.</li>' : ''}
         <li>${W.canAutoRoll(camp) ? `The new day's weather is rolled for ${esc(W.publicName(camp, W.partyPlaceId(camp)) || 'where the party is')} (${esc(T.climateName(W.climateAt(camp, W.partyPlaceId(camp)).climate))}, ${esc(D.season(next, hemi()))}).` : 'The new day\'s weather isn\'t rolled: set where the party is on the Travel screen, and it will be.'}</li>
-        ${sync.discord?.on ? `<li>Discord: ${camp.isOwner ? 'the day-end message is posted with the webhook saved on this device.' : 'the campaign owner posts the message.'}</li>` : ''}
+        ${sync.discord?.on ? `<li>Discord: ${camp.isOwner ? 'the day-end message is posted with the webhook saved on this device, followed by the day\'s chat (not whispers) and roll log.' : 'the campaign owner posts the message.'}</li>` : ''}
         ${sync.legendkeeper?.on ? `<li>LegendKeeper: ${camp.isOwner ? `today's events go to the ${LK.EVENTS_LANE} lane, and Today moves to ${esc(D.shortDate(next))}.` : 'the campaign owner\'s device moves Today and adds the events.'}</li>` : ''}</ul>
       ${sync.legendkeeper?.on && camp.isOwner ? `<p class="small muted lk-check"></p>${lkKeyField(false)}` : ''}
       ${sync.discord?.on && camp.isOwner ? `<details ${localStorage.getItem(WEBHOOK_KEY(camp.id)) ? '' : 'open'}><summary class="small">Discord webhook (kept on this device only)</summary>
@@ -615,6 +626,21 @@ export function mount(root, ctx, param = '') {
         await endDay(iso, opts, rations);
       } catch (err) { console.error(err); toast(err.message || String(err), { error: true }); btn.disabled = false; }
     };
+  }
+
+  /**
+   * Only the latest day end can be undone, so once a day ends, the earlier days' undo records go:
+   * the night's before-and-after sheets, the ration entries and the restocked marts (kept as a
+   * count, for the day's summary). A day with a rest still waiting keeps its record.
+   */
+  async function forgetOldUndo(latest) {
+    for (const d of camp.all('days')) {
+      const e = d.end;
+      if (d.date === latest || !e || (e.pending || []).length) continue;
+      if (!(e.snapshot || []).length && !(e.ledgerIds || []).length && !Array.isArray(e.restocked)) continue;
+      const { snapshot, ledgerIds, ...keep } = e;
+      await camp.put('days', { ...d, end: { ...keep, restocked: Array.isArray(e.restocked) ? e.restocked.length : e.restocked } }, '', { history: false });
+    }
   }
 
   /** Rests one trainer and their Pokemon. Returns the snapshot entries for undo. */
@@ -697,6 +723,8 @@ export function mount(root, ctx, param = '') {
     if (camp.isOwner) await camp.backend.updateCampaign(camp.id, { config: { ...cfg(), calendar: { ...(cfg().calendar || {}), current: next } } }).catch(() => {});
     state.sel = next; state.month = next.slice(0, 7);
     draw();
+    await forgetOldUndo(iso).catch(err => console.error('day-end undo records', err));
+    if (camp.isOwner) tidy(camp).catch(err => console.error('housekeeping', err));
 
     // the new day's weather, where the party is (feature 38)
     let weather = W.weatherOn(camp, next);
@@ -705,10 +733,13 @@ export function mount(root, ctx, param = '') {
     }
     // Discord goes first, and LegendKeeper after it, so a LegendKeeper failure can't hold the post back.
     const msg = D.dayEndMessage(iso, { hemisphere: hemi(), careDue, swarm, weather: weather ? T.weatherLine(weather) : '' });
+    if (cfg().sync?.discord?.on && camp.isOwner) await loadDay(iso);
     const rollLines = D.dayRollLines(camp.all('rolls'), iso);
     const rollHead = `🎲 **Rolls on ${D.longDate(iso)}** (${rollLines.length})`;
+    const chatLines = D.dayChatLines(camp.all('chat'), iso);
+    const chatHead = `💬 **Chat on ${D.longDate(iso)}** (${chatLines.length})`;
     let posted = '';
-    try { posted = await postDiscord(msg, iso, { rollHead, rollLines }); } catch (err) { console.error('discord', err); posted = `Discord: not posted (${err.message || err}).`; }
+    try { posted = await postDiscord(msg, iso, { rollHead, rollLines, chatHead, chatLines }); } catch (err) { console.error('discord', err); posted = `Discord: not posted (${err.message || err}).`; }
     let lkMsg = '';
     try { lkMsg = await syncLK(iso); } catch (err) { console.error('legendkeeper', err); lkMsg = `LegendKeeper: not synced. ${err.message || err}`; }
     const short = rationLog.filter(r => r.short);
@@ -729,53 +760,77 @@ export function mount(root, ctx, param = '') {
         ${lkMsg ? `<li class="${lkMsg.includes('not synced') ? 'warn-text' : ''}">${esc(lkMsg)}</li>` : ''}
         ${posted ? `<li>${esc(posted)}</li>` : ''}
       </ul>
-      ${cfg().sync?.discord?.on && !posted?.startsWith('Posted') ? `<details><summary class="small">Day-end message to copy</summary><textarea rows="6" readonly>${esc([msg, rollLines.length ? [rollHead, ...rollLines].join('\n') : ''].filter(Boolean).join('\n\n'))}</textarea></details>` : ''}
+      ${cfg().sync?.discord?.on && !posted?.startsWith('Posted') ? `<details><summary class="small">Day-end message to copy</summary><textarea rows="6" readonly>${esc([msg, chatLines.length ? [chatHead, ...chatLines].join('\n') : '', rollLines.length ? [rollHead, ...rollLines].join('\n') : ''].filter(Boolean).join('\n\n'))}</textarea></details>` : ''}
       <div class="row end"><button class="primary ok">OK</button></div>`);
     res.el.querySelector('.ok').onclick = res.close;
   }
 
   /**
-   * Posts the day-end message, then the day's roll log: as messages when it fits in a few,
-   * otherwise as one message with the whole log attached as a text file.
+   * Only the newest chat messages and rolls are loaded (store.js), so before a day's are used in
+   * full (the Discord post, the recap) this fetches older ones back to that day.
    */
-  async function postDiscord(text, iso, { rollHead = '', rollLines = [] } = {}) {
+  async function loadDay(iso) {
+    for (const c of ['chat', 'rolls']) {
+      try { await camp.loadBackTo(c, iso); } catch (err) { console.error(`older ${c}`, err); }
+    }
+  }
+
+  /**
+   * Posts the day-end message, then the day's scene chat and roll log. Each log goes as messages
+   * when it fits in a few, otherwise as one message with the whole log attached as a text file.
+   * Whispers never go: they're private.
+   */
+  async function postDiscord(text, iso, { rollHead = '', rollLines = [], chatHead = '', chatLines = [] } = {}) {
     if (!cfg().sync?.discord?.on) return '';
     if (!camp.isOwner) return 'Discord: only the campaign owner\'s device posts. Copy the message below if it should go out now.';
     const url = (localStorage.getItem(WEBHOOK_KEY(camp.id)) || '').trim();
     if (!url) return 'Discord: no webhook saved on this device, so nothing was posted.';
     if (!D.DISCORD_PREFIXES.some(p => url.startsWith(p))) return 'Discord: the saved webhook isn\'t a Discord webhook URL, so nothing was posted.';
+    const hook = url.split('?')[0] + '?wait=true';
     try {
-      const r = await fetch(url.split('?')[0] + '?wait=true', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ content: text, allowed_mentions: { parse: [] } }) });
+      const r = await sendDiscord(hook, { content: text, allowed_mentions: { parse: [] } });
       if (!r.ok) return `Discord: not posted (Discord answered ${r.status}).`;
     } catch {
       return 'Discord: no answer, so it may not have posted. Check the channel before posting again.';
     }
-    // the message is out: the roll log follows whatever happens to the bookkeeping
-    const rolls = rollLines.length ? await postRolls(url.split('?')[0] + '?wait=true', iso, rollHead, rollLines) : ' (no rolls that day).';
+    // the message is out: the logs follow whatever happens to the bookkeeping
+    const chat = chatLines.length ? await postLog(hook, chatHead, chatLines, { one: 'chat message', many: 'chat messages', name: `chat-${iso}.txt`, max: 10 }) : 'no chat that day';
+    const rolls = rollLines.length ? await postLog(hook, rollHead, rollLines, { one: 'roll', many: 'rolls', name: `rolls-${iso}.txt`, max: 4 }) : 'no rolls that day';
     await saveDay(iso, d => { d.end = { ...(d.end || {}), posted: Date.now() }; }, 'Posted the day end to Discord').catch(err => console.error('discord bookkeeping', err));
-    return `Posted the day-end message to Discord${rolls}`;
+    return `Posted the day-end message to Discord: ${chat}; ${rolls}.`;
   }
 
-  async function postRolls(url, iso, head, lines) {
-    const send = body => fetch(url, body instanceof FormData ? { method: 'POST', body }
-      : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  /** One webhook call. Waits and tries again (up to 3 times) when Discord says it's being sent too much. */
+  async function sendDiscord(url, body) {
+    const opts = () => body instanceof FormData ? { method: 'POST', body }
+      : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
+    for (let i = 0; ; i++) {
+      const r = await fetch(url, opts());
+      if (r.status !== 429 || i >= 3) return r;
+      const wait = Number((await r.json().catch(() => ({}))).retry_after) || Number(r.headers.get('Retry-After')) || 1;
+      await new Promise(res => setTimeout(res, Math.min(10, Math.max(0.5, wait)) * 1000 + 100));
+    }
+  }
+
+  /** Posts a log (chat or rolls) under its header. Returns how it went, for the result line. */
+  async function postLog(url, head, lines, { one, many, name, max }) {
+    const count = `${lines.length} ${lines.length === 1 ? one : many}`;
     try {
       const chunks = D.chunkLines(head, lines);
-      if (chunks.length <= 4) {
+      if (chunks.length <= max) {
         for (const c of chunks) {
-          const r = await send({ content: c, allowed_mentions: { parse: [] } });
-          if (!r.ok) return `, but the roll log stopped part-way (Discord answered ${r.status}).`;
+          const r = await sendDiscord(url, { content: c, allowed_mentions: { parse: [] } });
+          if (!r.ok) return `the ${one} log stopped part-way (Discord answered ${r.status})`;
         }
-        return `, with ${lines.length} roll${lines.length === 1 ? '' : 's'}.`;
+        return count;
       }
       const fd = new FormData();
-      fd.append('payload_json', JSON.stringify({ content: `${head}: too many for messages, so the full log is attached.`, allowed_mentions: { parse: [] } }));
-      fd.append('files[0]', new Blob([lines.join('\n').replace(/\*\*|~~|`|\\/g, '')], { type: 'text/plain' }), `rolls-${iso}.txt`);
-      const r = await send(fd);
-      return r.ok ? `, with ${lines.length} rolls attached as a file.` : `, but not the roll log (Discord answered ${r.status}).`;
+      fd.append('payload_json', JSON.stringify({ content: `${head}: too long for messages, so the full log is attached.`, allowed_mentions: { parse: [] } }));
+      fd.append('files[0]', new Blob([lines.join('\n').replace(/\*\*|~~|`|\\/g, '')], { type: 'text/plain' }), name);
+      const r = await sendDiscord(url, fd);
+      return r.ok ? `${count} attached as a file` : `not the ${one} log (Discord answered ${r.status})`;
     } catch {
-      return ', but the roll log may not have posted. Check the channel.';
+      return `the ${one} log may not have posted (check the channel)`;
     }
   }
 
@@ -833,7 +888,8 @@ export function mount(root, ctx, param = '') {
   }
 
   // ---------------------------------------------------------------- daily recap (feature 22)
-  function recapDialog(iso) {
+  async function recapDialog(iso) {
+    await loadDay(iso);
     const saved = RC.recapNote(camp, iso);
     const fresh = RC.buildRecap(camp, iso, { weatherLine: T.weatherLine });
     const m = modal(RC.recapTitle(iso), `<form class="form recap-form">

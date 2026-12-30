@@ -59,7 +59,7 @@ export function avatar({ species, gender, label, bg, cls = '', upload = null }) 
     return up.data ? `${box}<img src="${up.data}" alt="" decoding="async"></span>` : `${box}<img data-upload="${esc(up.path)}" data-v="${esc(up.v)}" alt="" decoding="async"></span>`;
   }
   const f = spriteFile(species, gender);
-  if (!f) return `<span class="mono ${cls}" style="${style}">${initial}</span>`;
+  if (!f) return `<span class="mono ${cls}" style="${esc(style)}">${initial}</span>`;
   const box = `<span class="mono has-sprite ${cls}" data-bg="${esc(bg)}" data-initial="${initial}">`;
   if (!spritesFromBucket) {
     return `${box}<img src="assets/sprites/${f}.webp?v=${esc(SPRITES[f])}" alt="" loading="lazy" decoding="async"></span>`;
@@ -184,9 +184,21 @@ function fill(img) {
   (f ? spriteObjectUrl(f) : uploadObjectUrl(up, img.dataset.v || '')).then(url => { img.src = url; }, err => { console.warn('sprite', f || up, err?.code || err); toInitial(img); });
 }
 
+// A sprite is fetched only once it's on screen or about to be (300px off), so a long list such as
+// the sticker picker downloads what's looked at, not every sprite in it. Without
+// IntersectionObserver (very old browsers) every one is fetched at once, as before.
+const near = 'IntersectionObserver' in self ? new IntersectionObserver(seen => {
+  for (const e of seen) if (e.isIntersecting) { near.unobserve(e.target); fill(e.target); }
+}, { rootMargin: '300px' }) : null;
+const forget = root => {
+  if (root.matches?.('img[data-sprite], img[data-upload]')) near.unobserve(root);
+  root.querySelectorAll?.('img[data-sprite], img[data-upload]').forEach(i => near.unobserve(i));
+};
+const queue = img => { if (img.dataset.filling) return; if (near) near.observe(img); else fill(img); };
+
 function fillAll(root) {
-  if (root.matches?.('img[data-sprite], img[data-upload]')) fill(root);
-  root.querySelectorAll?.('img[data-sprite], img[data-upload]').forEach(fill);
+  if (root.matches?.('img[data-sprite], img[data-upload]')) queue(root);
+  root.querySelectorAll?.('img[data-sprite], img[data-upload]').forEach(queue);
 }
 
 // Views put avatars on the page as HTML text, so this watches the page for new ones.
@@ -194,7 +206,11 @@ if (spritesFromBucket) {
   const start = () => {
     fillAll(document.body);
     new MutationObserver(changes => {
-      for (const c of changes) for (const n of c.addedNodes) if (n.nodeType === 1) fillAll(n);
+      for (const c of changes) {
+        for (const n of c.addedNodes) if (n.nodeType === 1) fillAll(n);
+        // a redrawn list drops its old images: stop watching them
+        if (near) for (const n of c.removedNodes) if (n.nodeType === 1) forget(n);
+      }
     }).observe(document.body, { childList: true, subtree: true });
   };
   if (document.body) start(); else document.addEventListener('DOMContentLoaded', start);

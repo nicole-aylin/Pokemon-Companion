@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Housekeeping tests</title>
+<style>body{font:14px system-ui;padding:1rem} .ok{color:#2f7a3d} .bad{color:#a3302a;font-weight:700}</style></head>
+<body><h1>Housekeeping tests</h1><p>Old chat and rolls already on Discord, and finished battles shrunk to a line, against a fake backend.</p>
+<ol id="out"></ol><p id="sum"></p>
+<script type="module">
+import * as St from '../js/store.js';
+import * as H from '../js/housekeeping.js';
+const out = document.getElementById('out');
+let pass = 0, fail = 0;
+const open = [];
+const t = async (name, fn) => {
+  try { await fn(); pass++; out.insertAdjacentHTML('beforeend', `<li class="ok">${name}</li>`); }
+  catch (e) { fail++; out.insertAdjacentHTML('beforeend', `<li class="bad">${name}: ${e.message}</li>`); }
+  open.splice(0).forEach(c => c.close());
+};
+const eq = (a, b, m = '') => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${m} expected ${JSON.stringify(b)}, got ${JSON.stringify(a)}`); };
+const OWNER = 'gm@x', PLAYER = 'pat@x', DAY = 864e5, now = Date.now();
+
+/** A backend over plain objects: { coll: { id: doc } }. Capped collections load their newest n. */
+function backend(email, store) {
+  const sorted = c => Object.values(store[c] || {}).sort((a, b) => (b.updated || 0) - (a.updated || 0));
+  return {
+    me: { email, name: email.split('@')[0] },
+    set: async (cid, c, id, doc) => { (store[c] ||= {})[id] = structuredClone(doc); },
+    remove: async (cid, c, id) => { delete store[c]?.[id]; },
+    removeMany: async (cid, c, ids) => { for (const id of ids) delete store[c]?.[id]; },
+    setMany: async () => {},
+    watch: (cid, c, cb) => { cb(new Map(sorted(c).map(v => [v.id, v]))); return () => {}; },
+    watchLatest: (cid, c, n, cb) => { cb(new Map(sorted(c).slice(0, n).map(v => [v.id, v]))); return () => {}; },
+    fetchOlder: async (cid, c, before, n) => new Map(sorted(c).filter(v => (v.updated || 0) < before).slice(0, n).map(v => [v.id, v])),
+  };
+}
+const camp = (email, store) => { const c = new St.Campaign(backend(email, store), { id: 'c1', ownerEmail: OWNER, members: [PLAYER], config: {} }).open(); open.push(c); return c; };
+const msg = (id, gameDate, daysAgo, extra = {}) => ({ id, gameDate, text: id, at: now - daysAgo * DAY, updated: now - daysAgo * DAY, ...extra });
+
+await t('chat and rolls: old ones from days posted to Discord go; recent ones, unposted days and whispers stay', async () => {
+  const store = {
+    days: { '2026-01-01': { id: '2026-01-01', date: '2026-01-01', end: { posted: 1 } }, '2026-01-02': { id: '2026-01-02', date: '2026-01-02', end: {} } },
+    chat: {
+      a: msg('a', '2026-01-01', 40), b: msg('b', '2026-01-02', 40), c: msg('c', '2026-01-01', 10),
+      ...Object.fromEntries(Array.from({ length: 500 }, (_, i) => [`x${i}`, msg(`x${i}`, '2026-01-01', 31 + i / 100)])),
+    },
+    rolls: { r1: msg('r1', '2026-01-01', 45), r2: msg('r2', '2026-01-02', 45) },
+    'whispers_pat@x': { w: msg('w', '2026-01-01', 60, { _chat: true }) },
+  };
+  const out = await H.tidy(camp(OWNER, store));
+  eq(Object.keys(store.chat).sort(), ['b', 'c'], 'never-loaded old ones go too');
+  eq(Object.keys(store.rolls), ['r2']);
+  eq(Object.keys(store['whispers_pat@x']), ['w']);
+  eq([out.chat, out.rolls], [501, 1]);
+});
+
+await t('nothing posted to Discord: nothing goes', async () => {
+  const store = { days: {}, chat: { a: msg('a', '2026-01-01', 90) }, rolls: { r: msg('r', '2026-01-01', 90) } };
+  eq(await H.tidy(camp(OWNER, store)), { chat: 0, rolls: 0, battles: 0 });
+  eq([Object.keys(store.chat), Object.keys(store.rolls)], [['a'], ['r']]);
+});
+
+await t("only the owner's device tidies", async () => {
+  const store = { days: { d: { id: 'd', date: '2026-01-01', end: { posted: 1 } } }, chat: { a: msg('a', '2026-01-01', 90) } };
+  eq(await H.tidy(camp(PLAYER, store)), { chat: 0, rolls: 0, battles: 0 });
+  eq(Object.keys(store.chat), ['a']);
+});
+
+await t('battles: ended over a week ago with the EXP paid become one line; others stay whole', async () => {
+  const combatants = [{ name: 'Rowan', side: 'party', kind: 'trainer' }, { name: 'Pip', side: 'party' }, { name: 'Absol', side: 'enemy' }];
+  const battle = (id, extra) => ({ id, title: `Battle ${id}`, gameDate: '2026-01-01', at: now - 20 * DAY, round: 3, combatants, log: ['a', 'b'], status: 'done',
+    endedAt: now - 8 * DAY, result: { outcome: 'won', label: 'The party won', awards: [{ done: true }] }, ...extra });
+  const store = { days: {}, battles: {
+    old: battle('old'),
+    recent: battle('recent', { endedAt: now - 2 * DAY }),
+    owed: battle('owed', { result: { outcome: 'won', label: 'The party won', awards: [{ done: false }] } }),
+    live: battle('live', { status: 'active' }),
+  } };
+  const c = camp(OWNER, store);
+  eq((await H.tidy(c)).battles, 1);
+  const s = store.battles.old;
+  eq([s.slim, s.summary, s.combatants, 'log' in s, s.title, s.result.label, s.gameDate],
+    [true, 'The party won. Rowan, Pip against Absol, 3 rounds.', [], false, 'Battle old', 'The party won', '2026-01-01']);
+  eq(['recent', 'owed', 'live'].map(id => !!store.battles[id].slim), [false, false, false]);
+  eq(c.all('history').length, 0, 'no history entry');
+  eq((await H.tidy(c)).battles, 0, 'once only');
+});
+
+document.getElementById('sum').textContent = `${pass} passed, ${fail} failed`;
+</script></body></html>

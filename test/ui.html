@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>UI helper tests</title>
+<style>body{font:14px system-ui;padding:1rem} .ok{color:#2f7a3d} .bad{color:#a3302a;font-weight:700} .toast{display:none}</style></head>
+<body><h1>UI helper tests</h1><p>Escaping, the two Markdown renderers, dialogs and toasts.</p><ol id="out"></ol><p id="sum"></p>
+<script type="module">
+import * as U from '../js/ui.js';
+const out = document.getElementById('out');
+let pass = 0, fail = 0;
+const t = async (name, fn) => {
+  try { await fn(); pass++; out.insertAdjacentHTML('beforeend', `<li class="ok">${name}</li>`); }
+  catch (e) { fail++; out.insertAdjacentHTML('beforeend', `<li class="bad">${U.esc(name)}: ${U.esc(e.message)}</li>`); }
+  document.querySelectorAll('.modal-wrap').forEach(m => m.remove());
+};
+const eq = (a, b, m = '') => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${m} expected ${JSON.stringify(b)}, got ${JSON.stringify(a)}`); };
+/** Renders HTML into a detached element, to look at what a browser would make of it. */
+const dom = html => { const d = document.createElement('div'); d.innerHTML = html; return d; };
+const ATTACKS = ['<img src=x onerror=alert(1)>', '"><script>alert(1)<\/script>', "' onmouseover='x", '<a href="javascript:alert(1)">x</a>'];
+
+await t('esc: the five HTML characters, and null and numbers', () => {
+  eq(U.esc(`<a href="x" title='y'>&</a>`), '&lt;a href=&quot;x&quot; title=&#39;y&#39;&gt;&amp;&lt;/a&gt;');
+  eq([U.esc(null), U.esc(undefined), U.esc(0), U.esc(5)], ['', '', '0', '5']);
+});
+
+await t('md: bold, italic, code and line breaks', () => {
+  eq(U.md('**Burn** and *poison*\n`d8!`'), '<strong>Burn</strong> and <em>poison</em><br><code>d8!</code>');
+  eq(U.md('2 * 3 = 6'), '2 * 3 = 6', 'a lone asterisk');
+});
+
+await t('md never lets markup through', () => {
+  for (const a of ATTACKS) {
+    const d = dom(U.md(`**${a}** *${a}* \`${a}\``));
+    eq([d.querySelector('img, script, a, [onerror], [onmouseover]'), d.textContent.includes(a)], [null, true], a);
+  }
+});
+
+await t('mdBlock: headings start at h3, with paragraphs, rules and quotes', () => {
+  eq(U.mdBlock('# Day one\n## Morning\n### Noon'), '<h3>Day one</h3><h4>Morning</h4><h5>Noon</h5>');
+  eq(U.mdBlock('one\ntwo\n\nthree'), '<p>one<br>two</p><p>three</p>');
+  eq(U.mdBlock('a\n---\nb'), '<p>a</p><hr><p>b</p>');
+  eq(U.mdBlock('> said\n> twice\nafter'), '<blockquote>said<br>twice</blockquote><p>after</p>');
+});
+
+await t('mdBlock: lists, and a change of list kind starts a new list', () => {
+  eq(U.mdBlock('- a\n* b\n1. c\n2) d'), '<ul><li>a</li><li>b</li></ul><ol><li>c</li><li>d</li></ol>');
+  eq(U.mdBlock('intro\n- a\n\nend'), '<p>intro</p><ul><li>a</li></ul><p>end</p>');
+});
+
+await t('mdBlock: only http(s) links, opened safely', () => {
+  const d = dom(U.mdBlock('[wiki](https://example.com/a?b=1) [bad](javascript:alert(1)) [file](file:///c:/x)'));
+  const links = [...d.querySelectorAll('a')];
+  eq(links.map(a => [a.getAttribute('href'), a.target, a.rel]), [['https://example.com/a?b=1', '_blank', 'noopener noreferrer']]);
+  eq(d.textContent.includes('[bad](javascript:alert(1))'), true, 'left as text');
+});
+
+await t('mdBlock never lets markup through, in any block', () => {
+  for (const a of ATTACKS) {
+    for (const wrap of [s => `# ${s}`, s => `- ${s}`, s => `> ${s}`, s => s, s => `[${s}](https://x.com)`, s => `[x](https://x.com/${s})`]) {
+      const d = dom(U.mdBlock(wrap(a)));
+      eq(d.querySelector('img, script, [onerror], [onmouseover], a[href^="javascript"]'), null, wrap(a));
+    }
+  }
+});
+
+await t('when: just the time today, the date and time before', () => {
+  const now = Date.now();
+  eq(/\d/.test(U.when(now)) && !U.when(now).includes(','), true, U.when(now));
+  eq(U.when(new Date(2020, 0, 5, 9, 30).getTime()).includes(','), true);
+});
+
+await t('slug', () => {
+  eq(U.slug('My Campaign: 2026!'), 'my-campaign-2026');
+  eq([U.slug(''), U.slug('!!!'), U.slug(null)], ['campaign', 'campaign', 'campaign']);
+});
+
+await t('a toast replaces the last one and is read out', () => {
+  U.toast('one'); U.toast('two', { error: true });
+  const ts = document.querySelectorAll('.toast');
+  eq([ts.length, ts[0].textContent, ts[0].classList.contains('neg'), ts[0].getAttribute('role')], [1, 'two', true, 'status']);
+});
+
+await t('a dialog: escaped title, focus on the first field, closed by ×, Escape or a click outside', () => {
+  let closed = 0;
+  const m = U.modal('<b>Hi</b>', '<input id="f1"><button>Go</button>', { onClose: () => closed++ });
+  eq([m.el.querySelector('h2').textContent, m.el.querySelector('h2 b'), document.activeElement.id], ['<b>Hi</b>', null, 'f1']);
+  m.el.querySelector('.modal').click();
+  eq(document.body.contains(m.el), true, 'a click inside keeps it');
+  m.el.querySelector('.close').click();
+  eq([document.body.contains(m.el), closed], [false, 1]);
+  const m2 = U.modal('x', '<p>x</p>');
+  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+  eq(document.body.contains(m2.el), false);
+  const m3 = U.modal('x', '<p>x</p>');
+  m3.el.click();
+  eq(document.body.contains(m3.el), false, 'a click on the backdrop');
+});
+
+await t('confirmBox: true for the main button, false for the other or for closing', async () => {
+  const yes = U.confirmBox('Delete?', '<i>It goes</i>', { yes: 'Delete', danger: true });
+  const box = document.querySelector('.modal-wrap');
+  eq([box.querySelector('p').textContent, box.querySelector('.yes').className], ['<i>It goes</i>', 'yes danger']);
+  box.querySelector('.yes').click();
+  eq(await yes, true);
+  const no = U.confirmBox('x', 'y');
+  document.querySelector('.modal-wrap .no').click();
+  eq(await no, false);
+  const shut = U.confirmBox('x', 'y');
+  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+  eq(await shut, false);
+});
+
+document.getElementById('sum').textContent = `${pass} passed, ${fail} failed`;
+</script></body></html>

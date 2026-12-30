@@ -33,6 +33,7 @@ import * as chatView from './views/chat.js';
 import { settleMine } from './trades.js';
 import { secureLists } from './region.js';
 import { toast, modal } from './ui.js';
+import { tidy } from './housekeeping.js';
 
 // Five tabs, in this order: Team, Battle, Calendar, World (with Shopping), Campaigns. Every other screen
 // belongs to one of them (navAs). A tab with `sections` shows them as tabs along the top of each of
@@ -126,7 +127,7 @@ function openCampaign(id, { quiet = false, view = 'team' } = {}) {
   ctx.campaign.onChange(coll => {
     safeUpdate(mounted, coll); safeUpdate(popup, coll);
     if (coll === 'meta') refreshSections();
-    if (coll === 'chat' || coll.startsWith('private_')) renderHeader();   // the Chat button's unread count
+    if (coll === 'chat' || coll.startsWith('private_') || coll.startsWith('whispers_')) renderHeader();   // the Chat button's unread count
   });
   // finish my part of any accepted trade (moving my Pokemon), whichever screen is open
   const camp = ctx.campaign;
@@ -134,6 +135,8 @@ function openCampaign(id, { quiet = false, view = 'team' } = {}) {
     const settle = () => { if (ctx.campaign === camp) settleMine(camp).catch(e => console.error('trade', e)); };
     settle();
     camp.onChange(coll => { if (coll === 'trades') settle(); });
+    // old chat and rolls already on Discord, and finished battles, are tidied on the owner's device
+    if (camp.isOwner) setTimeout(() => { if (ctx.campaign === camp) tidy(camp).catch(e => console.error('housekeeping', e)); }, 4000);
     // wild Pokemon lists are the GM's: move any still on players' records into gm_lists
     if (camp.isOwner) {
       let busy = false, again = false, t;

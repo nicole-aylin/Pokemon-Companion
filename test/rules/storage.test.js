@@ -17,6 +17,9 @@ const BYTES = new Uint8Array([82, 73, 70, 70]);   // the content doesn't matter 
 const GM = 'gm@tasmere.test', P1 = 'p1@tasmere.test', NOPASS = 'nopass@tasmere.test', OUT = 'out@tasmere.test',
   LEFT = 'left@tasmere.test', UNV = 'unv@tasmere.test';
 const CID = 'camp1';
+// trainer sprites (uploaded by a trainer's player): trainers/<campaign>/<trainer>/sprite.webp
+const trainerSprite = (tid, cid = CID) => `trainers/${cid}/${tid}/sprite.webp`;
+const WEBP = { contentType: 'image/webp' };
 
 let env;
 before(async () => {
@@ -30,6 +33,8 @@ before(async () => {
   await env.withSecurityRulesDisabled(async ctx => {
     await ctx.storage().ref(SPRITE).put(BYTES, { contentType: 'image/webp' });
     await ctx.storage().ref('other/secret.txt').put(BYTES);
+    await ctx.storage().ref(trainerSprite('t1')).put(BYTES, WEBP);
+    await ctx.storage().ref(`trainers/${CID}/t1/notes.txt`).put(BYTES);
   });
 });
 after(async () => { await env?.cleanup(); });
@@ -40,6 +45,13 @@ beforeEach(async () => {
     const db = ctx.firestore();
     await setDoc(doc(db, 'campaigns', CID), { name: 'Test', ownerEmail: GM, members: [GM, P1, NOPASS, UNV], formerMembers: [LEFT] });
     for (const email of [GM, P1, OUT, LEFT, UNV]) await setDoc(doc(db, 'players', email), { cid: CID, at: 1 });
+    // trainer sheets as backend.js saves them, with `owner` copied out: t1 is P1's, t2 is NOPASS's,
+    // t3 has no owner. camp2 is a campaign P1 isn't in, with a trainer OUT plays.
+    await setDoc(doc(db, 'campaigns', CID, 'trainers', 't1'), { json: '{}', by: P1, owner: P1 });
+    await setDoc(doc(db, 'campaigns', CID, 'trainers', 't2'), { json: '{}', by: NOPASS, owner: NOPASS });
+    await setDoc(doc(db, 'campaigns', CID, 'trainers', 't3'), { json: '{}', by: GM });
+    await setDoc(doc(db, 'campaigns', 'camp2'), { name: 'Other', ownerEmail: OUT, members: [OUT] });
+    await setDoc(doc(db, 'campaigns', 'camp2', 'trainers', 'o1'), { json: '{}', by: OUT, owner: OUT });
   });
 });
 
@@ -95,4 +107,69 @@ test('everything outside sprites/ is closed, and so are folders inside it', asyn
   await assertFails(s.ref('other/secret.txt').getMetadata());
   await assertFails(s.ref('sprites/nested/x.webp').getMetadata());
   await assertFails(s.ref('other/upload.txt').put(BYTES));
+});
+
+// ------------------------------------------------------------------ trainer sprites (uploads)
+test("a campaign's members can read its trainers' sprites, with or without a sprite pass", async () => {
+  await assertSucceeds(as(P1).ref(trainerSprite('t1')).getMetadata());
+  await assertSucceeds(as(NOPASS).ref(trainerSprite('t1')).getMetadata());   // no pass needed here
+  await assertSucceeds(as(GM).ref(trainerSprite('t1')).getMetadata());
+});
+
+test("outsiders, former members, unverified emails and signed-out people can't read trainer sprites", async () => {
+  await assertFails(as(OUT).ref(trainerSprite('t1')).getMetadata());          // a pass naming the campaign doesn't help
+  await assertFails(as(LEFT).ref(trainerSprite('t1')).getMetadata());
+  await assertFails(as(UNV, false).ref(trainerSprite('t1')).getMetadata());
+  await assertFails(env.unauthenticatedContext().storage().ref(trainerSprite('t1')).getMetadata());
+});
+
+test("a trainer's player uploads, replaces and removes their trainer's sprite", async () => {
+  const s = as(P1);
+  await assertSucceeds(s.ref(trainerSprite('t1')).put(BYTES, WEBP));
+  await assertSucceeds(s.ref(trainerSprite('t1')).put(BYTES, WEBP));          // a new picture
+  await assertSucceeds(s.ref(trainerSprite('t1')).delete());
+  await env.withSecurityRulesDisabled(ctx => ctx.storage().ref(trainerSprite('t1')).put(BYTES, WEBP));
+});
+
+test("the campaign owner can upload or remove any trainer's sprite, even one with no owner", async () => {
+  await assertSucceeds(as(GM).ref(trainerSprite('t2')).put(BYTES, WEBP));
+  await assertSucceeds(as(GM).ref(trainerSprite('t3')).put(BYTES, WEBP));
+  await assertSucceeds(as(GM).ref(trainerSprite('t2')).delete());
+});
+
+test("a player can't upload or remove another player's trainer sprite", async () => {
+  await assertFails(as(NOPASS).ref(trainerSprite('t1')).put(BYTES, WEBP));
+  await assertFails(as(NOPASS).ref(trainerSprite('t1')).delete());
+  await assertFails(as(P1).ref(trainerSprite('t2')).put(BYTES, WEBP));
+  await assertFails(as(P1).ref(trainerSprite('t3')).put(BYTES, WEBP), 'a trainer with no owner is the GM\'s');
+  await assertFails(as(P1).ref(trainerSprite('nobody')).put(BYTES, WEBP), 'no such trainer');
+});
+
+test("nobody uploads to a campaign they're not in, even for a trainer they play there", async () => {
+  await assertFails(as(P1).ref(trainerSprite('o1', 'camp2')).put(BYTES, WEBP));
+  await assertFails(as(OUT).ref(trainerSprite('t1')).put(BYTES, WEBP));
+  await assertSucceeds(as(OUT).ref(trainerSprite('o1', 'camp2')).put(BYTES, WEBP));
+  // someone who left keeps their trainer sheet, but not their upload rights
+  await env.withSecurityRulesDisabled(ctx => setDoc(doc(ctx.firestore(), 'campaigns', CID, 'trainers', 'tl'), { json: '{}', by: LEFT, owner: LEFT }));
+  await assertFails(as(LEFT).ref(trainerSprite('tl')).put(BYTES, WEBP));
+  await assertFails(as(UNV, false).ref(trainerSprite('t1')).put(BYTES, WEBP));
+});
+
+test('an upload must be a WebP of at most 100 KB', async () => {
+  const s = as(P1);
+  await assertSucceeds(s.ref(trainerSprite('t1')).put(new Uint8Array(100 * 1024), WEBP));
+  await assertFails(s.ref(trainerSprite('t1')).put(new Uint8Array(100 * 1024 + 1), WEBP));
+  await assertFails(s.ref(trainerSprite('t1')).put(BYTES, { contentType: 'image/png' }));
+  await assertFails(s.ref(trainerSprite('t1')).put(BYTES, { contentType: 'image/svg+xml' }));
+  await assertFails(s.ref(trainerSprite('t1')).put(BYTES, { contentType: 'text/html' }));
+  await assertFails(s.ref(trainerSprite('t1')).put(BYTES));                    // no type given
+});
+
+test("only sprite.webp: no other file in a trainer's folder, and no deeper folders", async () => {
+  const s = as(P1);
+  await assertFails(s.ref(`trainers/${CID}/t1/other.webp`).put(BYTES, WEBP));
+  await assertFails(s.ref(`trainers/${CID}/t1/notes.txt`).getMetadata());
+  await assertFails(as(GM).ref(`trainers/${CID}/t1/notes.txt`).getMetadata());
+  await assertFails(s.ref(`trainers/${CID}/t1/x/sprite.webp`).put(BYTES, WEBP));
+  await assertFails(s.ref(`trainers/${CID}/sprite.webp`).put(BYTES, WEBP));
 });

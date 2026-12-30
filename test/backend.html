@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Backend tests</title>
+<style>body{font:14px system-ui;padding:1rem} .ok{color:#2f7a3d} .bad{color:#a3302a;font-weight:700}</style></head>
+<body><h1>Backend tests</h1>
+<p>Cleaning incoming documents, and the this-browser-only storage. Runs in <code>?local</code> mode with a throwaway campaign,
+and puts this browser's saved app data back as it was when it finishes.</p>
+<ol id="out"></ol><p id="sum"></p>
+<script type="module">
+if (!new URLSearchParams(location.search).has('local')) location.replace(`${location.pathname}?local`);
+const B = await import('../js/backend.js');
+const out = document.getElementById('out');
+let pass = 0, fail = 0;
+const t = async (name, fn) => { try { await fn(); pass++; out.insertAdjacentHTML('beforeend', `<li class="ok">${name}</li>`); }
+  catch (e) { fail++; out.insertAdjacentHTML('beforeend', `<li class="bad">${name}: ${e.message}</li>`); } };
+const eq = (a, b, m = '') => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${m} expected ${JSON.stringify(b)}, got ${JSON.stringify(a)}`); };
+const throws = async (fn, re) => { try { await fn(); } catch (e) { if (re.test(e.message)) return; throw new Error(`wrong error: ${e.message}`); } throw new Error('did not throw'); };
+
+// what this browser had saved, to put back afterwards
+const saved = Object.fromEntries(Object.keys(localStorage).filter(k => k.startsWith('utt:')).map(k => [k, localStorage.getItem(k)]));
+const restore = () => {
+  for (const k of Object.keys(localStorage)) if (k.startsWith('utt:') && !(k in saved)) localStorage.removeItem(k);
+  for (const [k, v] of Object.entries(saved)) localStorage.setItem(k, v);
+};
+
+await t('?local runs this-browser-only mode', () => eq(B.firebaseEnabled, false));
+
+await t('ids are unique and sort by time', () => {
+  const ids = Array.from({ length: 200 }, B.newId);
+  eq(new Set(ids).size, 200);
+  eq(/^[a-z0-9]{10,}$/.test(ids[0]), true);
+});
+
+await t('tidy: number and die fields lose anything that could start HTML; text fields keep it', () => {
+  const v = B.tidy({ name: '<b>Ash</b>', health: '12<img src=x>', level: '3"', stats: { PHY: 'd8', CHA: '<script>', EDU: 'd100' },
+    nested: [{ qty: "2'&" }], notes: 'a < b' });
+  eq(v, { name: '<b>Ash</b>', health: '12img src=x', level: '3', stats: { PHY: 'd8', CHA: '', EDU: '' }, nested: [{ qty: '2' }], notes: 'a < b' });
+  eq([B.tidy(5, 'health'), B.tidy(null, 'health'), B.tidy(true)], [5, null, true], 'non-strings are left alone');
+});
+
+await t('tidyDoc: a damaged character sheet is reshaped so the Team screen can still draw it', () => {
+  const p = B.tidyDoc('pokemon', { species: 25, nickname: null, moves: 'Tackle', types: { a: 1 }, base: [], companion: 'x', health: '5' });
+  eq(p, { species: '25', nickname: '', moves: [], types: [], base: {}, companion: {}, health: '5' });
+  eq(B.tidyDoc('trainers', { name: 'Ash', stats: null, skills: [], badges: 3 }), { name: 'Ash', stats: {}, skills: {}, badges: [] });
+  eq(B.tidyDoc('notes', { moves: 'Tackle' }), { moves: 'Tackle' }, 'only sheets are reshaped');
+  eq(B.tidyDoc('pokemon', { name: 'x' }), { name: 'x' }, 'missing fields are not added');
+  // an Egg's status is a word, not a list of conditions (every Egg used to vanish from its list)
+  eq(B.tidyDoc('eggs', { species: 'Eevee', status: 'egg' }).status, 'egg');
+  eq(B.tidyDoc('eggs', { species: 'Eevee', status: 'hatched' }).status, 'hatched');
+  eq(B.tidyDoc('eggs', { species: 'Eevee', status: ['x'] }).status, 'egg', 'a damaged Egg status');
+  eq(B.tidyDoc('pokemon', { status: 'Burned' }).status, [], "a Pokemon's status is still a list");
+});
+
+const be = await B.connect();
+const cid = await be.createCampaign({ name: 'Backend test (deleted when the test ends)', ownerEmail: be.me.email, members: [be.me.email] });
+
+await t('local mode: you are the only person', async () => {
+  eq([be.kind, be.me.email], ['local', 'you@this-browser']);
+  await throws(() => be.joinCampaign('x', 'y'), /Invite links work once Firebase is set up/);
+});
+
+await t('campaigns: created, listed, updated, watched', async () => {
+  const seen = [];
+  const off = be.watchCampaigns(list => seen.push(list.find(c => c.id === cid)?.name));
+  await be.updateCampaign(cid, { name: 'Renamed' });
+  await be.updateCampaign('no-such-campaign', { name: 'x' });
+  off();
+  eq(seen.slice(-2), ['Backend test (deleted when the test ends)', 'Renamed']);
+});
+
+await t('documents: set, watched (cleaned), removed', async () => {
+  const maps = [];
+  const off = be.watch(cid, 'trainers', m => maps.push(m));
+  await be.set(cid, 'trainers', 't1', { name: 'Ash', health: '9<b>', stats: { PHY: 'd8' } });
+  await be.setMany(cid, 'trainers', [{ id: 't2', name: 'Misty' }, { id: 't3', name: 'Brock' }]);
+  eq(maps.at(-1).get('t1').health, '9b', 'cleaned on the way in');
+  eq([...maps.at(-1).keys()].sort(), ['t1', 't2', 't3']);
+  await be.remove(cid, 'trainers', 't2');
+  eq([...maps.at(-1).keys()].sort(), ['t1', 't3']);
+  off();
+  await be.set(cid, 'trainers', 't4', { name: 'later' });
+  eq(maps.at(-1).has('t4'), false, 'stopped watching');
+});
+
+await t('the newest few, and older ones on asking', async () => {
+  await be.setMany(cid, 'chat', Array.from({ length: 5 }, (_, i) => ({ id: `m${i}`, text: `${i}`, updated: 1000 + i })));
+  let latest;
+  const off = be.watchLatest(cid, 'chat', 2, m => (latest = m));
+  eq([...latest.keys()], ['m4', 'm3']);
+  eq([...(await be.fetchOlder(cid, 'chat', 1003, 2)).keys()], ['m2', 'm1']);
+  off();
+});
+
+await t('a roll saved with only `at` still sorts, and new saves get `updated`', async () => {
+  await be.setMany(cid, 'rolls', [{ id: 'r1', at: 50 }, { id: 'r2', at: 60 }]);
+  const kept = JSON.parse(localStorage.getItem(`utt:c:${cid}:rolls`));
+  eq(typeof kept.r1.updated, 'number', 'stamped on saving');
+  localStorage.setItem(`utt:c:${cid}:rolls`, JSON.stringify({ old: { id: 'old', at: 10 }, r2: { id: 'r2', at: 60 } }));   // as saved before
+  eq([...(await be.fetchOlder(cid, 'rolls', 60, 5)).keys()], ['old']);
+  localStorage.removeItem(`utt:c:${cid}:rolls`);
+});
+
+await t('deleting several documents at once', async () => {
+  await be.setMany(cid, 'history', [{ id: 'a' }, { id: 'b' }, { id: 'c' }]);
+  await be.removeMany(cid, 'history', ['a', 'c']);
+  eq(Object.keys(JSON.parse(localStorage.getItem(`utt:c:${cid}:history`))), ['b']);
+  localStorage.removeItem(`utt:c:${cid}:history`);
+});
+
+await t('the rules data goes to IndexedDB, not localStorage', async () => {
+  await be.set(cid, 'rules', 'manifest', { built: 'x' });
+  eq(localStorage.getItem(`utt:c:${cid}:rules`), null);
+  const m = await new Promise(resolve => { const off = be.watch(cid, 'rules', map => { if (map.size) { off?.(); resolve(map); } }); });
+  eq(m.get('manifest').built, 'x');
+});
+
+await t('deleting a campaign removes all its data', async () => {
+  await be.deleteCampaign(cid, ['trainers', 'chat', 'rules']);
+  eq(Object.keys(localStorage).filter(k => k.includes(cid)), []);
+  const list = await new Promise(resolve => be.watchCampaigns(resolve));
+  eq(list.some(c => c.id === cid), false);
+});
+
+restore();
+await t("this browser's saved app data is back as it was", () => {
+  const now = Object.fromEntries(Object.keys(localStorage).filter(k => k.startsWith('utt:')).map(k => [k, localStorage.getItem(k)]));
+  eq(Object.entries(now).sort(), Object.entries(saved).sort());
+});
+
+document.getElementById('sum').textContent = `${pass} passed, ${fail} failed`;
+</script></body></html>

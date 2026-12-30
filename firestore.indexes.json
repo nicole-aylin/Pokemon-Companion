@@ -1,0 +1,190 @@
+{
+  "indexes": [],
+  "fieldOverrides": [
+    {
+      "collectionGroup": "chat",
+      "fieldPath": "json",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "rolls",
+      "fieldPath": "json",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "history",
+      "fieldPath": "json",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "notes",
+      "fieldPath": "json",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "rules",
+      "fieldPath": "json",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "regions",
+      "fieldPath": "json",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "biomes",
+      "fieldPath": "json",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "locations",
+      "fieldPath": "json",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "swarms",
+      "fieldPath": "json",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "meta",
+      "fieldPath": "json",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "trainers",
+      "fieldPath": "json",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "pokemon",
+      "fieldPath": "json",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "ledger",
+      "fieldPath": "json",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "days",
+      "fieldPath": "json",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "activities",
+      "fieldPath": "json",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "marts",
+      "fieldPath": "json",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "stock",
+      "fieldPath": "json",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "trades",
+      "fieldPath": "json",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "threads",
+      "fieldPath": "json",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "npcs",
+      "fieldPath": "json",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "countdowns",
+      "fieldPath": "json",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "encounters",
+      "fieldPath": "json",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "rumors",
+      "fieldPath": "json",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "journeys",
+      "fieldPath": "json",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "battles",
+      "fieldPath": "json",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "contests",
+      "fieldPath": "json",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "eggs",
+      "fieldPath": "json",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "breeding",
+      "fieldPath": "json",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "gm_history",
+      "fieldPath": "json",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "gm_locations",
+      "fieldPath": "json",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "gm_notes",
+      "fieldPath": "json",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "gm_stock",
+      "fieldPath": "json",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "gm_threads",
+      "fieldPath": "json",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "gm_npcs",
+      "fieldPath": "json",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "gm_countdowns",
+      "fieldPath": "json",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "gm_lists",
+      "fieldPath": "json",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "gm_rumors",
+      "fieldPath": "json",
+      "indexes": []
+    }
+  ]
+}

@@ -2,21 +2,22 @@
 // a player and the owner, and the roll log's rolls between them. Opens from the header's Chat
 // button. On a wide screen it is a panel at the side that stays open between screens.
 //
-// chat/{id} or private_<player email>/{id} (a whisper, marked _chat)
+// chat/{id}, or whispers_<player email>/{id} for a whisper (older whispers: private_<player email>/{id}, marked _chat)
 //   { kind: 'ic'|'ooc', text, as: { kind: 'trainer'|'pokemon'|'npc'|'narrator'|'name', ref, name },
 //     emote (a /me action), to (whisper: the other person's email), sticker (a species name: the
 //     message is that Pokemon's sprite, and text is ''), by, byName, at, gameDate }
 //
 // The composer's ☺ button opens an emoji picker (emoji are plain text) and its Poke Ball button a
-// sticker picker: any species with a sprite, the speaker's own team first.
+// sticker picker: any species with a sprite, the speaker's own team first. Faces such as :D and
+// Discord-style codes such as :fire: turn into emoji as they're typed (emoji.js); Backspace straight
+// after puts back what was typed, and the emoji picker has a box to turn this off.
 //
 // Messages are append-only (firestore.rules): nobody edits one, and only the owner can delete one.
 import { esc, md, toast, confirmBox, when } from '../ui.js';
 import { parse, roll, formatExpr, DiceError } from '../dice.js';
 import { shortDate } from '../days.js';
-import { CHAT_LIMIT } from '../store.js';
 import { avatar, hasSprite } from '../sprites.js';
-import { EMOJI, recentEmoji, useEmoji } from '../emoji.js';
+import { EMOJI, recentEmoji, useEmoji, convertSpan, convertLast, codeOf } from '../emoji.js';
 import * as R from '../rules.js';
 
 const SEEN = cid => `utt:chat-seen:${cid}`;
@@ -36,8 +37,8 @@ export function mount(root, ctx) {
   const me = camp.me.email;
   const PREFS = `utt:chat-prefs:${camp.id}`;
   const saved = (() => { try { return JSON.parse(localStorage.getItem(PREFS) || '{}'); } catch { return {}; } })();
-  const state = { show: 'all', rolls: saved.rolls ?? true, kind: saved.kind || 'ic', as: saved.as || '', to: '', older: true, loading: false, picker: null, emojiTab: recentEmoji().length ? 'Recent' : EMOJI[0][0], find: '' };
-  const savePrefs = () => localStorage.setItem(PREFS, JSON.stringify({ rolls: state.rolls, kind: state.kind, as: state.as }));
+  const state = { show: 'all', rolls: saved.rolls ?? true, faces: saved.faces ?? true, kind: saved.kind || 'ic', as: saved.as || '', to: '', loading: false, picker: null, emojiTab: recentEmoji().length ? 'Recent' : EMOJI[0][0], find: '' };
+  const savePrefs = () => localStorage.setItem(PREFS, JSON.stringify({ rolls: state.rolls, kind: state.kind, as: state.as, faces: state.faces }));
 
   // ---------------------------------------------------------------- who can speak, and to whom
   const playerName = email => {
@@ -122,6 +123,8 @@ export function mount(root, ctx) {
     return `<li class="ch-roll"><span class="ch-roll-pill"><span class="ch-die" aria-hidden="true">⚄</span><span><strong>${esc(String(r.byName || r.by || '').split(' ')[0])}</strong> rolled ${esc(r.expr || '')}${r.why ? ` · ${esc(r.why)}` : ''}</span><strong class="ch-total">${esc(r.result?.total ?? '')}</strong></span></li>`;
   }
 
+  /** The capped collections the feed is drawn from that may have older messages. */
+  const olderColls = () => ['chat', ...camp.whisperColls].filter(c => camp.hasOlder(c));
   function feedHtml() {
     const items = feedItems();
     let day = null;
@@ -133,7 +136,7 @@ export function mount(root, ctx) {
         && (a.gameDate || '') === (b.gameDate || '') && Math.abs(b.at - a.at) < GROUP_GAP;
       out.push(msgHtml(it.m, { first: !joins(items[i - 1], it), last: !joins(it, items[i + 1]) }));
     });
-    const older = state.older && camp.all('chat').length >= CHAT_LIMIT
+    const older = olderColls().length
       ? `<li class="ch-older"><button class="small-key load-older" ${state.loading ? 'disabled' : ''}>${state.loading ? 'Loading…' : 'Load older messages'}</button></li>` : '';
     return older + (out.join('') || `<li class="ch-empty muted">${state.show === 'all' ? 'No messages yet. Set the scene, or say hello out of character.' : 'Nothing here yet.'}</li>`);
   }
@@ -254,7 +257,7 @@ export function mount(root, ctx) {
   }
   function emojiGrid() {
     const list = state.emojiTab === 'Recent' ? recentEmoji() : (EMOJI.find(([n]) => n === state.emojiTab) || EMOJI[0])[1];
-    return `<div class="ch-grid emo">${list.map(e => `<button type="button" class="ch-emo" data-emoji="${esc(e)}" aria-label="${esc(e)}">${esc(e)}</button>`).join('')}</div>`;
+    return `<div class="ch-grid emo">${list.map(e => `<button type="button" class="ch-emo" data-emoji="${esc(e)}" aria-label="${esc(e)}"${codeOf(e) ? ` title=":${esc(codeOf(e))}:"` : ''}>${esc(e)}</button>`).join('')}</div>`;
   }
   function drawPicker() {
     const box = $('.ch-picker');
@@ -265,7 +268,8 @@ export function mount(root, ctx) {
       const tabs = [...(recentEmoji().length ? ['Recent'] : []), ...EMOJI.map(([n]) => n)];
       if (!tabs.includes(state.emojiTab)) state.emojiTab = tabs[0];
       box.innerHTML = `<div class="chips ch-pk-tabs" role="group" aria-label="Emoji groups">${tabs.map(t => `<button type="button" class="chip ${t === state.emojiTab ? 'on' : ''}" data-etab="${esc(t)}">${esc(t)}</button>`).join('')}</div>
-        <div class="ch-pk-body">${emojiGrid()}</div>`;
+        <div class="ch-pk-body">${emojiGrid()}</div>
+        <label class="check small ch-faces"><input type="checkbox" class="ch-faces-on" ${state.faces ? 'checked' : ''}> Turn faces like :D and codes like :fire: into emoji as I type</label>`;
     } else {
       const focused = document.activeElement?.matches?.('.ch-find');
       box.innerHTML = `<input type="search" class="ch-find" placeholder="Find a Pokemon…" aria-label="Find a Pokemon sticker" value="${esc(state.find)}">
@@ -286,7 +290,7 @@ export function mount(root, ctx) {
 
   async function send() {
     const input = $('.ch-input');
-    let text = input.value.trim();
+    let text = (state.faces ? convertLast(input.value.trimEnd(), at => kept.has(at)) : input.value).trim();
     if (!text) return;
     let kind = state.kind, emote = false;
     const cmd = text.match(/^\/(\w+)\s*([\s\S]*)$/);
@@ -312,7 +316,7 @@ export function mount(root, ctx) {
     const msg = message(kind, { text, emote });
     if (!msg) return;
     if (emote && msg.as?.kind === 'narrator') msg.emote = false;
-    input.value = ''; grow();
+    input.value = ''; grow(); lastConv = null; kept.clear();
     try { await camp.addChat(msg); }
     catch (e) { console.error(e); toast(`The message wasn't sent: ${e.message || e}`, { error: true }); input.value = text; }
   }
@@ -339,7 +343,12 @@ export function mount(root, ctx) {
       feed.innerHTML = ''; drawFeed(); feed.scrollTop = feed.scrollHeight;
     } else if (b.matches('.load-older')) {
       state.loading = true; drawFeed();
-      try { const n = await camp.loadOlder('chat'); if (!n) state.older = false; }
+      try {
+        for (const c of olderColls()) await camp.loadOlder(c);
+        // the rolls shown between them: back to the day the loaded chat now starts on
+        const first = camp.chatMessages()[0];
+        if (first?.gameDate) await camp.loadBackTo('rolls', first.gameDate, { max: 3 });
+      }
       catch (err) { console.error(err); toast(`Couldn't load older messages: ${err.message || err}`, { error: true }); }
       state.loading = false; drawFeed();
     } else if (b.matches('.ch-del')) {
@@ -358,11 +367,38 @@ export function mount(root, ctx) {
     t.style.height = `${Math.min(t.scrollHeight + 2, 140)}px`;
     t.style.overflowY = t.scrollHeight > 140 ? 'auto' : 'hidden';
   }
+  // faces and :codes: turning into emoji as they're typed. lastConv is the last one turned, so a
+  // Backspace straight after can put the text back; kept holds where that happened, so sending
+  // doesn't turn it again.
+  let lastConv = null;
+  const kept = new Set();
+  function convertInput(t, e) {
+    lastConv = null;
+    if (!state.faces || e.isComposing || !/^insert(Text|LineBreak)$/.test(e.inputType || '') || t.selectionStart !== t.selectionEnd) return;
+    const r = convertSpan(t.value, t.selectionStart - Math.max(1, e.data?.length || 0), t.selectionStart);
+    if (!r) return;
+    t.value = r.text;
+    t.setSelectionRange(r.caret, r.caret);
+    if (r.last) lastConv = { start: r.last.start, caret: r.caret, original: r.last.original, now: r.text.slice(r.last.start, r.caret) };
+  }
+  function undoConvert(t) {
+    const c = lastConv;
+    lastConv = null;
+    if (!c || t.selectionStart !== c.caret || t.selectionEnd !== c.caret || t.value.slice(c.start, c.caret) !== c.now) return false;
+    t.setRangeText(c.original, c.start, c.caret, 'end');
+    kept.add(c.start);
+    grow();
+    return true;
+  }
   root.addEventListener('input', e => {
-    if (e.target.matches('.ch-input')) grow();
+    if (e.target.matches('.ch-input')) { convertInput(e.target, e); if (!e.target.value) kept.clear(); grow(); }
     if (e.target.matches('.ch-find')) { state.find = e.target.value; root.querySelector('.ch-pk-body').innerHTML = stickerGrid(); }
   });
   root.addEventListener('keydown', e => {
+    if (e.target.matches('.ch-input') && e.key !== 'Shift') {
+      if (e.key === 'Backspace' && !e.ctrlKey && !e.altKey && !e.metaKey && undoConvert(e.target)) { e.preventDefault(); return; }
+      if (e.key !== 'Backspace') lastConv = e.key.length === 1 || e.key === 'Enter' ? lastConv : null;
+    }
     if (e.key === 'Escape' && state.picker) { e.preventDefault(); e.stopPropagation(); state.picker = null; drawPicker(); $('.ch-input')?.focus(); return; }
     if (e.target.matches('.ch-input') && e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
   });
@@ -372,6 +408,7 @@ export function mount(root, ctx) {
     else if (t.matches('.ch-as')) { state.as = t.value; savePrefs(); $('.ch-name').hidden = t.value !== 'name'; if (t.value === 'name') $('.ch-name').focus(); }
     else if (t.matches('.ch-to')) { state.to = t.value; t.classList.toggle('on', !!t.value); }
     else if (t.matches('.ch-rolls')) { state.rolls = t.checked; savePrefs(); drawFeed(); }
+    else if (t.matches('.ch-faces-on')) { state.faces = t.checked; savePrefs(); }
   });
 
   drawFeed();
@@ -380,7 +417,7 @@ export function mount(root, ctx) {
   setTimeout(() => $('.ch-input')?.focus(), 0);
   return {
     update(coll) {
-      if (coll === 'chat' || coll === 'rolls' || coll.startsWith('private_')) drawFeed();
+      if (coll === 'chat' || coll === 'rolls' || coll.startsWith('private_') || coll.startsWith('whispers_')) drawFeed();
       else if (['trainers', 'pokemon', 'npcs', 'gm_npcs', 'campaigns'].includes(coll)) { drawComposer(); if (state.picker === 'stickers') drawPicker(); }
       else if (coll === 'rules') { dex = null; if (state.picker === 'stickers') drawPicker(); }
     },

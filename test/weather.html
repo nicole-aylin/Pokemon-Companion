@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Weather tests</title>
+<style>body{font:14px system-ui;padding:1rem} .ok{color:#2f7a3d} .bad{color:#a3302a;font-weight:700}</style></head>
+<body><h1>Weather tests</h1><p>Where the party is, the climate there, and rolling the day's weather, against a fake campaign.</p>
+<ol id="out"></ol><p id="sum"></p>
+<script type="module">
+import * as W from '../js/weather.js';
+import * as T from '../js/travel.js';
+const out = document.getElementById('out');
+let pass = 0, fail = 0;
+const t = async (name, fn) => { try { await fn(); pass++; out.insertAdjacentHTML('beforeend', `<li class="ok">${name}</li>`); }
+  catch (e) { fail++; out.insertAdjacentHTML('beforeend', `<li class="bad">${name}: ${e.message}</li>`); } };
+const eq = (a, b, m = '') => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${m} expected ${JSON.stringify(b)}, got ${JSON.stringify(a)}`); };
+/** Runs fn with Math.random rolling these d6 faces. */
+async function withD6(faces, fn) {
+  const real = Math.random;
+  Math.random = () => (faces.shift() - 1) / 6 + 0.001;
+  try { return await fn(); } finally { Math.random = real; }
+}
+
+function fakeCamp(records = {}, { hemisphere } = {}) {
+  const store = {};
+  const coll = k => (store[k] ||= new Map());
+  for (const [k, list] of Object.entries(records)) for (const r of list) coll(k).set(r.id, structuredClone(r));
+  const camp = {
+    store, rolls: [],
+    me: { email: 'gm@x' },
+    record: { config: { calendar: hemisphere ? { hemisphere } : {} } },
+    today: () => '2026-12-31',
+    get: (k, id) => coll(k).get(id),
+    all: k => [...coll(k).values()],
+    put: async (k, rec) => { coll(k).set(rec.id, structuredClone(rec)); },
+    addRoll: async r => { camp.rolls.push(r); },
+  };
+  return camp;
+}
+
+const C = T.CENTER, N = T.step(C, 'N'), S = T.step(C, 'S'), SS = T.step(S, 'S');
+const flower = (marks = {}) => Array.from({ length: T.HEX_COUNT }, (_, i) => marks[i] || 'cloudy');
+const places = {
+  locations: [
+    { id: 'town', name: 'Brindle', biomeId: 'b-coast' },
+    { id: 'route', name: 'Route 1', route: { ends: ['nowhere', 'town'] } },
+    { id: 'rail', name: 'Line', rail: { stops: ['town'] } },
+    { id: 'city', name: 'Port', regionId: 'r1' },
+    { id: 'lost', name: 'Lost' },
+  ],
+  gm_locations: [{ id: 'cave', name: 'Secret Cave', biomeId: 'b-cave' }],
+  biomes: [
+    { id: 'b-coast', name: 'Shore', climate: 'coastal', flowers: { Summer: flower({ [S]: 'rain' }) } },
+    { id: 'b-cave', name: 'Deep', habitats: 'cave' },
+    { id: 'r1a', regionId: 'r1', habitats: 'desert' },
+    { id: 'r1b', regionId: 'r1', habitats: 'beach; ocean' },
+    { id: 'r1c', regionId: 'r1', habitats: 'coral reef, beach' },
+  ],
+  regions: [{ id: 'r1', name: 'South Isles' }],
+};
+
+await t('the hemisphere defaults to southern', () => {
+  eq(W.hemisphere(fakeCamp()), 'southern');
+  eq(W.hemisphere(fakeCamp({}, { hemisphere: 'northern' })), 'northern');
+});
+
+await t("the party's place: the leg of the journey under way, else meta/party", () => {
+  const legs = [{ id: 'route', days: 1 }, { id: 'town', days: 2 }];
+  const camp = fakeCamp({
+    journeys: [{ id: 'j1', status: 'travelling', at: 1, legs, done: 0, fromId: 'x' }, { id: 'j2', status: 'travelling', at: 2, legs, done: 1.5, fromId: 'x' },
+      { id: 'j3', status: 'arrived', at: 3, legs, done: 0 }],
+    meta: [{ id: 'party', placeId: 'city' }],
+  });
+  eq(W.activeJourney(camp).id, 'j2', 'the latest journey still travelling');
+  eq(W.partyPlaceId(camp), 'town');
+  eq(W.partyPlaceId(fakeCamp({ meta: [{ id: 'party', placeId: 'city' }] })), 'city');
+  eq(W.partyPlaceId(fakeCamp()), '');
+  eq(W.canAutoRoll(fakeCamp()), false);
+  eq(W.canAutoRoll(camp), true);
+});
+
+await t('a hidden place is never named in the shared log', () => {
+  const camp = fakeCamp(places);
+  eq(W.publicName(camp, 'town'), 'Brindle');
+  eq(W.publicName(camp, 'cave'), 'a hidden place');
+  eq(W.publicName(camp, ''), '');
+});
+
+await t('climate: the biome, else a route end or rail stop, else the region, else temperate', () => {
+  const camp = fakeCamp(places);
+  const town = W.climateAt(camp, 'town');
+  eq([town.climate, town.biome.id, town.set], ['coastal', 'b-coast', true]);
+  eq(W.climateAt(camp, 'route').climate, 'coastal', 'from a route end');
+  eq(W.climateAt(camp, 'rail').climate, 'coastal', 'from a rail stop');
+  eq(W.climateAt(camp, 'cave').climate, 'underground', 'a hidden place still has its climate');
+  const city = W.climateAt(camp, 'city');
+  eq([city.climate, city.biome, city.region.id, city.set], ['coastal', null, 'r1', false], "the region's most common climate");
+  eq(W.climateAt(camp, 'lost').climate, 'temperate');
+  eq(W.climateAt(camp, '').climate, 'temperate');
+});
+
+await t("the flower: the biome's own for the season, unless another climate is picked", () => {
+  const camp = fakeCamp(places);
+  const f = W.flowerAt(camp, '2026-12-31', { placeId: 'town' });
+  eq([f.source, f.season, f.climate, f.cells[S]], ['biome', 'Summer', 'coastal', 'rain']);
+  const other = W.flowerAt(camp, '2026-12-31', { placeId: 'town', climate: 'arid' });
+  eq([other.source, other.climate, other.biome], ['default', 'arid', null]);
+  const north = W.flowerAt(fakeCamp(places, { hemisphere: 'northern' }), '2026-12-31', { placeId: 'town' });
+  eq([north.season, north.source], ['Winter', 'default'], 'the biome has no Winter flower');
+});
+
+await t("rolling the weather: 2d6 from yesterday's hex (the centre if none), logged and saved", async () => {
+  const camp = fakeCamp(places);
+  const rec = await withD6([3, 4], () => W.rollDayWeather(camp, '2026-12-31', { placeId: 'town' }));   // 7: S
+  eq([rec.key, rec.label, rec.roll, rec.flower.from, rec.flower.cell, rec.flower.dir, rec.placeName, rec.by], ['rain', 'Rain', 7, C, S, 'S', 'Brindle', 'gm@x']);
+  eq(camp.get('days', '2026-12-31').weather.key, 'rain');
+  const [r] = camp.rolls;
+  eq([r.expr, r.result.total, r.gameDate, r.weather], ['2d6', 7, '2026-12-31', true]);
+  eq(r.why, "Weather for Thu 31 Dec (Brindle): Shore's own flower, Summer, 2d6 7 → S → Rain");
+});
+
+await t("tomorrow moves on from today's hex", async () => {
+  const camp = fakeCamp({ ...places, days: [{ id: '2026-12-30', date: '2026-12-30', events: [], weather: { key: 'rain', flower: { cell: S } } }] });
+  const rec = await withD6([3, 4], () => W.rollDayWeather(camp, '2026-12-31', { placeId: 'town' }));
+  eq([rec.flower.from, rec.flower.cell], [S, SS]);
+});
+
+await t('at the edge of the flower it stays, and says so', async () => {
+  const edge = T.HEX_CELLS.find(c => T.step(c.i, 'S') === c.i).i;
+  const camp = fakeCamp({ ...places, days: [{ id: '2026-12-30', date: '2026-12-30', events: [], weather: { key: 'rain', flower: { cell: edge } } }] });
+  const rec = await withD6([3, 4], () => W.rollDayWeather(camp, '2026-12-31', { placeId: 'town' }));
+  eq(rec.flower.cell, edge);
+  eq(camp.rolls[0].why.includes('(the edge: stays)'), true);
+});
+
+await t('a hidden place rolls weather without naming it', async () => {
+  const camp = fakeCamp(places);
+  const rec = await withD6([6, 5], () => W.rollDayWeather(camp, '2026-12-31', { placeId: 'cave' }));   // 11: stay
+  eq([rec.flower.dir, rec.placeName], ['stay', 'a hidden place']);
+  eq(camp.rolls[0].why.includes('Secret Cave'), false);
+});
+
+await t("weather set by hand: the matching hex nearest yesterday's", () => {
+  const twoRains = { ...places, biomes: places.biomes.map(b => (b.id === 'b-coast' ? { ...b, flowers: { Summer: flower({ [N]: 'rain', [SS]: 'rain' }) } } : b)) };
+  const a = W.handWeather(fakeCamp(twoRains), '2026-12-31', 'rain', { placeId: 'town' });
+  eq([a.key, a.roll, a.flower.cell, a.flower.dir], ['rain', null, N, 'by hand']);
+  const camp = fakeCamp({ ...twoRains, days: [{ id: '2026-12-30', weather: { flower: { cell: S } } }] });
+  eq(W.handWeather(camp, '2026-12-31', 'rain', { placeId: 'town' }).flower.cell, SS);
+  eq(W.handWeather(camp, '2026-12-31', 'hail', { placeId: 'town' }).flower, null, 'not on this flower');
+});
+
+await t('saving and clearing a day\'s weather', async () => {
+  const camp = fakeCamp();
+  await W.saveDayWeather(camp, '2026-12-31', { key: 'fog', label: 'Fog' });
+  eq(camp.get('days', '2026-12-31'), { id: '2026-12-31', date: '2026-12-31', events: [], weather: { key: 'fog', label: 'Fog' } });
+  eq(W.weatherOn(camp, '2026-12-31').key, 'fog');
+  await W.saveDayWeather(camp, '2026-12-31', null);
+  eq(W.weatherOn(camp, '2026-12-31'), null);
+  eq(W.weatherOn(camp, '2026-01-01'), null);
+});
+
+document.getElementById('sum').textContent = `${pass} passed, ${fail} failed`;
+</script></body></html>

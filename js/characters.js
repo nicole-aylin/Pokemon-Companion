@@ -23,6 +23,8 @@
 //                    movesPending (Ranked up: may swap moves) }
 //   ledger/{id}    { holder (trainer id or 'stash'), item, qty, money, reason, note, gameDate,
 //                    reverses (id), by, at }  append-only: undo writes a reversing entry
+//                    An opening balance (reason 'rollup', upTo, items {name: qty}) replaces a
+//                    holder's entries from before upTo: see liveLedger.
 
 // ------------------------------------------------------------------ dice sizes
 export const DICE = [4, 6, 8, 10, 12, 14, 16, 18, 20];
@@ -400,13 +402,27 @@ export function reversedIds(entries) {
   return new Set(entries.filter(e => e.reverses).map(e => e.reverses));
 }
 
+/**
+ * The entries that count, without those an opening balance has replaced. The owner's clear-out
+ * (store.js rollUpLedger) adds up a holder's old entries into one { reason: 'rollup', upTo, items,
+ * money } entry and deletes them; until the deleting is done, entries from before `upTo` (and
+ * older opening balances) are skipped here, so nothing is counted twice.
+ */
+export function liveLedger(entries) {
+  const cut = new Map();
+  for (const e of entries) if (e.reason === 'rollup' && (e.upTo || 0) > (cut.get(e.holder) || 0)) cut.set(e.holder, e.upTo);
+  if (!cut.size) return entries;
+  return entries.filter(e => { const c = cut.get(e.holder); return !c || (e.reason === 'rollup' ? e.upTo === c : (e.at || 0) >= c); });
+}
+
 /** What a holder has: { money, items: Map(name → qty) }. Items at 0 are left out. */
 export function holdings(entries, holder) {
   let money = 0;
   const items = new Map();
-  for (const e of entries) {
+  for (const e of liveLedger(entries)) {
     if (e.holder !== holder) continue;
     money += +e.money || 0;
+    if (e.items) for (const [k, n] of Object.entries(e.items)) items.set(k, (items.get(k) || 0) + (+n || 0));
     if (e.item) items.set(e.item, (items.get(e.item) || 0) + (+e.qty || 0));
   }
   for (const [k, v] of items) if (!v) items.delete(k);
@@ -422,6 +438,10 @@ export function reversal(e, by) {
 }
 
 export function describeEntry(e) {
+  if (e.reason === 'rollup') {
+    const n = Object.keys(e.items || {}).length;
+    return `Opening balance: P${(+e.money || 0).toLocaleString()} and ${n} kind${n === 1 ? '' : 's'} of item`;
+  }
   const parts = [];
   if (e.item) parts.push(`${e.qty > 0 ? '+' : ''}${e.qty} ${e.item}`);
   if (+e.money) parts.push(`${e.money > 0 ? '+' : '−'}P${Math.abs(e.money).toLocaleString()}`);

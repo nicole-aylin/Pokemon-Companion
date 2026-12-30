@@ -167,7 +167,15 @@ export function mount(root, ctx, param = '') {
     if (el && root.contains(el) && el.matches('input, textarea, select')) { pending = true; return; }
     pending = false;
     const b = battle();
-    root.innerHTML = id ? (b ? battlePage(b) : '<section class="card"><p>This battle was deleted.</p><a href="#battles">All battles</a></section>') : listPage();
+    root.innerHTML = id ? (b ? (b.slim ? slimPage(b) : battlePage(b)) : '<section class="card"><p>This battle was deleted.</p><a href="#battles">All battles</a></section>') : listPage();
+  }
+
+  /** A finished battle shrunk to its result (housekeeping.js). */
+  function slimPage(b) {
+    return `<section class="card"><div class="lbl">${esc(D.shortDate(b.gameDate || ''))} · ended</div><h2 class="g">${esc(b.title || 'A battle')}</h2>
+      <p>${esc(b.summary || b.result?.label || 'Ended')}</p>
+      <p class="small muted">Only the result is kept once a battle has been over for a week and its EXP is paid out. What it did to sheets stays on them.</p>
+      <div class="row"><a href="#battles">All battles</a>${camp.isOwner ? '<span class="spacer"></span><button class="small-key danger del-battle">Delete</button>' : ''}</div></section>`;
   }
 
   function listPage() {
@@ -195,7 +203,7 @@ export function mount(root, ctx, param = '') {
             : '<p class="muted small">No open encounters. They come from the <a href="#encounters/open">Wild</a> screen.</p>'}
           <div class="lbl" style="margin-top:6px">Past battles · ${done.length}</div>
           <div class="bl-past">${done.slice(0, 30).map(b => `<a class="bl-past-row" href="#battles/${esc(b.id)}"><span class="grow"><strong>${esc(b.title)}</strong>
-            <span class="small muted">${esc([D.shortDate(b.gameDate || ''), b.combatants.filter(c => B.isPokemon(c)).map(c => c.name).join(', ')].filter(Boolean).join(' · '))}</span></span>
+            <span class="small muted">${esc([D.shortDate(b.gameDate || ''), b.slim ? b.summary : b.combatants.filter(c => B.isPokemon(c)).map(c => c.name).join(', ')].filter(Boolean).join(' · '))}</span></span>
             <span class="att-pill">${esc(b.result?.label || 'Ended')}</span></a>`).join('') || '<p class="muted small">None yet.</p>'}</div>
         </section>
       </div>`;
@@ -1167,7 +1175,7 @@ export function mount(root, ctx, param = '') {
       for (const i of f.querySelectorAll('input[name="fatigue"]:checked')) { const t = camp.get('trainers', i.value); if (t) awards.push({ coll: 'trainers', id: t.id, name: t.name, fatigue: 1, done: false }); }
       const label = { won: 'The party won', lost: 'The party lost (or a draw)', fled: 'The party fled' }[outcome];
       await change(y => {
-        y.status = 'done'; y.phase = 'priority'; y.turn = '';
+        y.status = 'done'; y.phase = 'priority'; y.turn = ''; y.endedAt = Date.now();
         for (const c of y.combatants) {
           for (const s of B.LEAVES_WITH_BATTLE) if ((c.status || []).includes(s)) B.loseStatus(c, s);
           c.stages = B.emptyStages(); c.tera = false; c.dodge = false; c.priority = false;

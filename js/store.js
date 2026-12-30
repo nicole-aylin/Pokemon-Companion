@@ -29,7 +29,11 @@ import { newId } from './backend.js';
 // battles: the combat tracker's battles (feature 12; combat.js). contests: the contest runner (feature 33; contests.js)
 // eggs, breeding: Eggs on trainers' sheets and each trainer's weekly breeding checks (feature 32; breeding.js)
 // chat: the scene chat (feature 41; views/chat.js), append-only. Only the newest CHAT_LIMIT are loaded
-// (LATEST); whispers are kept in the player's private_<email> collection, marked `_chat`.
+// (LATEST). Whispers between a player and the owner go in whispers_<player email>, append-only too
+// and capped the same way. Older whispers, from before that collection, are in the player's
+// private_<email> collection, marked `_chat`, and are still shown.
+// rolls: the roll log, append-only. Only the newest ROLL_LIMIT are loaded; a screen that needs a
+// whole day's rolls fetches back to it (loadBackTo).
 export const SHARED = ['chat', 'rolls', 'history', 'notes', 'rules', 'regions', 'biomes', 'locations', 'swarms', 'meta',
   'trainers', 'pokemon', 'ledger', 'days', 'activities', 'marts', 'stock', 'trades', 'threads', 'npcs', 'countdowns', 'encounters', 'rumors', 'journeys', 'battles', 'contests', 'eggs', 'breeding'];
 // Owner only: hidden places, GM notes on places, hidden towns' mart stock, hidden threads, unmet NPCs,
@@ -43,16 +47,25 @@ export const OWNER_WRITES = ['rules', 'marts'];
 export const OWNER_DELETES = ['regions', 'biomes', 'locations', 'swarms', 'meta', 'threads', 'npcs', 'countdowns', 'rumors'];
 // not recorded change by change. Mart stock is recorded by the roll log (restocks) and the ledger
 // (purchases), and undoing a purchase in the Bag puts it back on the shelf.
-const UNTRACKED = new Set(['chat', 'rolls', 'history', 'gm_history', 'rules', 'ledger', 'stock', 'gm_stock']);
+// Battles and contests aren't either: each action saves the whole battle, so recording them made
+// most of the history. What a battle changes on sheets (Health, EXP, items used) is still recorded
+// there.
+const UNTRACKED = new Set(['chat', 'rolls', 'history', 'gm_history', 'rules', 'ledger', 'stock', 'gm_stock', 'battles', 'contests']);
 // What "Copy setup" copies into a new campaign: the world, not the play
 export const SETUP_COLLECTIONS = ['rules', 'regions', 'biomes', 'locations', 'meta', 'gm_locations', 'gm_notes', 'gm_lists', 'marts'];
 export const privateColl = email => `private_${String(email || '').toLowerCase()}`;
 export const isPrivateColl = coll => coll.startsWith('private_');
+export const whisperColl = email => `whispers_${String(email || '').toLowerCase()}`;
+export const isWhisperColl = coll => coll.startsWith('whispers_');
 export const historyCollFor = coll => (coll.startsWith('gm_') ? 'gm_history' : isPrivateColl(coll) ? coll : 'history');
 const HISTORY_MERGE_MS = 10000;
 // Collections that grow without end: only the newest are watched, and older ones are fetched on asking.
-export const CHAT_LIMIT = 150;
-const LATEST = { chat: CHAT_LIMIT };
+export const CHAT_LIMIT = 150, ROLL_LIMIT = 300, WHISPER_LIMIT = 100, HISTORY_LIMIT = 50;
+const LATEST = { chat: CHAT_LIMIT, rolls: ROLL_LIMIT, history: HISTORY_LIMIT, gm_history: HISTORY_LIMIT };
+/** How old (real days) a change or bag entry must be for the owner's clear-out to take it. */
+export const HISTORY_KEEP_DAYS = 30, LEDGER_KEEP_DAYS = 30;
+/** How many of a collection's newest documents are loaded, or 0 for all of them. */
+export const latestLimit = coll => LATEST[coll] || (isWhisperColl(coll) ? WHISPER_LIMIT : 0);
 
 // a time that always goes up, so entries made in the same millisecond still sort in order
 let lastAt = 0;
@@ -66,11 +79,12 @@ export class Campaign {
     this.backend = backend;
     this.record = record;
     this.id = record.id;
-    this.data = new Map([...COLLECTIONS, ...this.privateColls].map(c => [c, new Map()]));
+    this.data = new Map([...COLLECTIONS, ...this.privateColls, ...this.whisperColls].map(c => [c, new Map()]));
     this.listeners = new Set();
     this.unsubs = [];
     this.pendingHistory = new Map(); // `${coll}/${docId}` -> { entry, timer }
     this.loaded = new Set();
+    this.complete = new Set();   // capped collections whose older documents have all been fetched
   }
 
   get me() { return this.backend.me; }
@@ -82,9 +96,15 @@ export class Campaign {
     if (this.record.ownerEmail !== this.me.email) return [mine];
     return [...new Set([mine, ...(this.record.members || []).map(privateColl)])];
   }
+  /** Whisper collections this person can read: their own, and every member's for the owner. */
+  get whisperColls() {
+    const mine = whisperColl(this.me.email);
+    if (this.record.ownerEmail !== this.me.email) return [mine];
+    return [...new Set((this.record.members || []).filter(e => e !== this.me.email).map(whisperColl))];
+  }
 
   /** The collections this person can read: players don't load the owner-only ones. */
-  get readable() { return [...(this.isOwner ? COLLECTIONS : SHARED), ...this.privateColls]; }
+  get readable() { return [...(this.isOwner ? COLLECTIONS : SHARED), ...this.privateColls, ...this.whisperColls]; }
 
   /** The in-game date (ISO): the shared calendar, else the campaign's start date. */
   today() {
@@ -94,25 +114,30 @@ export class Campaign {
 
   open() {
     for (const c of this.readable) {
-      if (LATEST[c]) {
+      if (latestLimit(c)) {
         // the newest n, plus any older ones already fetched with loadOlder()
-        this.unsubs.push(this.backend.watchLatest(this.id, c, LATEST[c], map => {
+        this.unsubs.push(this.backend.watchLatest(this.id, c, latestLimit(c), map => {
           const old = this.data.get(c);
-          const floor = Math.min(...[...map.values()].map(v => v?.updated || Infinity));
-          for (const [id, v] of old) if (!map.has(id) && (v?.updated || 0) < floor) map.set(id, v);
+          const floor = Math.min(...[...map.values()].map(v => v?.updated || v?.at || Infinity));
+          for (const [id, v] of old) if (!map.has(id) && (v?.updated || v?.at || 0) < floor) map.set(id, v);
+          this.keepPending(c, map);
           this.data.set(c, map); this.loaded.add(c); this.emit(c);
         }));
         continue;
       }
       this.unsubs.push(this.backend.watch(this.id, c, map => {
-        // history entries still in their merge window aren't saved yet: keep them on screen
-        for (const p of this.pendingHistory.values()) if (historyCollFor(p.entry.coll) === c) map.set(p.entry.id, p.entry);
+        this.keepPending(c, map);
         this.data.set(c, map); this.loaded.add(c); this.emit(c);
       }));
     }
     this._flushOnLeave = () => this.flushHistory();
     window.addEventListener('pagehide', this._flushOnLeave);
     return this;
+  }
+
+  /** History entries still in their merge window aren't saved yet: keeps them on screen. */
+  keepPending(c, map) {
+    for (const p of this.pendingHistory.values()) if (historyCollFor(p.entry.coll) === c) map.set(p.entry.id, p.entry);
   }
 
   /** Resolves (with this campaign) once every collection has arrived at least once. */
@@ -138,13 +163,14 @@ export class Campaign {
   get(coll, id) { return clone(this.data.get(coll)?.get(id)); }
 
   // ------------------------------------------------------------ writes with history
-  async put(coll, obj, label = '') {
+  /** Saves a document. `{ history: false }` skips the history entry, for housekeeping nobody would undo. */
+  async put(coll, obj, label = '', { history = true } = {}) {
     if (!obj.id) obj.id = newId();
     const before = this.get(coll, obj.id) ?? null;
     const after = clone({ ...obj, updated: Date.now() });
     this.data.get(coll)?.set(obj.id, after);
     this.emit(coll);
-    if (!UNTRACKED.has(coll) && !same(stripMeta(before), stripMeta(after))) this.recordHistory(coll, obj.id, before, after, label);
+    if (history && !UNTRACKED.has(coll) && !same(stripMeta(before), stripMeta(after))) this.recordHistory(coll, obj.id, before, after, label);
     await this.backend.set(this.id, coll, obj.id, after);
     return obj.id;
   }
@@ -238,6 +264,88 @@ export class Campaign {
     return all.sort((a, b) => b.at - a.at);
   }
 
+  /**
+   * Owner only: deletes documents saved before `before` (ms), for everyone, fetching them in
+   * pages so ones never loaded go too. `pick(doc)` says which go (default: all). Resolves with
+   * how many went.
+   */
+  async removeOlder(coll, before, pick = () => true, onProgress) {
+    if (!this.isOwner) throw new Error('Only the campaign owner can delete these.');
+    let gone = 0;
+    const when = v => v?.updated || v?.at || 0;
+    for (let at = before; ;) {
+      const page = await this.backend.fetchOlder(this.id, coll, at, 400);
+      if (!page.size) break;
+      const ids = [...page].filter(([, v]) => pick(v)).map(([id]) => id);
+      if (ids.length) await this.backend.removeMany(this.id, coll, ids);
+      for (const id of ids) this.data.get(coll)?.delete(id);
+      gone += ids.length; onProgress?.(gone);
+      const next = Math.min(...[...page.values()].map(when));
+      if (!(next < at)) break;
+      at = next;
+    }
+    // what's loaded and old (saved before `updated` was kept, say) goes too
+    for (const [id, v] of this.data.get(coll) || []) {
+      if (when(v) && when(v) < before && pick(v)) { await this.backend.remove(this.id, coll, id); this.data.get(coll).delete(id); gone++; }
+    }
+    if (gone) this.emit(coll);
+    return gone;
+  }
+
+  /**
+   * Owner only: deletes history entries saved more than `days` real days ago, in history,
+   * gm_history and every member's private collection (only the history entries there, not notes
+   * or whispers). Resolves with how many went.
+   */
+  async pruneHistory(days = HISTORY_KEEP_DAYS, onProgress) {
+    if (!this.isOwner) throw new Error('Only the campaign owner can delete old history.');
+    this.flushHistory();
+    const cutoff = Date.now() - days * 864e5;
+    let gone = 0;
+    for (const c of ['history', 'gm_history', ...this.privateColls]) {
+      const isHist = !isPrivateColl(c);
+      gone += await this.removeOlder(c, cutoff, v => isHist || !!v?._h, n => onProgress?.(gone + n));
+    }
+    return gone;
+  }
+
+  /**
+   * Owner only: rolls each holder's bag entries from before `days` real days ago into one
+   * opening-balance entry (see C.liveLedger), then deletes them. The opening balance is written
+   * first, so the bags are right even if the deleting stops part-way; running it again finishes.
+   * Resolves with how many entries went.
+   */
+  async rollUpLedger(days = LEDGER_KEEP_DAYS, by = this.me.email) {
+    if (!this.isOwner) throw new Error('Only the campaign owner can roll up the bags.');
+    const cut = Date.now() - days * 864e5;
+    const all = this.all('ledger');
+    const holders = [...new Set(all.filter(e => (e.at || 0) < cut).map(e => e.holder))];
+    const gone = [];
+    for (const holder of holders) {
+      const mine = all.filter(e => e.holder === holder);
+      const prior = Math.max(0, ...mine.filter(e => e.reason === 'rollup').map(e => e.upTo || 0));
+      const old = mine.filter(e => (e.at || 0) < cut);
+      const live = old.filter(e => e.reason === 'rollup' ? e.upTo === prior : (e.at || 0) >= prior);
+      if (prior >= cut || (old.length === 1 && old[0].reason === 'rollup')) continue;   // already rolled up
+      const items = {};
+      let money = 0;
+      for (const e of live) {
+        money += +e.money || 0;
+        if (e.items) for (const [k, n] of Object.entries(e.items)) items[k] = (items[k] || 0) + (+n || 0);
+        if (e.item) items[e.item] = (items[e.item] || 0) + (+e.qty || 0);
+      }
+      for (const k of Object.keys(items)) if (!items[k]) delete items[k];
+      const last = old.reduce((a, e) => (e.gameDate || '') > a ? e.gameDate : a, '');
+      await this.put('ledger', {
+        id: `rollup-${holder}-${cut}`, holder, item: '', qty: 0, money, items, reason: 'rollup', upTo: cut, at: cut,
+        note: 'Opening balance: everything from before this, added up', gameDate: last, by,
+      });
+      gone.push(...old.map(e => e.id));
+    }
+    if (gone.length) await this.backend.removeMany(this.id, 'ledger', gone);
+    return gone.length;
+  }
+
   // ------------------------------------------------------------ undo
   canUndo(entry) {
     if (entry.bulk) return false;
@@ -277,7 +385,8 @@ export class Campaign {
 
   // ------------------------------------------------------------ rolls (append-only)
   async addRoll(roll) {
-    const r = { gameDate: this.today(), ...clone(roll), id: newId(), by: this.me.email, byName: this.me.name, at: stamp() };
+    const at = stamp();
+    const r = { gameDate: this.today(), ...clone(roll), id: newId(), by: this.me.email, byName: this.me.name, at, updated: at };
     this.data.get('rolls').set(r.id, r);
     this.emit('rolls');
     await this.backend.set(this.id, 'rolls', r.id, r);
@@ -294,7 +403,7 @@ export class Campaign {
     const at = stamp();
     const m = { gameDate: this.today(), ...clone(msg), id: newId(), by: this.me.email, byName: this.me.name, at, updated: at };
     const player = m.to ? (this.isOwner ? m.to : this.me.email) : null;
-    const coll = player ? privateColl(player) : 'chat';
+    const coll = player ? whisperColl(player) : 'chat';
     if (player) { m._chat = true; m.to = player === this.me.email ? this.record.ownerEmail : player; }
     this.data.get(coll)?.set(m.id, m);
     this.emit(coll);
@@ -305,24 +414,42 @@ export class Campaign {
   /** Every chat message this person can see (whispers included), oldest first. */
   chatMessages() {
     const all = this.all('chat').map(m => ({ ...m, coll: 'chat' }));
-    for (const c of this.privateColls) all.push(...this.all(c).filter(d => d._chat).map(m => ({ ...m, coll: c })));
+    for (const c of this.whisperColls) all.push(...this.all(c).map(m => ({ ...m, coll: c, _chat: true })));
+    for (const c of this.privateColls) all.push(...this.all(c).filter(d => d._chat).map(m => ({ ...m, coll: c })));   // older whispers
     return all.sort((a, b) => (a.at || 0) - (b.at || 0));
   }
 
   /** Fetches older documents of a LATEST collection. Resolves with how many arrived. */
-  async loadOlder(coll, n = LATEST[coll] || 100) {
+  async loadOlder(coll, n = latestLimit(coll) || 100) {
     const have = this.data.get(coll);
-    const before = Math.min(Date.now() + 1, ...[...have.values()].map(v => v?.updated || Infinity));
+    const before = Math.min(Date.now() + 1, ...[...have.values()].map(v => v?.updated || v?.at || Infinity));
     const more = await this.backend.fetchOlder(this.id, coll, before, n);
     for (const [id, v] of more) have.set(id, v);
+    if (more.size < n) this.complete.add(coll);
     if (more.size) this.emit(coll);
     return more.size;
   }
 
-  /** Fetches every document of the LATEST collections (for a backup). */
+  /** Whether a capped collection may have older documents than the ones loaded. */
+  hasOlder(coll) { return !!latestLimit(coll) && this.all(coll).length >= latestLimit(coll) && !this.complete.has(coll); }
+
+  /**
+   * Fetches older documents of a capped collection (chat, rolls) until those from in-game day
+   * `iso` are all here: it stops at a document from before that day, or when there are no more.
+   */
+  async loadBackTo(coll, iso, { max = 20 } = {}) {
+    for (let i = 0; i < max && this.hasOlder(coll); i++) {
+      const loaded = this.all(coll);
+      const oldest = loaded.reduce((a, d) => ((d.updated || d.at || 0) < (a.updated || a.at || 0) ? d : a), loaded[0]);
+      if ((oldest?.gameDate || '') < iso) return;
+      if (!await this.loadOlder(coll)) return;
+    }
+  }
+
+  /** Fetches every document of the capped collections (for a backup). */
   async loadAllLatest() {
-    for (const c of Object.keys(LATEST)) {
-      if (!this.readable.includes(c)) continue;
+    for (const c of this.readable) {
+      if (!latestLimit(c)) continue;
       while (await this.loadOlder(c, 500)) { /* keep going */ }
     }
   }
@@ -356,7 +483,7 @@ export async function importCollections(backend, cid, backup, onProgress) {
   const total = Object.values(cols).reduce((n, list) => n + list.length, 0);
   let done = 0;
   for (const [c, list] of Object.entries(cols)) {
-    if (!COLLECTIONS.includes(c) && !isPrivateColl(c)) continue;
+    if (!COLLECTIONS.includes(c) && !isPrivateColl(c) && !isWhisperColl(c)) continue;
     await backend.setMany(cid, c, list.map(d => ({ ...d, id: d.id || newId() })));
     done += list.length;
     onProgress?.(done, total);

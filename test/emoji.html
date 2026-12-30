@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Chat emoji tests</title>
+<style>body{font:14px system-ui;padding:1rem} .ok{color:#2f7a3d} .bad{color:#a3302a;font-weight:700}</style></head>
+<body><h1>Chat emoji tests</h1><ol id="out"></ol><p id="sum"></p>
+<script type="module">
+import * as E from '../js/emoji.js';
+const out = document.getElementById('out');
+let pass = 0, fail = 0;
+const t = (name, fn) => { try { fn(); pass++; out.insertAdjacentHTML('beforeend', `<li class="ok">${name}</li>`); }
+  catch (e) { fail++; out.insertAdjacentHTML('beforeend', `<li class="bad">${name}: ${e.message}</li>`); } };
+const eq = (a, b, m = '') => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${m} expected ${JSON.stringify(b)}, got ${JSON.stringify(a)}`); };
+const typed = s => E.convertTyped(s, s.length)?.text ?? null;
+
+t('a face turns when a space or new line is typed after it', () => {
+  eq(typed('hi :D '), 'hi 😀 ');
+  eq(typed(':)\n'), '🙂\n');
+  eq(typed('aw <3 '), 'aw ❤️ ');
+  eq(E.convertTyped('a :P b', 5), { text: 'a 😛 b', caret: 5, start: 2, original: ':P ', emoji: '😛' });
+});
+t('a face only turns standing on its own', () => {
+  for (const s of ['x:D ', 'see 10:30 ', '(rule 8) ', '(Plan B) ', 'Route D: ', 'https://a.b/:P ', ':D']) eq(typed(s), null, s);
+});
+t('a :code: turns as its closing colon is typed', () => {
+  eq(typed('so hot :fire:'), 'so hot 🔥');
+  eq(typed(':THUMBSUP:'), '👍');
+  eq(typed(':+1:'), '👍');
+  eq(typed('nice:fire:'), null);
+  eq(typed(':not_a_code:'), null);
+});
+t('nothing turns in a /roll or inside `code`', () => {
+  eq(typed('/roll d8 :D '), null);
+  eq(typed('/r 2d6 :fire:'), null);
+  eq(typed('try `:D '), null);
+  eq(typed('`x` :D '), '`x` 😀 ');
+});
+t('text put in at once (a phone keyboard\'s word) turns every face and code in it', () => {
+  const s = 'hi :D so hot :fire: ok :P ';
+  eq(E.convertSpan(s, 0, s.length), { text: 'hi 😀 so hot 🔥 ok 😛 ', caret: 22, last: { text: 'hi 😀 so hot 🔥 ok 😛 ', caret: 22, start: 19, original: ':P ', emoji: '😛' } });
+  eq(E.convertSpan('a :D b', 0, 6).last, null, 'the last turn is not at the caret');
+  eq(E.convertSpan('plain words ', 0, 12), null);
+});
+t('on send, a face left last turns too, unless it was put back', () => {
+  eq(E.convertLast('ok :P'), 'ok 😛');
+  eq(E.convertLast('ok :P', at => at === 3), 'ok :P');
+  eq(E.convertLast('ok'), 'ok');
+  eq(E.convertLast('/roll d8 :D'), '/roll d8 :D');
+});
+t('every code and face has an emoji, and the picker can show codes', () => {
+  eq(Object.values(E.CODES).every(Boolean), true);
+  eq(Object.values(E.FACES).every(Boolean), true);
+  eq(E.codeOf('🔥'), 'fire');
+});
+document.getElementById('sum').innerHTML = `<strong class="${fail ? 'bad' : 'ok'}">${pass} passed, ${fail} failed</strong>`;
+</script></body></html>

@@ -192,6 +192,7 @@ GitHub Pages tells browsers to keep each file for 10 minutes, so after a push a 
 | `tools/serve.py` | Local test server |
 | `tools/stamp.py` | Stamps `index.html` with each file's fingerprint, so updates show straight away |
 | `tools/hooks/pre-commit` | Runs `tools/stamp.py` on every commit |
+| `tools/tests/` | Tests of the Python tools, and checks that the real rules and Setting files still build: `python -m unittest discover -s app/tools/tests` (from the PokemonTTRPG folder) |
 | `test/dice.html` | Dice tests: open http://127.0.0.1:8765/test/dice.html |
 | `test/marts.html` | Mart and trade tests: open http://127.0.0.1:8765/test/marts.html |
 | `test/encounters.html` | Encounter, catch and loot tests: open http://127.0.0.1:8765/test/encounters.html |
@@ -201,10 +202,27 @@ GitHub Pages tells browsers to keep each file for 10 minutes, so after a push a 
 | `test/days.html` | Calendar, EXP, Care, evolution, rations and rest tests: open http://127.0.0.1:8765/test/days.html |
 | `test/catching.html` | Throw a Ball dialog tests: open http://127.0.0.1:8765/test/catching.html |
 | `test/oracle.html` | Oracle tests: open http://127.0.0.1:8765/test/oracle.html |
+| `test/emoji.html` | Chat emoji tests (faces and :codes:): open http://127.0.0.1:8765/test/emoji.html |
+| `test/housekeeping.html` | Old chat and roll clean-up and battle shrinking tests: open http://127.0.0.1:8765/test/housekeeping.html |
 | `test/rules.html` | Rules lookup (load, search, rules file) tests: open http://127.0.0.1:8765/test/rules.html |
 | `test/activities.html` | Recording days (EXP, Care, trainer battle funds, Travel Days) tests: open http://127.0.0.1:8765/test/activities.html |
 | `test/story.html` | Thread, NPC attitude and faction countdown tests: open http://127.0.0.1:8765/test/story.html |
+| `test/weather.html` | Party place, climate and day-weather tests: open http://127.0.0.1:8765/test/weather.html |
+| `test/store.html` | Campaign store (history, undo, chat, backups) tests: open http://127.0.0.1:8765/test/store.html |
+| `test/legendkeeper.html` | LegendKeeper calendar sync tests, against a fake API: open http://127.0.0.1:8765/test/legendkeeper.html |
+| `test/sprites.html` | Sprite and upload tests (runs in `?local` mode): open http://127.0.0.1:8765/test/sprites.html |
+| `test/ui.html` | Escaping, Markdown (no markup gets through), dialogs and toasts: open http://127.0.0.1:8765/test/ui.html |
+| `test/backend.html` | Cleaning incoming documents, and this-browser-only storage (runs in `?local` mode, then puts this browser's app data back): open http://127.0.0.1:8765/test/backend.html |
+| `test/screens.html` | Opens every screen and pop-up of the real app with a throwaway campaign and checks none breaks (runs in `?local` mode, then puts this browser's app data back; close other tabs of the app first): open http://127.0.0.1:8765/test/screens.html |
+| `test/flows/` | Button tests: each page runs the real app in `?local` mode with a throwaway campaign and a tiny made-up rules set (`rules-fixture.js`, Standard setting only), clicks through its screens as a player would and checks what each button saves, then puts this browser's app data back. Close other tabs of the app first. `harness.js` is the shared helper for writing more |
+| `test/flows/team.html` | Team: Health, Friendship, EXP, Rank up, box and team, Add a Pokemon, Release, New trainer, Fame, stat rolls, Pokedex: open http://127.0.0.1:8765/test/flows/team.html |
+| `test/flows/bag.html` | Bag and Breeding: Use and +1, Gain, Spend, Give, Stash, Undo, found and bought Eggs, hatching, the weekly breeding check: open http://127.0.0.1:8765/test/flows/bag.html |
+| `test/flows/calendar.html` | Calendar, Notes and Travel: events, weather, spending a day, ending a day and undoing it, setting the date, the recap, notes (new, tags, private, delete), the weather on Travel: open http://127.0.0.1:8765/test/flows/calendar.html |
+| `test/flows/battle.html` | Battles and Contests: starting a battle, Health, turns and rounds, ending it with Battle EXP, reopening and deleting; a new contest and its Talent Round: open http://127.0.0.1:8765/test/flows/battle.html |
+| `test/flows/world.html` | Region, Story, Rumors, Random NPC, Marts and Trades: places (GM notes and hidden ones kept from players), threads, NPCs, rumors, offering, accepting and declining trades: open http://127.0.0.1:8765/test/flows/world.html |
+| `test/flows/campaigns.html` | Campaigns, History and the pop-ups: rename, options, archive, close and open, undo, the dice, the oracle, the rules lookup and the chat: open http://127.0.0.1:8765/test/flows/campaigns.html |
 | `firestore.rules` | Firestore security rules to paste into the console |
+| `firestore.indexes.json` | Turns off indexing of the `json` field, to save storage (see "Firestore index exemption") |
 
 ## The calendar and ending a day
 
@@ -272,6 +290,16 @@ On the **Story** screen: the **People** tab and the **Rumors** tab (`#rumors`).
 - The oracle's "a new NPC appears" links to Random NPC, and "a rumor surfaces" to the Rumors tab.
 
 **Firestore rules:** trading needs the updated `firestore.rules`, which lets a player hand their own Pokemon to another player's trainer. Paste it into the console and publish again (step 4 above).
+
+**Firestore rules:** whispers now have their own collection (`whispers_<player email>`), which needs the updated `firestore.rules`. Publish it (step 4 above) **before** pushing the app: until then, sending a whisper fails with a permission error.
+
+**Firestore index exemption (saves storage).** Firestore indexes every field, and each document's data sits in one big `json` field nobody searches, so that index is wasted storage. `firestore.indexes.json` switches it off for every collection. Publish it once, from the `app` folder, with the Firebase CLI (`npx firebase login` first if you haven't):
+
+```
+npx firebase deploy --only firestore:indexes --project pokemon-companion-381bf
+```
+
+If it asks whether to delete indexes that aren't in the file, answer **No**. Each player's `private_<email>` and `whispers_<email>` collections have names the file can't list; to cover them too, add the same exemption in the console (**Firestore → Indexes → Single field → Add exemption**: collection ID `whispers_<their email>`, field `json`, every index off). This is optional: those collections are small.
 
 ## Breeding, Eggs and buying Pokemon
 

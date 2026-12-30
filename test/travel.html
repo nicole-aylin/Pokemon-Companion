@@ -209,6 +209,25 @@ t('the day-end roll log lists that day\'s rolls, oldest first, for Discord', () 
     '• `09:07` misty: Master Ball: automatic catch',
   ]);
 });
+t('the day-end chat log lists that day\'s shared chat, oldest first, for Discord', () => {
+  const at = m => Date.UTC(2026, 0, 1, 10, m);
+  const chat = [
+    { gameDate: '2026-05-01', at: at(3), kind: 'ooc', by: 'bruj@x.com', text: 'brb\nsnacks @everyone' },
+    { gameDate: '2026-05-01', at: at(1), kind: 'ic', byName: 'Bruj', as: { kind: 'trainer', name: 'Rowan' }, text: 'Did you hear **that**? [link](x) a_b' },
+    { gameDate: '2026-05-01', at: at(2), kind: 'ic', as: { kind: 'trainer', name: 'Juniper' }, emote: true, text: 'ducks' },
+    { gameDate: '2026-05-01', at: at(4), kind: 'ic', as: { kind: 'narrator', name: 'Narrator' }, text: 'An Absol appears.' },
+    { gameDate: '2026-05-01', at: at(5), kind: 'ic', as: { kind: 'pokemon', name: 'Pip' }, text: '', sticker: 'Eevee' },
+    { gameDate: '2026-05-01', at: at(6), kind: 'ooc', byName: 'GM', text: 'secret', _chat: true, to: 'bruj@x.com' },
+    { gameDate: '2026-05-02', at: at(7), kind: 'ooc', byName: 'GM', text: 'next day' },
+  ];
+  eq(D.dayChatLines(chat, '2026-05-01', { zone: 'UTC' }), [
+    '• `10:01` **Rowan:** Did you hear **that**? \\[link\\](x) a\\_b',
+    '• `10:02` *Juniper ducks*',
+    '• `10:03` (OOC) bruj: brb snacks @\u200beveryone',
+    '• `10:04` *An Absol appears.*',
+    '• `10:05` **Pip:** (Eevee sticker)',
+  ]);
+});
 t('long roll logs split into Discord-sized messages', () => {
   const chunks = D.chunkLines('Head', Array(100).fill('x'.repeat(50)));
   eq(chunks.every(c => c.length <= 1900), true);

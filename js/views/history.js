@@ -1,7 +1,10 @@
 // Activity history and undo (feature 39). Every change made through the store is listed here.
 // Players can undo their own changes; the owner can undo anyone's. An undo is itself a new entry.
+// Only the newest HISTORY_LIMIT changes are loaded (store.js); "Load older" fetches more. The
+// owner's clear-out deletes changes older than HISTORY_KEEP_DAYS real days and rolls bag entries
+// older than LEDGER_KEEP_DAYS into opening balances.
 import { esc, when, toast, confirmBox } from '../ui.js';
-import { describe } from '../store.js';
+import { describe, HISTORY_KEEP_DAYS, LEDGER_KEEP_DAYS } from '../store.js';
 
 // What each filter chip covers, and the colour along the left of its rows
 const KINDS = [
@@ -27,7 +30,8 @@ export function mount(root, ctx) {
       </div>
       <div class="hist-row hist-headrow lbl"><span>Time</span><span>Who</span><span>What changed</span><span class="r">Undo</span></div>
       <ol class="plain entries"></ol>
-      <p class="small muted">Players can undo their own changes; the owner can undo anyone's. An undo is a new entry, so nothing is lost. Rolls are in the roll log and can't be undone.</p>
+      <div class="row wrap hist-more"></div>
+      <p class="small muted">Players can undo their own changes; the owner can undo anyone's. An undo is a new entry, so nothing is lost. Rolls are in the roll log and can't be undone. Battles and contests aren't recorded step by step: what they change on sheets (Health, EXP, items used) is.</p>
     </section>`;
   const $ = s => root.querySelector(s);
   const short = email => (email === camp.record.ownerEmail ? 'GM' : String(email || '').split('@')[0]);
@@ -46,8 +50,17 @@ export function mount(root, ctx) {
     return today ? d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : d.toLocaleDateString('en-AU', { day: 'numeric', month: 'short' });
   };
 
+  const state2 = { loading: false, pruning: false };
+  const olderColls = () => ['history', ...(camp.isOwner ? ['gm_history'] : [])].filter(c => camp.hasOlder(c));
+  function more() {
+    $('.hist-more').innerHTML = (olderColls().length ? `<button class="small-key load-older" ${state2.loading ? 'disabled' : ''}>${state2.loading ? 'Loading…' : 'Load older changes'}</button>` : '')
+      + '<span class="spacer"></span>'
+      + (camp.isOwner ? `<button class="small-key danger prune" ${state2.pruning ? 'disabled' : ''} title="Deletes changes from more than ${HISTORY_KEEP_DAYS} days ago, and adds up each bag's entries from more than ${LEDGER_KEEP_DAYS} days ago into one opening balance.">${state2.pruning ? 'Clearing…' : 'Clear out old history and bag entries'}</button>` : '');
+  }
+
   function render() {
     options();
+    more();
     const entries = camp.historyEntries();
     const undone = new Set(entries.filter(e => e.undoOf).map(e => e.undoOf));
     const list = entries
@@ -79,6 +92,27 @@ export function mount(root, ctx) {
   }
 
   root.addEventListener('click', async ev => {
+    if (ev.target.closest('.load-older')) {
+      state2.loading = true; more();
+      try { for (const c of olderColls()) await camp.loadOlder(c); }
+      catch (err) { console.error(err); toast(`Couldn't load older changes: ${err.message || err}`, { error: true }); }
+      state2.loading = false; render();
+      return;
+    }
+    if (ev.target.closest('.prune')) {
+      const ok = await confirmBox('Clear out old history and bag entries',
+        `For everyone: changes in the history saved more than ${HISTORY_KEEP_DAYS} days ago (real days, not in-game days) are deleted, players' private-note changes included, and each bag's entries from more than ${LEDGER_KEEP_DAYS} days ago are added up into one opening balance. What's in each bag and how much money everyone has stay exactly the same, but those old changes and bag entries can no longer be undone one by one. It can't be taken back, so download a backup first (Campaigns screen) if you might want them.`,
+        { yes: 'Clear them out', danger: true });
+      if (!ok) return;
+      state2.pruning = true; more();
+      try {
+        const n = await camp.pruneHistory(HISTORY_KEEP_DAYS, done => { const b = $('.prune'); if (b) b.textContent = `Clearing… ${done}`; });
+        const m = await camp.rollUpLedger(LEDGER_KEEP_DAYS);
+        toast(n || m ? `Cleared ${n} old change${n === 1 ? '' : 's'} and rolled up ${m} bag entr${m === 1 ? 'y' : 'ies'}.` : 'Nothing old to clear out.');
+      } catch (err) { console.error(err); toast(`Stopped part-way: ${err.message || err}. Run it again to finish.`, { error: true }); }
+      state2.pruning = false; render();
+      return;
+    }
     const b = ev.target.closest('.undo');
     if (!b) return;
     const entry = camp.historyEntries().find(x => x.id === b.dataset.id);

@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Team screen buttons</title>
+<style>body{font:14px system-ui;padding:1rem} .ok{color:#2f7a3d} .bad{color:#a3302a;font-weight:700}</style></head>
+<body><h1>Team screen buttons</h1>
+<p>Clicks through the Team screen of the real app with a throwaway campaign and checks what each button saves.
+Puts this browser's saved app data back when it ends. Close other tabs of the app first.</p>
+<ol id="out"></ol><p id="sum"></p>
+<script type="module">
+import { startApp, finish, t, eq, ok, sleep, ME } from './harness.js';
+
+let app = await startApp({ hash: 'team/t1' });
+const pk = () => app.get('pokemon', 'p1');
+const tr = () => app.get('trainers', 't1');
+const within = rec => `[data-rec="${rec}"]`;
+const stepper = (rec, field, dir) => app.$(`${within(rec)} [data-step="${field}"] .${dir}`);
+
+await t('the trainer sheet opens with the seeded trainer and Pokemon', async () => {
+  await app.waitFor('Ash');
+  ok(app.text().includes('Pip'), 'Pip is not shown');
+  app.noErrors();
+});
+
+await t("Health − and + change the trainer's Health, within its maximum", async () => {
+  await app.click(stepper('trainers:t1', 'health', 'minus'));
+  await app.waitFor(() => tr().health === 12);
+  await app.click(stepper('trainers:t1', 'health', 'plus'));
+  await app.click(stepper('trainers:t1', 'health', 'plus'));   // already at the maximum, 13
+  await app.waitFor(() => tr().health === 13);
+  await sleep(100);
+  eq(tr().health, 13);
+  app.noErrors();
+});
+
+await t("a Pokemon's Health −, and fainting at 0 clears its conditions", async () => {
+  const p = pk(); p.health = 1; p.status = ['Burned'];
+  localStorage.setItem('utt:c:flows-test:pokemon', JSON.stringify({ p1: p }));
+  app = await startApp({ hash: 'team/t1', seed: { ...seedNow(), pokemon: [p] } });
+  await app.click(stepper('pokemon:p1', 'health', 'minus'));
+  await app.waitFor(() => pk().health === 0);
+  eq(pk().status, []);
+  app.noErrors();
+});
+
+await t('Friendship − and + change Companion Points', async () => {
+  const before = pk().companion.points;
+  await app.click(stepper('pokemon:p1', 'companion.points', 'plus'));
+  await app.waitFor(() => pk().companion.points === before + 1);
+  await app.click(stepper('pokemon:p1', 'companion.points', 'minus'));
+  await app.waitFor(() => pk().companion.points === before);
+  app.noErrors();
+});
+
+await t('EXP buttons add EXP, doubled while the Pokemon is below its trainer\'s level, and −½ takes it away', async () => {
+  // Rank 2, trainer level 2: not below, so +1 adds 1
+  const before = +pk().exp;
+  await app.click(`${within('pokemon:p1')} .add-exp[data-n="1"]`);
+  await app.waitFor(() => +pk().exp === before + 1);
+  await app.click(`${within('pokemon:p1')} .add-exp[data-n="-0.5"]`);
+  await app.waitFor(() => +pk().exp === before + 0.5);
+  // a trainer of level 5: the same button adds 2
+  const s = seedNow(); s.trainers[0].level = 5;
+  app = await startApp({ hash: 'team/t1', seed: s });
+  const was = +pk().exp;
+  await app.click(`${within('pokemon:p1')} .add-exp[data-n="1"]`);
+  await app.waitFor(() => +pk().exp === was + 2);
+  app.noErrors();
+});
+
+await t('To the box and back to the team', async () => {
+  await app.click(`${within('pokemon:p1')} .move-place`);
+  await app.waitFor(() => pk().place === 'box');
+  await app.click('[data-tab="box"]');
+  await app.click(`${within('pokemon:p1')} .move-place`);
+  await app.waitFor(() => pk().place === 'team');
+  app.noErrors();
+});
+
+await t('a seventh Pokemon can\'t join a full team from the box', async () => {
+  const s = seedNow();
+  const base = s.pokemon[0];
+  s.pokemon = [...Array(6)].map((_, i) => ({ ...base, id: `p${i + 1}`, nickname: `Pk${i + 1}`, place: 'team', order: i }))
+    .concat({ ...base, id: 'p7', nickname: 'Boxed', place: 'box', order: 7 });
+  app = await startApp({ hash: 'team/t1', seed: s });
+  await app.click('[data-tab="box"]');
+  await app.click(`${within('pokemon:p7')} .move-place`);
+  await sleep(200);
+  eq(app.get('pokemon', 'p7').place, 'box');
+  ok(/already has 6/.test(app.toast()), `the toast said: ${app.toast()}`);
+  app.noErrors();
+  app = await startApp({ hash: 'team/t1' });
+});
+
+await t('Rank up adds a Rank, raises Health with the maximum, and asks for new moves', async () => {
+  const before = pk();
+  await app.click(`${within('pokemon:p1')} .rank-up`).catch(async () => {
+    // the button shows once there's enough EXP: give it some
+    const s = seedNow(); s.pokemon[0].exp = 999;
+    app = await startApp({ hash: 'team/t1', seed: s });
+    await app.click(`${within('pokemon:p1')} .rank-up`);
+  });
+  await app.waitFor(() => +pk().rank === +before.rank + 1);
+  ok(pk().movesPending === true, 'movesPending is not set');
+  ok(pk().health >= before.health, 'Health went down');
+  app.noErrors();
+});
+
+await t('Add a Pokemon: the form saves a sheet with the species\' details and marks it caught', async () => {
+  app = await startApp({ hash: 'team/t1' });
+  await app.click('.add-pk');
+  const d = app.dialog();
+  app.fill(d.querySelector('[name=species]'), 'bulbasaur');
+  app.fill(d.querySelector('[name=nickname]'), 'Bulb');
+  app.fill(d.querySelector('[name=rank]'), '3');
+  app.fill(d.querySelector('[name=how]'), 'starter');
+  app.fill(d.querySelector('[name=roll]'), false);
+  await app.submit(d.querySelector('form'));
+  const p = await app.waitFor(() => app.docs('pokemon').find(x => x.nickname === 'Bulb'));
+  eq([p.species, p.rank, p.companion.points, p.trainerId, p.owner, p.place], ['Bulbasaur', 3, 5, 't1', ME, 'team']);
+  ok(p.types.includes('Grass'), `types: ${p.types}`);
+  ok(p.health > 0, 'no Health');
+  await app.waitFor(() => tr().dex.caught.includes('Bulbasaur'));
+  app.noErrors();
+});
+
+await t('Add a Pokemon with the rolls on: they go to the roll log', async () => {
+  const rolls = app.docs('rolls').length;
+  await app.click('.add-pk');
+  const d = app.dialog();
+  app.fill(d.querySelector('[name=species]'), 'Eevee');
+  await app.submit(d.querySelector('form'));
+  const p = await app.waitFor(() => app.docs('pokemon').find(x => x.species === 'Eevee'));
+  ok(p.nature, 'no nature rolled');
+  ok(app.docs('rolls').length > rolls, 'nothing in the roll log');
+  app.noErrors();
+});
+
+await t('Release asks first, and deletes the sheet only on yes', async () => {
+  const confirmBtn = cls => app.$$('.modal-wrap').pop().querySelector(cls);
+  await app.click('.open-pk.icon-btn[data-id="p1"]');
+  await app.click('.release-pk');
+  await app.waitFor(() => /Release Pip\?/.test(app.$$('.modal-wrap').pop()?.textContent));
+  await app.click(confirmBtn('button:not(.danger):not(.primary):not(.close)'));
+  await sleep(150);
+  ok(pk(), 'released on cancel');
+  await app.click('.release-pk');
+  await app.waitFor(() => /Release Pip\?/.test(app.$$('.modal-wrap').pop()?.textContent));
+  await app.click(confirmBtn('button.danger, button.primary'));
+  await app.waitFor(() => !pk(), { what: 'the sheet to go' });
+  app.noErrors();
+});
+
+await t('New trainer: the form refuses more than 15 points and saves a fresh trainer', async () => {
+  app.closeDialogs();
+  await app.go('team/@list');
+  await app.click('.new-trainer');
+  const f = await app.waitFor(() => app.$('.new-trainer-form'));
+  app.fill(f.querySelector('[name=name]'), 'Misty');
+  for (const k of ['FORT', 'PHY', 'EDU', 'AWR', 'CHA']) app.fill(f.querySelector(`[name=${k}]`), 'd12');
+  await app.submit(f);
+  ok(/15/.test(f.querySelector('.msg').textContent), 'no message about the point buy');
+  await app.submit(f);   // a second try with the same stats still just shows the message
+  app.noErrors();
+  ok(!app.docs('trainers').find(x => x.name === 'Misty'), 'saved anyway');
+  for (const [k, v] of [['FORT', 'd8'], ['PHY', 'd10'], ['EDU', 'd6'], ['AWR', 'd6'], ['CHA', 'd6']]) app.fill(f.querySelector(`[name=${k}]`), v);
+  await app.submit(f);
+  const m = await app.waitFor(() => app.docs('trainers').find(x => x.name === 'Misty'));
+  eq([m.owner, m.level, m.stats.PHY, m.health], [ME, 0, 'd10', 5 + 10]);
+  await app.waitFor(() => app.w.location.hash === `#team/${m.id}`);
+  app.noErrors();
+});
+
+await t('Gain Fame: Set it puts the track to the number given, within 0–100', async () => {
+  app = await startApp({ hash: 'team/t1' });
+  await app.click('[data-tab="progress"]');
+  await app.click('.gain-fame-open');
+  const f = app.dialog().querySelector('form');
+  app.fill(f.querySelector('[name=setv]'), '250');
+  await app.click(f.querySelector('.set-fame'));
+  await app.waitFor(() => tr().fame.league === 100);
+  await app.click('.gain-fame-open');
+  const g = app.dialog().querySelector('form');
+  g.querySelector('[name=track][value=contest]').click();
+  app.fill(g.querySelector('[name=setv]'), '7');
+  await app.click(g.querySelector('.set-fame'));
+  await app.waitFor(() => tr().fame.contest === 7);
+  eq(tr().fame.league, 100);
+  app.noErrors();
+});
+
+await t('Gain Fame: Roll adds the die to the track and logs the roll', async () => {
+  const before = +tr().fame.league || 0, rolls = app.docs('rolls').length;
+  await app.click('.gain-fame-open');
+  const f = app.dialog().querySelector('form');
+  f.querySelector('[name=die][value=d2]').checked = true;
+  await app.submit(f);
+  await app.waitFor(() => (+tr().fame.league) > before || before === 100);
+  ok(app.docs('rolls').length > rolls, 'no roll logged');
+  app.noErrors();
+});
+
+await t('tapping a stat rolls it and logs the roll', async () => {
+  const rolls = app.docs('rolls').length;
+  await app.click('[data-tab="trainer"]').catch(() => {});
+  await app.click(`${within('trainers:t1')} .roll-btn[data-roll]`);
+  await app.waitFor(() => app.docs('rolls').length === rolls + 1);
+  const r = app.docs('rolls').sort((a, b) => (b.at || 0) - (a.at || 0))[0];
+  ok(r.by === ME && r.result?.total !== undefined, JSON.stringify(r));
+  app.noErrors();
+});
+
+await t('Pokedex: Mark seen, Mark caught and Not caught', async () => {
+  await app.click('[data-tab="dex"]');
+  const name = 'Charmander';
+  const tile = await app.waitFor(() => app.$(`.dex-pick[data-s="${name}"]`));
+  ok(tile.classList.contains('unknown'), tile.className);
+  await app.click(tile);
+  await app.click('.dex-mark[data-k="seen"]');
+  await app.waitFor(() => tr().dex.seen.includes(name));
+  await app.click('.dex-mark[data-k="caught"]');
+  await app.waitFor(() => tr().dex.caught.includes(name));
+  await app.click('.remove-dex[data-k="caught"]');
+  await app.waitFor(() => !tr().dex.caught.includes(name));
+  await app.click('.remove-dex[data-k="seen"]');
+  await app.waitFor(() => !tr().dex.seen.includes(name));
+  app.noErrors();
+});
+
+function seedNow() {
+  const all = c => app.docs(c);
+  return { trainers: all('trainers'), pokemon: all('pokemon'), ledger: all('ledger') };
+}
+
+await finish();
+</script></body></html>

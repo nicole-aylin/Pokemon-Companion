@@ -43,9 +43,10 @@ rules_version = '2';
 // - rolls, history, gm_history and ledger (the inventory ledger) are append-only: nobody can change
 //   an entry, and only the owner can delete one (the app does when it deletes the campaign, and
 //   when it moves old history entries into gm_history).
-// - chat (feature 41) is append-only too. The owner can delete a message. Whispers are not: they
-//   are saved in the player's private_<email> collection, so that player and the owner can change
-//   or delete them like anything else there.
+// - chat (feature 41) is append-only too. The owner can delete a message. Whispers between a
+//   player and the owner go in whispers_<player email>: private like private_<email> (that player
+//   and the owner only) and append-only like chat. Whispers from before that collection are in
+//   private_<email>, where that player and the owner can change or delete them like anything else.
 service cloud.firestore {
   match /databases/{database}/documents {
     function signedIn() { return request.auth != null && request.auth.token.email_verified == true; }
@@ -100,10 +101,10 @@ service cloud.firestore {
         function isOwner() { return signedIn() && camp().ownerEmail == myEmail(); }
         function isMember() { return signedIn() && myEmail() in camp().members; }
         function gmOnly() { return coll.matches('gm_.*'); }
-        function isPrivate() { return coll.matches('private_.*'); }
-        function mine() { return coll == 'private_' + myEmail(); }
+        function isPrivate() { return coll.matches('private_.*') || coll.matches('whispers_.*'); }
+        function mine() { return coll == 'private_' + myEmail() || coll == 'whispers_' + myEmail(); }
         function playerMay() { return isMember() && !gmOnly() && (!isPrivate() || mine()); }
-        function appendOnly() { return coll in ['chat', 'rolls', 'history', 'gm_history', 'ledger']; }
+        function appendOnly() { return coll in ['chat', 'rolls', 'history', 'gm_history', 'ledger'] || coll.matches('whispers_.*'); }
         function honestSender() { return request.resource.data.get('by', '') == myEmail(); }
         // ownerWrites and ownerDeletes: the same lists as OWNER_WRITES and OWNER_DELETES in js/store.js
         function ownerWrites() { return coll in ['rules', 'marts']; }

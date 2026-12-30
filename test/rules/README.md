@@ -34,10 +34,22 @@ emulator for the `demo-tasmere` test project.
 - `firestore.test.js` also covers the campaign makers list (`settings/creators`: who can create
   campaigns, and that nobody can read or change the list through the app) and the sprite pass
   (`players/<email>`: only your own, only naming a campaign that lists you, only `cid` and `at`).
+- `firestore.test.js` also covers eggs and breeding checks (owned like character sheets, but never
+  handed to another player) and chat whispers (a player's go in their own `private_` collection,
+  as themselves).
+- `firestore.test.js` reads `js/store.js` and checks it against the rules: `OWNER_WRITES`,
+  `OWNER_DELETES`, the append-only and character-sheet lists match the rules' own lists; every
+  `gm_` collection is closed to players; and every shared collection is read by members only, with
+  deletes as its group allows. A collection added to `store.js` that isn't in one of the test's
+  groups (`GROUPS`) fails, so a new feature's collection gets its rules decided before it ships.
 - `storage.test.js`: the sprite bucket, with the Firestore emulator alongside, because the Storage
   rules read the sprite pass: a member with a valid pass can read sprites; no pass, a forged pass,
   a pass for a campaign you left (or that dropped you, or was deleted), an unverified email or no
   sign-in can't. Nobody writes, and nothing outside `sprites/` is open.
+- `storage.test.js` also covers trainer sprites (`trainers/<campaign>/<trainer>/sprite.webp`): the
+  campaign's members read them (no sprite pass needed); only the trainer's player or the campaign
+  owner uploads or removes one, and only in a campaign they're still in; an upload must be
+  `image/webp` and at most 100 KB; and nothing but `sprite.webp`, with no deeper folders.
 
 The Firestore emulator can say it's ready a moment before it accepts rules on Windows
 (`ECONNRESET`), so `firestore.test.js` retries loading them for up to 15 seconds.

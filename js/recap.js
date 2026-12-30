@@ -63,7 +63,7 @@ export function buildRecap(camp, iso, { weatherLine = w => w?.label || '' } = {}
   }
   section('Eggs', eggLines);
 
-  const ledger = camp.all('ledger').filter(e => e.gameDate === iso);
+  const ledger = camp.all('ledger').filter(e => e.gameDate === iso && e.reason !== 'rollup');
   const undone = C.reversedIds(ledger);
   section('Bag changes', ledger.filter(e => !e.reverses && !undone.has(e.id)).sort((a, b) => (a.at || 0) - (b.at || 0))
     .map(e => `- ${holder(e.holder)}: ${C.describeEntry(e)}${e.note ? `. ${e.note}` : ''}`));

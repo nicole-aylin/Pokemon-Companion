@@ -9,7 +9,8 @@ dex) can get one: custom species, canon species and their forms, and Tasmere's r
 species with no art shows the app's usual type-coloured initial.
 
 For each one it takes its image from Art/Pokemon/ (case, spaces and punctuation ignored):
-  - a species: its name, such as Albuff.png or Gyarados.png
+  - a species: its name, such as Albuff.png or Gyarados.png (or <Species>_Canon, such as
+    Corsola_Canon.png)
   - a regional form: <Species>_Regional or <Species>_<FormName>_Regional, such as
     Gyarados_Regional.png, or Chatot_Galah_Regional.png for "Chatot (Regional, Galah Form)"
   - another form: <Species>_<FormName>, such as Oricorio_Baile.png for "Oricorio (Baile Style)"
@@ -104,6 +105,8 @@ def art_keys(name: str) -> list[str]:
         regional = re.search(r"\bregional\b", form.group(1), flags=re.I)
         keys.append(key(base(name)) + words + ("regional" if regional else ""))
     keys.append(key(name))
+    if not form:
+        keys.append(key(name) + "canon")      # Corsola_Canon.png, beside Corsola_Bleached_Regional.png
     return list(dict.fromkeys(keys))
 
 

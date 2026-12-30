@@ -45,7 +45,9 @@ const VIEWS = {
   // reached from those
   encounters: { label: 'Wild', mod: encountersView, needsCampaign: true, hidden: true, navAs: 'battles' },
   contests: { label: 'Contests', mod: contestsView, needsCampaign: true, hidden: true, navAs: 'battles' },
-  map: { label: 'Map', mod: mapView, needsCampaign: true, hidden: true, navAs: 'region' },
+  // only where there's a map to see: a campaign that has one, or (owner only, to load it) a Tasmere
+  // campaign, the one region with a map file
+  map: { label: 'Map', mod: mapView, needsCampaign: true, hidden: true, navAs: 'region', when: c => !!c.get('meta', 'map') || (c.isOwner && mapView.hasMapFile(c)) },
   story: { label: 'Story', mod: storyView, needsCampaign: true, hidden: true, navAs: 'region' },
   marts: { label: 'Shopping', mod: martsView, needsCampaign: true, hidden: true, navAs: 'region' },
   rumors: { label: 'Rumors', mod: rumorsView, needsCampaign: true, hidden: true, navAs: 'region', section: 'story' },
@@ -117,7 +119,7 @@ function openCampaign(id, { quiet = false, view = 'team' } = {}) {
   if (!rec) return;
   ctx.campaign?.close();
   ctx.campaign = new Campaign(ctx.backend, rec).open();
-  ctx.campaign.onChange(coll => { mounted?.view.update?.(coll); popup?.view.update?.(coll); });
+  ctx.campaign.onChange(coll => { mounted?.view.update?.(coll); popup?.view.update?.(coll); if (coll === 'meta') refreshSections(); });
   // finish my part of any accepted trade (moving my Pokemon), whichever screen is open
   const camp = ctx.campaign;
   camp.whenLoaded().then(() => {
@@ -204,10 +206,19 @@ function route() {
   window.scrollTo(0, 0);
 }
 
+/** Redraws the open screen's section tabs (a section with `when` may come or go). */
+function refreshSections() {
+  if (!mounted) return;
+  const old = document.querySelector('#view > nav.sections');
+  const [fresh] = sectionTabs(mounted.name);
+  if (old && fresh) old.replaceWith(fresh); else if (old) old.remove(); else if (fresh) document.getElementById('view').prepend(fresh);
+}
+
 /** The section tabs along the top of a screen whose tab has sections (Battle, World, Campaigns). */
 function sectionTabs(name) {
   const tab = VIEWS[name].sections ? name : VIEWS[name].navAs;
-  const list = (VIEWS[tab]?.sections || []).filter(k => !VIEWS[k].needsCampaign || ctx.campaign);
+  // a section can show only sometimes (`when`), but the screen that's open always keeps its tab
+  const list = (VIEWS[tab]?.sections || []).filter(k => (!VIEWS[k].needsCampaign || ctx.campaign) && (!VIEWS[k].when || k === name || (ctx.campaign && VIEWS[k].when(ctx.campaign))));
   if (list.length < 2) return [];
   const here = VIEWS[name].section || name;
   const el = document.createElement('nav');

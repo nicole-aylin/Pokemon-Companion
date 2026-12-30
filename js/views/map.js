@@ -36,6 +36,9 @@ function loadLeaflet() {
 }
 
 const WAYS = new Set(['route', 'rail', 'ferry']);
+
+/** True if there's a map file for this campaign's region: only Tasmere has one (tools/build_map.py). */
+export const hasMapFile = camp => String(camp.record.region || '').trim().toLowerCase() === 'tasmere';
 const hover = matchMedia('(hover: hover)').matches;
 
 export function mount(root, ctx) {
@@ -60,7 +63,7 @@ export function mount(root, ctx) {
   root.innerHTML = `<section class="scr map-scr">
       <div class="map-bar">
         <select class="map-find" aria-label="Find a place on the map"></select>
-        ${owner ? `<label class="check small"><input type="checkbox" class="map-hidden" checked> Hidden too</label>
+        ${owner && (meta() || hasMapFile(camp)) ? `<label class="check small"><input type="checkbox" class="map-hidden" checked> Hidden too</label>
           <button class="map-load">Load map positions…</button><input type="file" class="map-file" accept=".json,application/json" hidden>` : ''}
       </div>
       <div class="map-box"><div class="map-canvas" role="application" aria-label="Region map"></div>
@@ -124,9 +127,11 @@ export function mount(root, ctx) {
   }
 
   function empty() {
-    canvas.innerHTML = `<div class="map-msg"><p><strong>This campaign has no map yet.</strong></p>
-      <p class="muted">${owner ? 'Pick <strong>Load map positions…</strong> and choose <code>App-Import/tasmere-map.json</code> (made by <code>python app/tools/build_map.py</code>). It puts each town, place and route on the map. Hidden places stay hidden from players.'
-        : 'The campaign owner can add it from this screen.'}</p></div>`;
+    // only the owner of a Tasmere campaign gets here without a map (app.js hides the tab otherwise)
+    canvas.innerHTML = owner && hasMapFile(camp) ? `<div class="map-msg"><p><strong>This campaign has no map yet.</strong></p>
+      <p class="muted">Pick <strong>Load map positions…</strong> and choose <code>App-Import/tasmere-map.json</code>, made by <code>python app/tools/build_map.py</code>. It puts each town, place and route on the map. Hidden places stay hidden from players.</p>
+      <p class="muted">Players see the Map tab once the map is loaded.</p></div>`
+      : '<div class="map-msg"><p><strong>This campaign has no map.</strong></p></div>';
     find.hidden = true;
   }
 
@@ -279,7 +284,7 @@ export function mount(root, ctx) {
       return d.kind === 'ferry' && ends.length === 2 ? ports(ends.map(id => placeName(camp, id))) : `${d.kind}:${norm(d.name)}`;
     };
     let placedN = 0;
-    const missing = [];
+    const missing = [], writes = [];
     for (const coll of ['locations', 'gm_locations']) {
       const docs = [];
       for (const doc of camp.all(coll)) {
@@ -298,7 +303,14 @@ export function mount(root, ctx) {
         placedN++;
         if (JSON.stringify(doc.map) !== JSON.stringify(pos)) docs.push({ ...doc, map: pos });
       }
-      if (docs.length) await camp.putMany(coll, docs, coll === 'gm_locations' ? `Map positions: ${docs.length} hidden places` : `Map positions: ${docs.length} places`);
+      if (docs.length) writes.push([coll, docs]);
+    }
+    // a map for another region matches nothing here: say so and change nothing
+    if (!placedN) {
+      throw new Error(`None of this campaign's places are in that map file${file.name ? ` (it's the map of ${file.name})` : ''}, so nothing was changed. A map file only fits the region it was made for.`);
+    }
+    for (const [coll, docs] of writes) {
+      await camp.putMany(coll, docs, coll === 'gm_locations' ? `Map positions: ${docs.length} hidden places` : `Map positions: ${docs.length} places`);
     }
     await camp.put('meta', { id: 'map', name: file.name || '', image: file.image, width: file.width, height: file.height, built: file.built || '' }, 'Region map');
     toast(`${placedN} places and routes are on the map.${missing.length ? ` ${missing.length} have no position: ${missing.slice(0, 6).join(', ')}${missing.length > 6 ? '…' : ''}.` : ''}`);

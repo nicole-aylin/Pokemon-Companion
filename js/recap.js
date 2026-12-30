@@ -1,5 +1,6 @@
 // The daily recap (feature 22): a Markdown summary of one in-game day, built from its events, how
-// each trainer spent it, encounters, battles, contests, Eggs, bag changes, notes and rolls. The
+// each trainer spent it, encounters, battles, contests, Eggs, bag changes, notes, the scene chat's
+// in-character lines (feature 41; not whispers) and rolls. The
 // Calendar shows it for editing and saves it as the day's note (tagged "recap").
 //
 // Only shared records go in: a player's private notes and the owner's gm_ collections stay out,
@@ -13,6 +14,7 @@ export const recapTitle = iso => `Recap: ${D.shortDate(iso)}`;
 export const recapNote = (camp, iso) => camp.all('notes').find(n => n.day === iso && (n.tags || []).includes(RECAP_TAG)) || null;
 
 const MAX_ROLLS = 25;
+const MAX_SCENE = 60;
 
 /**
  * Builds the recap. `camp` needs all(coll) and get(coll, id). opts.weatherLine(weather) turns a
@@ -65,6 +67,16 @@ export function buildRecap(camp, iso, { weatherLine = w => w?.label || '' } = {}
   const undone = C.reversedIds(ledger);
   section('Bag changes', ledger.filter(e => !e.reverses && !undone.has(e.id)).sort((a, b) => (a.at || 0) - (b.at || 0))
     .map(e => `- ${holder(e.holder)}: ${C.describeEntry(e)}${e.note ? `. ${e.note}` : ''}`));
+
+  // only the chat that is loaded (the newest messages): a recap made long after the day may miss some
+  const scene = camp.all('chat').filter(m => m.gameDate === iso && m.kind === 'ic').sort((a, b) => (a.at || 0) - (b.at || 0));
+  if (scene.length) {
+    const flat = t => String(t || '').replace(/\s*\n\s*/g, ' ');
+    const lines = scene.slice(0, MAX_SCENE).map(m => m.as?.kind === 'narrator' ? `- *${flat(m.text)}*`
+      : m.emote ? `- *${m.as?.name || 'Someone'} ${flat(m.text)}*` : `- **${m.as?.name || 'Someone'}:** ${flat(m.text)}`);
+    if (scene.length > MAX_SCENE) lines.push(`- …and ${scene.length - MAX_SCENE} more (Chat)`);
+    section('Scene', lines);
+  }
 
   const notes = camp.all('notes').filter(n => n.day === iso && !(n.tags || []).includes(RECAP_TAG));
   section('Notes', notes.map(n => `- ${n.title || 'Untitled'}`));

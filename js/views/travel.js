@@ -37,13 +37,13 @@ export function mount(root, ctx) {
 
   // ---------------------------------------------------------------- campaign data
   const S = () => T.settingsOf(camp);
-  const trainers = () => camp.all('trainers').sort((a, b) => (b.owner === me) - (a.owner === me) || a.name.localeCompare(b.name));
+  const trainers = () => camp.all('trainers').sort((a, b) => (b.owner === me) - (a.owner === me) || String(a.name ?? '').localeCompare(String(b.name ?? '')));
   const canEdit = t => owner || t?.owner === me;
   const shared = () => camp.all('locations');
   const hidden = () => (owner ? camp.all('gm_locations') : []);
   const allPlaces = () => [...shared(), ...hidden()];
   const hiddenIds = () => new Set(hidden().map(p => p.id));
-  const nodes = () => allPlaces().filter(p => NODE_KINDS.has(p.kind)).sort((a, b) => a.name.localeCompare(b.name));
+  const nodes = () => allPlaces().filter(p => NODE_KINDS.has(p.kind)).sort((a, b) => String(a.name ?? '').localeCompare(String(b.name ?? '')));
   /** A place's name for this person: the owner sees hidden names, players see what's shared. */
   const nameFor = (id, fallback = '') => findPlace(camp, id)?.name || fallback || '(unknown place)';
   const legName = l => (l.hidden && owner ? `${nameFor(l.id, l.name)} 🔒` : l.name);
@@ -109,7 +109,7 @@ export function mount(root, ctx) {
   }
   function placeOptions(sel, list) {
     const groups = new Map();
-    for (const p of [...list].sort((a, b) => (a.number ?? 999) - (b.number ?? 999) || a.name.localeCompare(b.name))) {
+    for (const p of [...list].sort((a, b) => (a.number ?? 999) - (b.number ?? 999) || String(a.name ?? '').localeCompare(String(b.name ?? '')))) {
       const g = KINDS[p.kind]?.group || 'places';
       if (!groups.has(g)) groups.set(g, []);
       groups.get(g).push(p);
@@ -190,7 +190,7 @@ export function mount(root, ctx) {
     }
     const p = T.plan(legs, { speed: T.travelSpeed(state.mount) });
     el.innerHTML = `<ol class="legs">${p.legs.map(l => `<li>${legLine(l)}</li>`).join('')}</ol>
-      <p class="small">About <strong>${p.total} day${p.total === 1 ? '' : 's'}</strong> before the pace roll${state.mount ? ` (riding: ${T.travelSpeed(state.mount)} miles a day)` : ''}.</p>`;
+      <p class="small">About <strong>${esc(p.total)} day${p.total === 1 ? '' : 's'}</strong> before the pace roll${state.mount ? ` (riding: ${T.travelSpeed(state.mount)} miles a day)` : ''}.</p>`;
     btn.disabled = false;
   }
   function legLine(l, cur = false) {
@@ -227,9 +227,9 @@ export function mount(root, ctx) {
     const status = j.status !== 'travelling';
     const dayN = j.days.length + (di >= 0 ? 0 : 1);
     const stateOf = i => i < cur ? ['done', 'Done'] : i === cur ? ['now', j.status === 'travelling' ? 'Today' : 'Here'] : ['next', `≈ ${fmtDays(j.legs[i].scaled ?? j.legs[i].days)}`];
-    return `<div class="lbl">Journey · day ${Math.max(dayN, 1)} of about ${j.total}${status ? ` · ${j.status}` : ''}</div>
+    return `<div class="lbl">Journey · day ${Math.max(dayN, 1)} of about ${esc(j.total)}${status ? ` · ${j.status}` : ''}</div>
       <h1 class="g tv-title">${esc(j.fromName)} → ${esc(j.toName)}</h1>
-      <div class="small">Set out ${esc(D.shortDate(j.started))} · pace d6 rolled ${j.pace.roll}: ${esc(j.pace.label)}${j.mount ? ` · riding, ${j.speed} miles a day` : ''}</div>
+      <div class="small">Set out ${esc(D.shortDate(j.started))} · pace d6 rolled ${esc(j.pace.roll)}: ${esc(j.pace.label)}${j.mount ? ` · riding, ${j.speed} miles a day` : ''}</div>
       <div class="journey-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><span style="width:${pct}%"></span></div>
       <div class="small muted">${fmtDays(j.done)} of ${fmtDays(j.sum)} travelled · about ${T.daysLeft(j)} day${T.daysLeft(j) === 1 ? '' : 's'} left</div>
       <ol class="leg-line">${j.legs.map((l, i) => { const [k, label] = stateOf(i), kind = { route: 'Road', rail: 'Rail', ferry: 'Ferry' }[l.kind];
@@ -478,11 +478,11 @@ export function mount(root, ctx) {
     const s = S();
     const { weather: _old, ...own } = camp.get('meta', 'travel') || {};   // weather: the d20 tables before hex flowers
     const m = modal('Travel and weather tables', `<form class="form travel-tables">
-      <div class="two"><label>Rumor check DC (d20) <input name="rumorDC" type="number" min="1" max="21" value="${s.rumorDC}"></label>
-        <label>Progress in obstacle weather (days) <input name="slowed" type="number" min="0" max="1" step="0.25" value="${s.slowed}"></label></div>
-      <div class="two"><label>A route with no travel time (days) <input name="routeDays" type="number" min="0.25" max="30" step="0.25" value="${s.routeDays}"></label>
-        <label>A ferry with no travel time (days) <input name="ferryDays" type="number" min="0.25" max="30" step="0.25" value="${s.ferryDays}"></label></div>
-      <label>Each railway hop (days) <input name="railDays" type="number" min="0" max="5" step="0.05" value="${s.railDays}"></label>
+      <div class="two"><label>Rumor check DC (d20) <input name="rumorDC" type="number" min="1" max="21" value="${esc(s.rumorDC)}"></label>
+        <label>Progress in obstacle weather (days) <input name="slowed" type="number" min="0" max="1" step="0.25" value="${esc(s.slowed)}"></label></div>
+      <div class="two"><label>A route with no travel time (days) <input name="routeDays" type="number" min="0.25" max="30" step="0.25" value="${esc(s.routeDays)}"></label>
+        <label>A ferry with no travel time (days) <input name="ferryDays" type="number" min="0.25" max="30" step="0.25" value="${esc(s.ferryDays)}"></label></div>
+      <label>Each railway hop (days) <input name="railDays" type="number" min="0" max="5" step="0.05" value="${esc(s.railDays)}"></label>
       <label>Travel events, one per d20 row <textarea name="events" rows="10">${esc(s.events.join('\n'))}</textarea></label>
       <p class="muted small">Tags in braces also do something: ${T.EVENT_TAGS.map(t => `{${t}}`).join(' ')}. {delay} and {ahead} change the day's progress by half a day on a road.</p>
       <h3>Weather hex flowers</h3>

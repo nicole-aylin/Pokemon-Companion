@@ -16,6 +16,7 @@ import * as C from '../characters.js';
 import * as D from '../days.js';
 import * as breedingView from './breeding.js';
 import { typeLoz, typeFill, badgeSvg, ribbonSvg, RIBBON_KINDS } from '../icons.js';
+import { avatar } from '../sprites.js';
 
 // The trainer page's tabs. 'trainer' is the trainer panel on its own (phones: on wide screens it is always
 // beside the team); 'sheet' edits the whole trainer sheet.
@@ -58,7 +59,7 @@ export function mount(root, ctx, param) {
   const R = { dex: new Map(), moves: new Map(), abilities: new Map(), items: new Map(), archetypes: [] };
   let pending = false;
 
-  const trainers = () => camp.all('trainers').sort((a, b) => (b.owner === me) - (a.owner === me) || a.name.localeCompare(b.name));
+  const trainers = () => camp.all('trainers').sort((a, b) => (b.owner === me) - (a.owner === me) || String(a.name ?? '').localeCompare(String(b.name ?? '')));
   const pokemonOf = tid => camp.all('pokemon').filter(p => p.trainerId === tid).sort((a, b) => (a.order ?? 0) - (b.order ?? 0) || (a.at || 0) - (b.at || 0));
   const ledger = () => camp.all('ledger').sort((a, b) => (a.at || 0) - (b.at || 0));
   const canEdit = rec => camp.isOwner || rec?.owner === me;
@@ -115,7 +116,7 @@ export function mount(root, ctx, param) {
 
   function healthBar(cur, max) {
     const pct = max ? Math.max(0, Math.min(100, (cur / max) * 100)) : 0;
-    return `<span class="hbar ${cur <= 0 ? 'out' : pct <= 33 ? 'low' : ''}" title="${cur} of ${max} Health"><span style="width:${pct}%"></span></span>`;
+    return `<span class="hbar ${cur <= 0 ? 'out' : pct <= 33 ? 'low' : ''}" title="${esc(cur)} of ${esc(max)} Health"><span style="width:${pct}%"></span></span>`;
   }
 
   function listPage() {
@@ -167,7 +168,7 @@ export function mount(root, ctx, param) {
   /** The last roll made from a panel, shown in its LCD (everyone's rolls are in the roll log too). */
   const lcd = (rec, hint) => {
     const l = state.last[rec];
-    return `<div class="lcd" data-for="${esc(rec)}" aria-live="polite">${l ? `<span class="n">${l.n}</span><span>${esc(l.text)}</span>` : `<span class="muted-lcd">${esc(hint)}</span>`}</div>`;
+    return `<div class="lcd" data-for="${esc(rec)}" aria-live="polite">${l ? `<span class="n">${esc(l.n)}</span><span>${esc(l.text)}</span>` : `<span class="muted-lcd">${esc(hint)}</span>`}</div>`;
   };
 
   function trainerPanel(t, edit) {
@@ -183,9 +184,9 @@ export function mount(root, ctx, param) {
         <div class="hp-num"><span class="stepper" data-step="health" data-min="${C.trainerDeathAt(t)}" data-max="${max}"><button class="minus" ${dis(edit)} aria-label="1 damage">−</button><strong>${hp} / ${max}</strong><button class="plus" ${dis(edit)} aria-label="Heal 1">+</button></span><div class="lbl">Health</div></div></div>
       <span class="bar ${pct <= 50 ? 'low' : ''}"><span style="width:${pct}%"></span></span>
       ${(t.status || []).length ? `<div class="row wrap">${t.status.map(x => `<span class="pill status">${esc(x)}</span>`).join('')}</div>` : ''}
-      <div><div class="lbl-row"><span class="lbl">Stats · tap to roll</span><span class="lbl">${spent} / ${C.POINT_BUY} pts</span></div>
-        <div class="stat-keys">${C.TRAINER_STATS.map(([k, name]) => { const d = t.stats?.[k];
-          return `<button class="key c roll-btn" data-roll="${d ? `${d}! + ${level}` : ''}" data-why="${esc(t.name)}: ${name}" ${d ? '' : 'disabled'} title="${name}: ${d ? `${d} + ${level}` : 'no die yet'}"><span class="lbl">${k}</span><strong>${esc(d || '–')}</strong></button>`; }).join('')}</div></div>
+      <div><div class="lbl-row"><span class="lbl">Stats · tap to roll</span><span class="lbl">${spent} / ${esc(C.POINT_BUY)} pts</span></div>
+        <div class="stat-keys">${C.TRAINER_STATS.map(([k, name]) => { const d = esc(t.stats?.[k] || '');
+          return `<button class="key c roll-btn" data-roll="${d ? `${d}! + ${level}` : ''}" data-why="${esc(t.name)}: ${name}" ${d ? '' : 'disabled'} title="${name}: ${d ? `${d} + ${level}` : 'no die yet'}"><span class="lbl">${k}</span><strong>${d || '–'}</strong></button>`; }).join('')}</div></div>
       <div class="tr-tiles">
         <button class="tile go-sheet"><span class="g">${+t.honour || 0}</span><span class="lbl">Honour</span></button>
         <button class="tile go-sheet" title="League ${+fame.league || 0} · Contest ${+fame.contest || 0} · Public ${+fame.public || 0}"><span class="g">${+fame.league || 0}</span><span class="lbl">League Fame</span></button>
@@ -207,10 +208,10 @@ export function mount(root, ctx, param) {
       const name = p.nickname || p.species || 'Unnamed', kind = p.companion?.kind || 'friendship';
       const ei = C.expInfo(p);
       return `<button class="scr pk-tile pick-pk ${p.id === state.selPk ? 'sel' : ''}" data-id="${esc(p.id)}" aria-pressed="${p.id === state.selPk}">
-        <span class="mono" style="background:${typeFill(p.types)}">${esc(name[0] || '?')}</span>
+        ${avatar({ species: p.species, gender: p.gender, label: name, bg: typeFill(p.types) })}
         <span class="pk-tile-body"><span class="pk-tile-name"><strong>${esc(name)}</strong>${p.shiny ? ' ✦' : ''}<span class="muted small">${esc(p.species && p.species !== name ? `${p.species} · ` : '')}R${+p.rank || 1}</span></span>
           <span class="row wrap tight">${typeLoz(p.types || [])}${(p.status || []).map(x => `<span class="pill status">${esc(x)}</span>`).join('')}${hp <= 0 ? '<span class="pill status">Fainted</span>' : ''}${ei.canRankUp ? '<span class="pill ok">Can Rank up</span>' : ''}</span>
-          <span class="pk-hp"><span class="bar thin ${pct <= 50 ? 'low' : ''}"><span style="width:${pct}%"></span></span><span class="small"><strong>${hp} / ${max}</strong></span></span>
+          <span class="pk-hp"><span class="bar thin ${pct <= 50 ? 'low' : ''}"><span style="width:${pct}%"></span></span><span class="small"><strong>${esc(hp)} / ${esc(max)}</strong></span></span>
           <span class="small muted">${esc([p.nature, `${kind[0].toUpperCase()}${kind.slice(1)} ${+p.companion?.points || 0}/${C.COMPANION[kind]}`].filter(Boolean).join(' · '))}</span></span></button>`;
     };
     const empties = tab === 'pokemon' ? Math.max(0, 6 - list.length) : 0;
@@ -234,7 +235,7 @@ export function mount(root, ctx, param) {
     const moves = (p.moves || []).filter(Boolean);
     const skills = [p.speciesSkill, p.randomSkill].filter(Boolean);
     return `<section class="scr pk-panel" data-rec="pokemon:${esc(p.id)}">
-      <div class="pk-head"><span class="mono big" style="background:${typeFill(p.types)}">${esc(name[0] || '?')}</span>
+      <div class="pk-head">${avatar({ species: p.species, gender: p.gender, label: name, bg: typeFill(p.types), cls: 'big' })}
         <div class="grow"><h2>${esc(name)} <span class="muted sub">${g}${esc(p.species && p.species !== name ? `${p.species} · ` : '')}Rank ${rank}</span></h2>
           <div class="small">${esc([p.ability, p.heldItem && `holding ${p.heldItem}`].filter(Boolean).join(' · ') || 'No ability set')}</div></div>
         ${typeLoz(p.types || [], { big: true })}</div>
@@ -311,10 +312,10 @@ export function mount(root, ctx, param) {
       ${statusEditor(t, edit, C.TRAINER_STATUS_MAX)}
     </section>
     <section class="card">
-      <h2>Stats <span class="badge ${spent > C.POINT_BUY ? 'unsafe' : spent === C.POINT_BUY ? 'safe' : ''}">${spent}/${C.POINT_BUY} points</span></h2>
+      <h2>Stats <span class="badge ${spent > C.POINT_BUY ? 'unsafe' : spent === C.POINT_BUY ? 'safe' : ''}">${spent}/${esc(C.POINT_BUY)} points</span></h2>
       <div class="stat-grid">${C.TRAINER_STATS.map(([k, name]) => `<label>${name}
         <span class="row">${sel(`stats.${k}`, t.stats?.[k] || '', [['', '–'], 'd4', 'd6', 'd8', 'd10', 'd12'], edit)}
-        <button class="roll-btn" data-roll="${t.stats?.[k] ? `${t.stats[k]}! + ${level}` : ''}" data-why="${esc(t.name)}: ${name}" ${t.stats?.[k] ? '' : 'disabled'} aria-label="Roll ${name}">⚄</button></span></label>`).join('')}</div>
+        <button class="roll-btn" data-roll="${t.stats?.[k] ? `${esc(t.stats[k])}! + ${esc(level)}` : ''}" data-why="${esc(t.name)}: ${name}" ${t.stats?.[k] ? '' : 'disabled'} aria-label="Roll ${name}">⚄</button></span></label>`).join('')}</div>
       <p class="muted small">15-point buy: d4 = 1, d6 = 2, d8 = 3, d10 = 4, d12 = 5. Stat rolls add your Trainer Level.</p>
     </section>
     <section class="card">
@@ -337,7 +338,7 @@ export function mount(root, ctx, param) {
         const pts = +t.skills?.[name] || 0;
         const add = level + pts + bonus.points;
         return `<tr><td>${esc(name)}</td><td>${num(`skills.${name}`, pts || '', edit, `min="0" max="${C.SKILL_MAX}" class="pts"`)}</td>
-          <td>${stats.map(s => t.stats?.[s] ? `<button class="roll-btn small" data-roll="${t.stats[s]}! + ${add}" data-why="${esc(t.name)}: ${name} (${s})${esc(bonus.why)}">${s} ${t.stats[s]}+${add}</button>` : `<span class="muted small">${s} ?</span>`).join(' ')}</td></tr>`;
+          <td>${stats.map(s => t.stats?.[s] ? `<button class="roll-btn small" data-roll="${esc(t.stats[s])}! + ${add}" data-why="${esc(t.name)}: ${name} (${s})${esc(bonus.why)}">${s} ${esc(t.stats[s])}+${add}</button>` : `<span class="muted small">${s} ?</span>`).join(' ')}</td></tr>`;
       }).join('')}
       </tbody></table>
       <h3>Type Specialization</h3>
@@ -351,7 +352,7 @@ export function mount(root, ctx, param) {
         ${s.free ? `<span class="badge safe" title="This point doesn't come out of the Skill Points">+${+s.free} free (${esc(s.from || 'Archetype')})</span>` : ''}
         <button class="remove-spec" data-k="specs" data-i="${i}" ${dis(edit)}>Remove</button></div>`).join('')}
       <button class="add-spec" data-k="specs" ${dis(edit)}>Add an Other Specialization</button>
-      <p class="muted small">Skill Check = Stat Die + Trainer Level + Skill Points. 6 points at the start, 3 more each level, at most ${C.SKILL_MAX} in one skill. A specialization's points are added to a roll it relates to, on top of the skill's points: switch it on above the skills before rolling.</p>
+      <p class="muted small">Skill Check = Stat Die + Trainer Level + Skill Points. 6 points at the start, 3 more each level, at most ${esc(C.SKILL_MAX)} in one skill. A specialization's points are added to a roll it relates to, on top of the skill's points: switch it on above the skills before rolling.</p>
     </section>
     </div>`;
   }
@@ -386,7 +387,7 @@ export function mount(root, ctx, param) {
     if (!list.length) return '';
     const on = state.specsOn[t.id] || new Set();
     return `<div class="spec-toggles row wrap"><span class="small muted">Add to skill rolls:</span>
-      ${list.map(s => `<button class="chip small spec-on ${on.has(s.key) ? 'on' : ''}" data-key="${esc(s.key)}" aria-pressed="${on.has(s.key)}">${esc(s.label)} +${s.points}</button>`).join('')}</div>`;
+      ${list.map(s => `<button class="chip small spec-on ${on.has(s.key) ? 'on' : ''}" data-key="${esc(s.key)}" aria-pressed="${on.has(s.key)}">${esc(s.label)} +${esc(s.points)}</button>`).join('')}</div>`;
   }
 
   /** A dropdown of the campaign's Archetypes, grouped by section. Keeps a value that isn't listed. */
@@ -426,7 +427,7 @@ export function mount(root, ctx, param) {
     return `<div class="fame">${C.FAME_TRACKS.map(([k, label]) => {
       const v = +t.fame?.[k] || 0, ft = C.fameTier(v);
       return `<div class="row wrap fame-row"><label class="inline">${label} Fame ${num(`fame.${k}`, v, edit, 'min="0" max="100" class="pts"')}</label>
-        <span class="badge">Tier ${ft.tier}: ${esc(ft.title)}</span>
+        <span class="badge">Tier ${esc(ft.tier)}: ${esc(ft.title)}</span>
 </div>`;
     }).join('')}${edit ? `<button class="gain-fame-open">Gain Fame: roll the GM's die + ${badges}</button>` : ''}</div>`;
   }
@@ -436,10 +437,10 @@ export function mount(root, ctx, param) {
     const z = D.sizeDetails(p, R.dex.get(p.species));
     const rations = D.rationsFor(z.category);
     const tail = `<strong>${esc(z.category)}</strong> (${rations} ration${rations > 1 ? 's' : ''} a day${['Large', 'Huge', 'Massive'].includes(z.category) ? ', ridable' : ''})`;
-    const weight = z.weight === null ? '' : ` · <strong>Weight</strong> ${z.mult === 1 ? `${z.weight} kg` : `${z.weight} kg <span class="muted">(${z.weightBase} kg × ${z.mult})</span>`}`;
+    const weight = z.weight === null ? '' : ` · <strong>Weight</strong> ${z.mult === 1 ? `${z.weight} kg` : `${esc(z.weight)} kg <span class="muted">(${esc(z.weightBase)} kg × ${esc(z.mult)})</span>`}`;
     let how;
     if (z.height !== null) {
-      const hw = `<strong>Height</strong> ${z.mult === 1 ? `${z.height} m` : `${z.height} m <span class="muted">(${z.base} m × ${z.mult}, ${esc(p.size)})</span>`}${weight}`;
+      const hw = `<strong>Height</strong> ${z.mult === 1 ? `${z.height} m` : `${esc(z.height)} m <span class="muted">(${esc(z.base)} m × ${esc(z.mult)}, ${esc(p.size)})</span>`}${weight}`;
       how = `${hw}<br>Size: ${z.set ? `${esc(z.dexClass)} by height; set on this sheet as ${tail}.` : `${tail}.`}`;
     } else if (z.fromCategory) {
       how = `Dex size ${esc(z.dexClass)}${z.set ? `; set on this sheet as ${tail}` : ` → ${tail}`}.${p.size && p.size !== 'Average' ? ` ⚠️ The Pokedex gives a category, not a height, so the ${esc(p.size)} roll can't change it: set the category below if it should.` : ''}`;
@@ -516,11 +517,13 @@ export function mount(root, ctx, param) {
         companion: { kind: 'friendship', points: C.STARTING_FRIENDSHIP[f.how.value] ?? 0 },
       };
       if (f.roll.checked) {
-        const rolls = [];
-        const d = (sides, what) => { const r = roll(`d${sides}`); rolls.push({ expr: `d${sides}`, result: r, why: `New ${species}: ${what}` }); return r.total; };
+        const rolled = [];
+        const d = (sides, what, meta) => { const r = roll(`d${sides}`); rolled.push({ sides, result: r, meta }); return r.total; };
         const out = C.rollNewPokemon(info, d, { tera: tera() });
-        Object.assign(p, out.fields);
-        for (const r of rolls) await camp.addRoll(r);
+        const { eggMoves, ...fields } = out.fields;
+        Object.assign(p, fields);
+        if (eggMoves) p.notes = `Egg moves: ${eggMoves} to pick.`;
+        for (const r of C.genRollEntries(rolled, `New ${species}`)) await camp.addRoll(r);
         toast(out.log.join(' · '));
       }
       p.health = C.pokemonMaxHealth(p);
@@ -621,9 +624,9 @@ export function mount(root, ctx, param) {
         return `<tr><td>${name}${mark}</td><td>${sel(`base.${k}`, p.base?.[k] || '', [['', '–'], ...C.DICE.map(n => `d${n}`)], edit)}</td>
           <td>${step(`vit.${k}`, v, edit && (vit.length < C.VITAMIN_MAX || v > 0), { min: 0 })}</td>
           <td><strong>${esc(dice[k] || '–')}</strong></td>
-          <td>${dice[k] ? `<button class="roll-btn small" data-roll="${dice[k]}!" data-why="${esc(p.nickname || p.species)}: ${name}" aria-label="Roll ${name}">⚄</button>` : ''}</td></tr>`;
+          <td>${dice[k] ? `<button class="roll-btn small" data-roll="${esc(dice[k])}!" data-why="${esc(p.nickname || p.species)}: ${name}" aria-label="Roll ${name}">⚄</button>` : ''}</td></tr>`;
       }).join('')}</tbody></table>
-      <p class="muted small">Die = species die, one size up and one down for the Nature, one size up per Vitamin (${vit.length}/${C.VITAMIN_MAX} used, up to d20). Every Pokemon has a d10 Charm for Friendship checks.</p>
+      <p class="muted small">Die = species die, one size up and one down for the Nature, one size up per Vitamin (${vit.length}/${esc(C.VITAMIN_MAX)} used, up to d20). Every Pokemon has a d10 Charm for Friendship checks.</p>
     </section>
 
     <section class="card">
@@ -718,7 +721,7 @@ export function mount(root, ctx, param) {
     const catOf = it => bagCategory(it.name, it.row);
     const cats = BAG_CATS.filter(c => items.some(it => catOf(it) === c));
     if (state.bagCat && !cats.includes(state.bagCat)) state.bagCat = '';
-    const shown = items.filter(it => !state.bagCat || catOf(it) === state.bagCat).sort((a, b) => catOf(a).localeCompare(catOf(b)) || a.name.localeCompare(b.name));
+    const shown = items.filter(it => !state.bagCat || catOf(it) === state.bagCat).sort((a, b) => catOf(a).localeCompare(catOf(b)) || String(a.name ?? '').localeCompare(String(b.name ?? '')));
     const stash = C.holdings(all, 'stash');
     return `<div class="bag-grid">
     <section class="scr bag-main">
@@ -732,7 +735,7 @@ export function mount(root, ctx, param) {
       ${shown.length ? `<div class="bag-groups">${(state.bagCat ? [state.bagCat] : cats).map(c => `<div class="bag-group"><div class="lbl">${esc(c)}</div><div class="item-grid">${shown.filter(it => catOf(it) === c).map(it => {
         const text = it.row ? String(it.row.Effect || it.row.Description || '') : '';
         const price = C.itemPrice(it.row);
-        return `<div class="item-card"><span class="qty g ${BAG_TINT[c] || 'tint-gear'} ${it.qty < 0 ? 'neg' : ''}">×${it.qty}</span>
+        return `<div class="item-card"><span class="qty g ${BAG_TINT[c] || 'tint-gear'} ${it.qty < 0 ? 'neg' : ''}">×${esc(it.qty)}</span>
           <span class="grow"><strong>${esc(it.name)}</strong><span class="item-what" title="${esc(text)}">${esc(text.replace(/[*_`]/g, '').slice(0, 140) || (it.row ? '' : 'Not in the item list'))}${price ? ` · P${price.toLocaleString()}` : ''}</span></span>
           ${canWrite ? `<button class="key quick-item use" data-item="${esc(it.name)}" data-q="-1" data-r="used" aria-label="Use one ${esc(it.name)}">Use</button>
             <button class="key quick-item plus1" data-item="${esc(it.name)}" data-q="1" data-r="found" aria-label="Add one ${esc(it.name)}">+1</button>` : ''}</div>`;
@@ -833,7 +836,7 @@ export function mount(root, ctx, param) {
 
   /** The campaign's contest halls, each with its ribbon's name (the hall's name, for now). */
   function contestHalls() {
-    return camp.all('locations').filter(l => l.services?.contestHall).sort((a, b) => a.name.localeCompare(b.name)).map(l => {
+    return camp.all('locations').filter(l => l.services?.contestHall).sort((a, b) => String(a.name ?? '').localeCompare(String(b.name ?? ''))).map(l => {
       const h = String(l.services.contestHall).trim();
       return { id: l.id, town: l.name, name: h.toLowerCase().includes(l.name.toLowerCase()) ? h : `${l.name} ${h}` };
     });
@@ -892,13 +895,13 @@ export function mount(root, ctx, param) {
       ${badgeCase(t, edit)}
 </section>
 
-    <section class="scr prog-ribbons"><div class="lbl-row"><span class="lbl">Contest Ribbons</span><span class="lbl">${Math.min(ribbons.length, C.RIBBONS_FOR_FESTIVAL)} of ${C.RIBBONS_FOR_FESTIVAL} for the Grand Festival</span></div>
+    <section class="scr prog-ribbons"><div class="lbl-row"><span class="lbl">Contest Ribbons</span><span class="lbl">${Math.min(ribbons.length, C.RIBBONS_FOR_FESTIVAL)} of ${esc(C.RIBBONS_FOR_FESTIVAL)} for the Grand Festival</span></div>
       ${ribbonCase(t, edit)}
       ${t.grandFestival ? '<p class="small"><strong>Won the Grand Festival.</strong></p>' : ribbons.length >= C.RIBBONS_FOR_FESTIVAL ? '<p class="small"><strong>Can enter the Grand Festival.</strong></p>' : ''}</section>
 
     <section class="scr prog-fame"><div class="lbl">Fame · three tracks, 0 to 100</div>
       ${C.FAME_TRACKS.map(([k, label]) => { const v = +t.fame?.[k] || 0, ft = C.fameTier(v);
-        return `<div class="fame-track"><div class="lbl-row"><strong>${label}</strong><span class="small"><strong class="g fame-n">${v}</strong> · Tier ${ft.tier}, ${esc(ft.title)}</span></div>
+        return `<div class="fame-track"><div class="lbl-row"><strong>${label}</strong><span class="small"><strong class="g fame-n">${v}</strong> · Tier ${esc(ft.tier)}, ${esc(ft.title)}</span></div>
           <span class="fame-bar"><span style="width:${Math.max(0, Math.min(100, v))}%"></span></span>
 </div>`; }).join('')}
       <div class="lcd small">Add your Fame Tier to rolls where fame would help. A Fame Check is 1d10 + Tier.</div>
@@ -947,7 +950,7 @@ export function mount(root, ctx, param) {
     return `<div class="dex-grid">
     <section class="scr dex-main">
       <div class="dex-bar"><button class="chip dex-filter ${f === 'all' ? 'on' : ''}" data-f="all">All · ${names.length}</button>
-        <button class="chip dex-filter ${f === 'caught' ? 'on' : ''}" data-f="caught">Caught · ${caught.size}</button>
+        <button class="chip dex-filter ${f === 'caught' ? 'on' : ''}" data-f="caught">Caught · ${esc(caught.size)}</button>
         <button class="chip dex-filter ${f === 'seen' ? 'on' : ''}" data-f="seen">Seen · ${seen.size - caught.size}</button>
         <span class="spacer"></span><input class="dex-search" type="search" placeholder="Search" aria-label="Search the Pokedex"></div>
       ${list.length ? `<div class="dex-tiles">${list.map(tile).join('')}</div>` : `<p class="muted">${R.dex.size ? 'None yet.' : 'Load the rules data on the Campaigns screen to see the whole Pokedex.'}</p>`}
@@ -971,7 +974,7 @@ export function mount(root, ctx, param) {
         <div><div class="small">No. ${esc(no(name) || '?')}${known && title ? ` · ${esc(title)}` : ''} · ${{ caught: 'caught', seen: 'seen', unknown: 'not seen yet' }[st]}</div>
           <h2>${known ? esc(name) : '???'}</h2>${known ? typeLoz(info?.types || []) : ''}</div></div>
       ${known && info ? `<div class="three-tiles">${cell('Catch die', info.catchDie)}${cell('Species skill', info.speciesSkill)}${cell('Rarity · size', [info.rarity, g('Size')].filter(Boolean).join(' · '))}</div>
-      <div class="tile"><div class="lbl">Stat dice</div><div class="dex-dice">${C.POKE_STATS.map(([k]) => `<span><span class="lbl">${SHORT[k]}</span><strong>${esc(info.base[k] || '–')}</strong></span>`).join('')}</div></div>
+      <div class="tile"><div class="lbl">Stat dice</div><div class="dex-dice">${C.POKE_STATS.map(([k]) => `<span><span class="lbl">${esc(SHORT[k])}</span><strong>${esc(info.base[k] || '–')}</strong></span>`).join('')}</div></div>
       <div class="tile"><div class="lbl">Abilities</div><div class="small">${esc([g('Ability 1'), g('Ability 2')].filter(x => x && x !== '-').join(' · ') || '–')}${info.hidden && info.hidden !== '-' ? ` · hidden: ${esc(info.hidden)}` : ''}</div></div>
       <div class="tile"><div class="lbl">Evolves</div><div class="small">${esc(info.evolution && info.evolution !== '-' ? info.evolution : 'Does not evolve')}</div></div>
       ${g('Environment') || g('"Home" Region') ? `<div class="tile"><div class="lbl">Found in</div><div class="small">${esc(g('Environment') || g('"Home" Region'))}</div></div>` : ''}`
@@ -1083,7 +1086,7 @@ export function mount(root, ctx, param) {
       const text = `${why} · ${formatResult(r)}`;
       const shown = rec && root.querySelector(`.lcd[data-for="${CSS.escape(rec)}"]`);
       if (rec) state.last[rec] = { n: r.total, text };
-      if (shown) shown.innerHTML = `<span class="n">${r.total}</span><span>${esc(text)}</span>`;
+      if (shown) shown.innerHTML = `<span class="n">${esc(r.total)}</span><span>${esc(text)}</span>`;
       else toast(`${why}: ${formatResult(r)}`);
     } catch (e) { toast(e.message, { error: true }); }
   }

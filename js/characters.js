@@ -281,34 +281,115 @@ function femaleShare(ratio) {
 }
 
 /**
- * Rolls the generation steps of Rules/04 for a species. `d` is a die roller d(sides, what) → number.
+ * Rolls the generation steps of Rules/04 for a species, in the rules' order: shiny, size, nature,
+ * ability, egg moves, gender, random skill, Tera Type. `d` is a die roller d(sides, what, meta) → number;
+ * `meta` ({ key, params }) says which step a die belongs to, so genMeaning() can say what it means.
+ * Egg moves: d100, 91+ gives one, and each one rolls again (at most 4).
  * Returns the fields and a readable list of what was rolled, for the roll log.
  */
 export function rollNewPokemon(info, d, { tera = true } = {}) {
   const log = [], out = {};
-  const shiny = d(100, 'shiny'); out.shiny = shiny === 100; log.push(`Shiny: d100 ${shiny}${out.shiny ? ' (shiny!)' : ''}`);
-  const sz = d(100, 'size'); out.size = SIZES.find(([max]) => sz <= max)[1]; log.push(`Size: d100 ${sz} (${out.size})`);
-  const a = d(6, 'nature, raised stat'), b = d(6, 'nature, lowered stat'); out.nature = natureFromRoll(a, b); log.push(`Nature: 2d6 ${a}, ${b} (${out.nature})`);
-  const ab = d(10, 'ability');
-  const pick = ab <= 4 ? 0 : ab <= 8 ? 1 : 2;
+  const roll = (sides, what, key, params) => d(sides, what, { key, params });
+  const shiny = roll(100, 'shiny', 'shiny'); out.shiny = genMeaning('shiny', [shiny]) === 'Shiny!'; log.push(`Shiny: d100 ${shiny}${out.shiny ? ' (shiny!)' : ''}`);
+  const sz = roll(100, 'size', 'size'); out.size = genMeaning('size', [sz]); log.push(`Size: d100 ${sz} (${out.size})`);
+  const a = roll(6, 'nature, raised stat', 'nature'), b = roll(6, 'nature, lowered stat', 'nature');
+  out.nature = natureFromRoll(a, b); log.push(`Nature: 2d6 ${a}, ${b} (${out.nature})`);
   const abilities = [info.abilities[0], info.abilities.length > 2 ? info.abilities[1] : '', info.hidden];
-  out.ability = abilities[pick] || info.abilities[0] || '';
+  const ab = roll(10, 'ability', 'ability', { abilities });
+  out.ability = genMeaning('ability', [ab], { abilities }).replace(/ \(Hidden Ability\)$/, '');
+  if (out.ability === 'none listed') out.ability = '';
   log.push(`Ability: d10 ${ab} (${out.ability || 'none listed'})`);
+  let eggMoves = 0, n;
+  do { n = roll(100, 'egg move', 'egg'); if (n >= 91) eggMoves++; } while (n >= 91 && eggMoves < 4);
+  out.eggMoves = eggMoves;
+  log.push(`Egg moves: ${eggMoves ? `${eggMoves} (pick from its egg moves)` : 'none'} (d100 ${n})`);
   const share = femaleShare(info.gender);
   if (share === null) { out.gender = 'Genderless'; log.push('Gender: genderless'); }
-  else { const g = d(100, 'gender'); out.gender = g <= share ? 'Female' : 'Male'; log.push(`Gender: d100 ${g} (${out.gender}, ${share}% female)`); }
+  else { const g = roll(100, 'gender', 'gender', { share }); out.gender = genMeaning('gender', [g], { share }); log.push(`Gender: d100 ${g} (${out.gender}, ${share}% female)`); }
   let s, tries = 0;
-  do { s = d(10, 'random skill'); tries++; } while (RANDOM_SKILLS[s - 1] === info.speciesSkill && tries < 20);
+  do { s = roll(10, 'random skill', 'skill', { species: info.speciesSkill }); tries++; } while (RANDOM_SKILLS[s - 1] === info.speciesSkill && tries < 20);
   out.randomSkill = RANDOM_SKILLS[s - 1]; log.push(`Random skill: d10 ${s} (${out.randomSkill})`);
   if (!tera) return { fields: out, log };   // Terastallization is off: no Tera Type roll
-  const t = d(10, 'Tera Type');
+  const types = info.types || [];
+  const t = roll(10, 'Tera Type', 'tera', { types });
   if (t <= 9) {
-    out.teraType = info.types.length > 1 ? info.types[d(2, 'Tera Type, which natural type') - 1] : info.types[0] || '';
+    out.teraType = types.length > 1 ? types[roll(2, 'Tera Type, which natural type', 'teraCoin', { types }) - 1] : types[0] || '';
     log.push(`Tera Type: d10 ${t} (${out.teraType})`);
   } else {
-    const u = d(18, 'unusual Tera Type'); out.teraType = TYPES[u - 1]; log.push(`Tera Type: d10 ${t}, unusual d18 ${u} (${out.teraType})`);
+    const u = roll(18, 'unusual Tera Type', 'teraUnusual'); out.teraType = TYPES[u - 1]; log.push(`Tera Type: d10 ${t}, unusual d18 ${u} (${out.teraType})`);
   }
   return { fields: out, log };
+}
+
+/** What a generation die (or dice) means, for the roll log: genMeaning('size', [63]) → 'Average'. */
+export function genMeaning(key, faces, params = {}) {
+  const [f, g] = faces;
+  switch (key) {
+    case 'shiny': return f === 100 ? 'Shiny!' : 'Not shiny';
+    case 'size': return (SIZES.find(([max]) => f <= max) || SIZES[SIZES.length - 1])[1];
+    case 'nature': {
+      if (!g) return `raised ${NATURE_ORDER[f - 1]}`;
+      const name = natureFromRoll(f, g), n = NATURES[name];
+      return n.up === n.down ? `${name} (neutral)` : `${name} (+${STAT_SHORT[n.up]}, −${STAT_SHORT[n.down]})`;
+    }
+    case 'ability': {
+      const list = params.abilities || [];
+      const pick = f <= 4 ? 0 : f <= 8 ? 1 : 2;
+      const name = list[pick] || list[0] || 'none listed';
+      return pick === 2 && list[2] ? `${name} (Hidden Ability)` : name;
+    }
+    case 'egg': return f >= 91 ? 'Egg Move! Roll again' : 'No Egg Move';
+    case 'gender': return f <= params.share ? 'Female' : 'Male';
+    case 'skill': {
+      const sk = RANDOM_SKILLS[f - 1];
+      return sk === params.species ? `${sk} (its species skill: roll again)` : sk;
+    }
+    case 'tera': {
+      if (f === 10) return 'an unusual type (roll d18)';
+      const types = params.types || [];
+      return types.length > 1 ? 'one of its own types (flip a coin)' : types[0] || 'its own type';
+    }
+    case 'teraCoin': return (params.types || [])[f - 1] || '';
+    case 'teraUnusual': return TYPES[f - 1] || '';
+    default: return '';
+  }
+}
+
+const STAT_SHORT = { hp: 'HP', atk: 'Atk', def: 'Def', spa: 'SpA', spd: 'SpD', spe: 'Spe' };
+const GEN_LABELS = { shiny: 'Shiny', size: 'Size', nature: 'Nature', ability: 'Ability', egg: 'Egg move', gender: 'Gender',
+  skill: 'Random skill', tera: 'Tera Type', teraCoin: 'Tera Type', teraUnusual: 'Tera Type' };
+
+/** The faces of a roll-log result, in order: [5, 4]. */
+export const resultFaces = result => (result.terms || []).flatMap(t => (t.dice || []).map(x => x.chain.reduce((s, y) => s + y, 0)));
+
+/** A generation roll-log entry's title: "New Absol: Size: Average". */
+export function genWhy(gen, result) {
+  return `${gen.prefix}: ${GEN_LABELS[gen.key] || gen.key}: ${genMeaning(gen.key, resultFaces(result), gen.params)}`;
+}
+
+/**
+ * Turns the dice a generation rolled (each { sides, result, meta }) into roll-log entries, one per
+ * step, with what each means. The two nature dice become one entry. `prefix` heads each title.
+ */
+export function genRollEntries(rolled, prefix) {
+  const entries = [];
+  for (const x of rolled) {
+    const key = x.meta?.key || '';
+    const last = entries[entries.length - 1];
+    if (key === 'nature' && last?.gen.key === 'nature' && last.result.terms.length === 1) {
+      last.result.terms.push(x.result.terms[0]);
+      last.expr = 'd6, d6';
+    } else {
+      entries.push({ expr: `d${x.sides}`, result: { terms: [...x.result.terms], total: 0 }, gen: { prefix, key, params: x.meta?.params || {} } });
+    }
+  }
+  for (const e of entries) {
+    const faces = resultFaces(e.result);
+    e.result.total = faces[faces.length - 1];
+    if (faces.length > 1) e.show = faces.join(' · ');
+    e.why = genWhy(e.gen, e.result);
+  }
+  return entries;
 }
 
 // ------------------------------------------------------------------ inventory ledger (feature 2)

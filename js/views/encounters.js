@@ -23,6 +23,7 @@ import { shortDate } from '../days.js';
 import { weatherOn } from '../weather.js';
 import { weatherLine, weatherOf } from '../travel.js';
 import { typeLoz, typeFill } from '../icons.js';
+import { avatar } from '../sprites.js';
 import { throwDialog } from '../catching.js';
 
 const TABS = [['roll', 'Roll'], ['open', 'Open'], ['loot', 'Loot']];
@@ -48,7 +49,7 @@ export function mount(root, ctx, param = '') {
 
   // ---------------------------------------------------------------- campaign data
   const S = () => E.settingsOf(camp);
-  const trainers = () => camp.all('trainers').sort((a, b) => (b.owner === me) - (a.owner === me) || a.name.localeCompare(b.name));
+  const trainers = () => camp.all('trainers').sort((a, b) => (b.owner === me) - (a.owner === me) || String(a.name ?? '').localeCompare(String(b.name ?? '')));
   const canEdit = t => camp.isOwner || t?.owner === me;
   const mine = () => trainers().filter(canEdit);
   const partyIds = () => state.party || new Set(trainers().map(t => t.id));
@@ -63,8 +64,8 @@ export function mount(root, ctx, param = '') {
     const add = (p, hidden) => { if (p.kind === 'route' || p.biomeId || p.lists) out.push({ value: `loc:${p.id}`, name: p.name, hidden, p }); };
     camp.all('locations').forEach(p => add(p, false));
     if (camp.isOwner) camp.all('gm_locations').forEach(p => add(p, true));
-    out.sort((a, b) => (a.p.kind !== 'route') - (b.p.kind !== 'route') || (a.p.number ?? 999) - (b.p.number ?? 999) || a.name.localeCompare(b.name));
-    for (const b of camp.all('biomes').sort((a, c) => a.name.localeCompare(c.name))) out.push({ value: `biome:${b.id}`, name: `Biome: ${b.name}`, hidden: false, biome: b });
+    out.sort((a, b) => (a.p.kind !== 'route') - (b.p.kind !== 'route') || (a.p.number ?? 999) - (b.p.number ?? 999) || String(a.name ?? '').localeCompare(String(b.name ?? '')));
+    for (const b of camp.all('biomes').sort((a, c) => String(a.name ?? '').localeCompare(String(c.name ?? '')))) out.push({ value: `biome:${b.id}`, name: `Biome: ${b.name}`, hidden: false, biome: b });
     return out;
   }
   /** The picked place: { name, publicName, hidden, lists, swarm, dc, source } or null. */
@@ -316,7 +317,7 @@ export function mount(root, ctx, param = '') {
       ${failed ? '<div class="row wrap"><button class="roll-anyway">Roll one anyway</button></div>' : ''}
       ${d.band && (d.steps.who?.who.pokemon || d.steps.rarity) ? `<div class="row wrap mode-row"><span>Difficulty sets</span>
         <span class="chips" role="radiogroup" aria-label="What the difficulty sets">${['rank', 'number'].map(m => `<button class="chip mode ${d.mode === m ? 'on' : ''}" data-m="${m}" role="radio" aria-checked="${d.mode === m}">${m === 'rank' ? 'Rank' : 'Number'}</button>`).join('')}</span>
-        ${d.plan ? `<span class="muted small">${d.plan.count} × Rank ${d.plan.rank} (party average ${d.avg ?? '— (taken as 1)'}).</span>` : ''}</div>` : ''}
+        ${d.plan ? `<span class="muted small">${esc(d.plan.count)} × Rank ${esc(d.plan.rank)} (party average ${d.avg ?? '— (taken as 1)'}).</span>` : ''}</div>` : ''}
       ${d.wildError ? `<p class="warn-text small">${esc(d.wildError)}</p>` : ''}
       ${d.wild.length ? `<ul class="plain wild-list draft-wild">${d.wild.map(w => wildSummary(w, true)).join('')}</ul>` : ''}
       ${!failed ? `<div class="row end"><button class="primary save-draft">Save encounter</button></div>` : ''}
@@ -367,7 +368,7 @@ export function mount(root, ctx, param = '') {
     <section class="scr wl-side"><div class="lbl">The encounter</div>
       ${e.steps?.length ? `<ol class="plain enc-steps">${e.steps.map(st => stepRow(st.key, st, { reroll: false })).join('')}</ol>` : '<p class="muted small">Added by hand: no encounter rolls.</p>'}
       ${e.weather?.battle || e.weather?.obscure ? `<p class="small wl-cell"><span class="lbl">Weather</span>${esc(weatherOf(e.weather.key).icon)} ${esc(e.weather.label)}: the battle starts in ${e.weather.battle ? `<strong>${esc(e.weather.battle)}</strong>` : 'no weather'}${e.weather.obscure ? `, with ${esc(e.weather.obscure)} Obscurement` : ''} (Rules/14).</p>` : ''}
-      ${e.band && exp ? `<p class="small wl-cell"><span class="lbl">Difficulty · ${esc(e.band.label)}</span>${esc(e.band.exp)} battle: ${exp[0]} EXP on a win, ${exp[1]} on a loss or draw, +${exp[2]} for each enemy Pokemon beyond the party's (Rules/05).</p>` : ''}
+      ${e.band && exp ? `<p class="small wl-cell"><span class="lbl">Difficulty · ${esc(e.band.label)}</span>${esc(e.band.exp)} battle: ${esc(exp[0])} EXP on a win, ${esc(exp[1])} on a loss or draw, +${esc(exp[2])} for each enemy Pokemon beyond the party's (Rules/05).</p>` : ''}
       <span class="spacer-v"></span>
       ${camp.isOwner ? `<button class="key add-wild" data-id="${esc(e.id)}">Add a wild Pokemon</button>` : ''}
       <div class="row"><button class="key grow close-enc" data-id="${esc(e.id)}">${left.length ? 'End the encounter' : 'Done'}</button>
@@ -386,7 +387,7 @@ export function mount(root, ctx, param = '') {
     const status = (w.status || []).length ? w.status.map(x => `<span class="st-chip">${esc(x)}${done ? '' : ` <button class="icon w-unstatus" data-s="${esc(x)}" aria-label="Remove ${esc(x)}">×</button>`}</span>`).join(' ') : cur <= 0 ? 'Fainted' : 'None';
     const extra = [w.size, w.randomSkill && `Skills: ${w.speciesSkill || '—'}, ${w.randomSkill}`, w.teraType && `Tera ${w.teraType}`, w.eggMoves && `${w.eggMoves} egg move${w.eggMoves > 1 ? 's' : ''}`].filter(Boolean);
     return `<article class="scr wild wild-card ${done ? 'done' : ''} ${cur <= 0 && !done ? 'out' : ''}" data-e="${esc(e.id)}" data-w="${esc(w.wid)}">
-      <div class="wc-head"><span class="mono big" style="background:${typeFill(w.types || [])}">${esc((w.species || '?')[0])}</span>
+      <div class="wc-head">${avatar({ species: w.species, gender: w.gender, bg: typeFill(w.types || []), cls: 'big' })}
         <div class="grow"><h2 class="g">${esc(w.species)}${w.shiny ? ' ✨' : ''}</h2><div class="small">${esc([w.gender === 'Male' ? '♂' : w.gender === 'Female' ? '♀' : '', `Rank ${w.rank}`, w.boss ? 'Boss' : ''].filter(Boolean).join(' '))}</div></div>
         ${typeLoz(w.types || [])}</div>
       ${done ? `<p class="wc-out"><span class="att-pill ${w.outcome === 'caught' ? 'safe' : ''}">${esc(w.outcome === 'caught' ? `Caught${by ? ` by ${by.name}` : ''}` : w.outcome === 'fled' ? 'Fled' : 'Defeated')}</span>
@@ -448,7 +449,7 @@ export function mount(root, ctx, param = '') {
   function lootTab() {
     const ts = mine();
     const s = S();
-    const tables = [...R.tables.values()].filter(t => !['who', 'what', 'where', 'why', 'reaction'].includes(t.name.toLowerCase())).sort((a, b) => a.name.localeCompare(b.name));
+    const tables = [...R.tables.values()].filter(t => !['who', 'what', 'where', 'why', 'reaction'].includes(t.name.toLowerCase())).sort((a, b) => String(a.name ?? '').localeCompare(String(b.name ?? '')));
     const holders = [...ts.map(t => [t.id, t.name]), ['stash', 'Party stash']];
     return `<div class="loot-dash"><section class="scr lt-panel"><div class="lbl">After a trainer battle</div><h2 class="g">Prize money</h2>
       <p class="muted small">After a win against a trainer, each winner rolls ${esc(E.prizeLabel(s))}. ⚠️ The rules give no prize money for a single battle, so this uses the Trainer Battles funds of Rules/08. The owner can change it in Settings.</p>
@@ -457,7 +458,7 @@ export function mount(root, ctx, param = '') {
         ${state.prize.length ? `<ul class="plain small">${state.prize.map(p => `<li>${esc(p)}</li>`).join('')}</ul>` : ''}` : '<p class="muted">You have no trainer to pay. Add one on the Team screen.</p>'}
     </section>
     <section class="scr lt-panel"><div class="lbl">Loot</div><h2 class="g">Item drops</h2>
-      <form class="row wrap loot-form"><label>Table <select name="table">${tables.map(t => `<option value="${esc(t.name)}" ${t.name === state.lootTable ? 'selected' : ''}>${esc(t.name.replace(/([a-z])([A-Z])/g, '$1 $2'))} (d${t.sides})</option>`).join('')}</select></label>
+      <form class="row wrap loot-form"><label>Table <select name="table">${tables.map(t => `<option value="${esc(t.name)}" ${t.name === state.lootTable ? 'selected' : ''}>${esc(t.name.replace(/([a-z])([A-Z])/g, '$1 $2'))} (d${esc(t.sides)})</option>`).join('')}</select></label>
         <label>Times <input name="times" type="number" min="1" max="10" value="${esc(state.lootTimes)}" class="pts" inputmode="numeric"></label>
         <button class="primary" ${tables.length ? '' : 'disabled'}>Roll</button></form>
       <p class="muted small">Interesting Item names a second table and rolls it. Pickup and Pickup (official) are the ability's tables. Check each result, then add it to a bag.</p>
@@ -506,7 +507,7 @@ export function mount(root, ctx, param = '') {
       <p class="muted small">⚠️ The Rank steps and counts are a first draft (feature 7). ${edit ? 'Changes apply to the next roll.' : 'Only the campaign owner can change them.'}</p>
       <label>Default encounter DC <input name="dc" type="number" min="1" max="30" value="${esc(s.dc)}" ${dis} inputmode="numeric"></label>
       <div class="wild-wrap"><table class="items"><thead><tr><th>2d6</th><th>Rank option: Ranks ±</th><th>Number option: how many</th><th>at Ranks ±</th><th>EXP band</th></tr></thead><tbody>
-        ${s.bands.map((b, i) => `<tr><td>${esc(b.label)} (to ${b.top})</td>
+        ${s.bands.map((b, i) => `<tr><td>${esc(b.label)} (to ${esc(b.top)})</td>
           <td><input type="number" class="pts" name="rank${i}" value="${esc(b.rank)}" min="-5" max="5" ${dis} aria-label="${esc(b.label)} Rank step"></td>
           <td><input type="number" class="pts" name="count${i}" value="${esc(b.count)}" min="1" max="6" ${dis} aria-label="${esc(b.label)} count"></td>
           <td><input type="number" class="pts" name="countRank${i}" value="${esc(b.countRank)}" min="-5" max="5" ${dis} aria-label="${esc(b.label)} Rank step with more Pokemon"></td>

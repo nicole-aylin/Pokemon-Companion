@@ -14,6 +14,7 @@ import { load as loadRules } from '../rules.js';
 const NPC = '@npc';
 
 import { typeLoz, typeFill } from '../icons.js';
+import { avatar } from '../sprites.js';
 
 export function mount(root, ctx, param = '') {
   const camp = ctx.campaign;
@@ -24,7 +25,7 @@ export function mount(root, ctx, param = '') {
   const itemKind = `item-${camp.record.config?.items || setting}`;
   const lists = { species: [], items: [] };
 
-  const trainers = () => camp.all('trainers').sort((a, b) => a.name.localeCompare(b.name));
+  const trainers = () => camp.all('trainers').sort((a, b) => String(a.name ?? '').localeCompare(String(b.name ?? '')));
   const mineToAct = () => trainers().filter(t => camp.isOwner || t.owner === me);
   const pokemonOf = tid => camp.all('pokemon').filter(p => p.trainerId === tid)
     .sort((a, b) => (a.place === 'box') - (b.place === 'box') || (a.order ?? 0) - (b.order ?? 0));
@@ -117,7 +118,8 @@ export function mount(root, ctx, param = '') {
 
   // the list | the open trade (as P-Trades)
   function groups() {
-    const all = camp.all('trades').sort((a, b) => (b.at || 0) - (a.at || 0));
+    // a trade without both sides can't be shown (damaged, or not saved by the app)
+    const all = camp.all('trades').filter(t => t?.a && t?.b).sort((a, b) => (b.at || 0) - (a.at || 0));
     const forMe = all.filter(t => t.status === 'offered' && T.canAnswer(camp, t));
     const open = all.filter(t => (t.status === 'offered' || t.status === 'accepted') && !forMe.includes(t));
     const past = all.filter(t => !forMe.includes(t) && !open.includes(t));
@@ -154,7 +156,7 @@ export function mount(root, ctx, param = '') {
     const pks = (side.pokemon || []).map(p => {
       const rec = p.id && camp.get('pokemon', p.id);
       const types = rec ? (rec.types || []).filter(Boolean) : [];
-      return `<div class="tr-thing"><span class="mono" style="background:${types.length ? typeFill(types) : '#3a9be0'}">${esc(String(p.nickname || p.name || p.species || '?').charAt(0))}</span>
+      return `<div class="tr-thing">${avatar({ species: p.species, gender: rec?.gender || p.gender, label: p.nickname || p.name || p.species, bg: types.length ? typeFill(types) : '#3a9be0' })}
         <span class="grow"><strong>${esc(p.name || p.nickname || p.species)}</strong>${p.species && p.species !== p.name ? ` · ${esc(p.species)}` : ''}<span class="small muted" style="display:block">Rank ${+p.rank || 1} ${typeLoz(types)}${rec ? ` Health ${rec.health ?? '–'}` : ''}</span></span></div>`;
     });
     const its = (side.items || []).map(i => `<div class="tr-thing"><span class="mono" style="background:#f3c623;color:#1a1d22">×${+i.qty || 1}</span><span class="grow"><strong>${esc(i.item)}</strong><span class="small muted" style="display:block">Item</span></span></div>`);

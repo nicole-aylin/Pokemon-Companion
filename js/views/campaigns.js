@@ -1,7 +1,7 @@
 // Campaigns: the list you see after signing in, plus creating, opening, members, archiving,
 // backups and deleting. The full step-by-step setup (feature 26) builds on the "New campaign" form.
 import { esc, modal, confirmBox, toast, download, slug, when } from '../ui.js';
-import { Campaign, COLLECTIONS, importCollections } from '../store.js';
+import { Campaign, COLLECTIONS, importCollections, privateColl } from '../store.js';
 import { newCode } from './setup.js';
 import { checkRulesFile, saveRulesFile } from '../rules.js';
 
@@ -83,7 +83,8 @@ export function mount(root, ctx) {
         ${owner ? '<button class="key copy-setup" title="Start a new campaign with this one\'s region, without its play history">Copy its setup to a new campaign</button>' : ''}
         ${owner ? '<button class="key load-rules" title="Load App-Import/rules-data.json into this campaign">Load rules data…</button>' : ''}
         <span class="spacer"></span>
-        ${owner ? `<button class="key rename">Rename</button><button class="key options">Options</button><button class="key archive">${c.archived ? 'Restore' : 'Archive'}</button><button class="key danger-text delete">Delete…</button>` : ''}
+        ${owner ? `<button class="key rename">Rename</button><button class="key options">Options</button><button class="key archive">${c.archived ? 'Restore' : 'Archive'}</button><button class="key danger-text delete">Delete…</button>`
+          : ctx.backend.kind === 'local' ? '' : '<button class="key danger-text leave">Leave…</button>'}
       </div>`;
   }
 
@@ -146,8 +147,10 @@ export function mount(root, ctx) {
       if (e.target.classList.contains('remove')) {
         if (!await confirmBox('Remove person', `Remove ${email} from ${c.name}? They won't be able to open it any more.`, { yes: 'Remove', danger: true })) return;
         const members = c.members.filter(x => x !== email);
-        await ctx.backend.updateCampaign(c.id, { members });
-        c = { ...c, members }; refresh();
+        // remembered so deleting the campaign also deletes their private notes and whispers
+        const formerMembers = [...new Set([...(c.formerMembers || []), email])];
+        await ctx.backend.updateCampaign(c.id, { members, formerMembers });
+        c = { ...c, members, formerMembers }; refresh();
       } else if (e.target.classList.contains('make-owner')) {
         if (!await confirmBox('Hand over ownership', `Make ${email} the owner of ${c.name}? You'll become a player and won't see GM-only things any more.`, { yes: 'Make owner', danger: true })) return;
         await ctx.backend.updateCampaign(c.id, { ownerEmail: email });
@@ -165,10 +168,12 @@ export function mount(root, ctx) {
       await new Promise(r => setTimeout(r, 1200));
       camp = temp;
     }
+    await camp.loadAllLatest();   // the whole chat, not just the newest messages
     const data = camp.exportJSON();
     temp?.close();
     download(`${slug(c.name)}-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(data, null, 1));
-    await ctx.backend.updateCampaign(c.id, { lastBackup: Date.now() });
+    // only the owner may change the campaign record (firestore.rules); a player's backup isn't recorded
+    if (c.ownerEmail === ctx.backend.me.email) await ctx.backend.updateCampaign(c.id, { lastBackup: Date.now() });
     toast('Backup downloaded.');
   }
 
@@ -201,7 +206,9 @@ export function mount(root, ctx) {
     });
     if (choice !== 'delete') return;
     if (ctx.campaign?.id === c.id) ctx.closeCampaign();
-    await ctx.backend.deleteCampaign(c.id, COLLECTIONS);
+    // every player's private collection too (notes, whispers), including people removed since
+    const people = [...new Set([c.ownerEmail, ...(c.members || []), ...(c.formerMembers || [])].filter(Boolean))];
+    await ctx.backend.deleteCampaign(c.id, [...COLLECTIONS, ...people.map(privateColl)]);
     toast(`${c.name} was deleted.`);
   }
 
@@ -255,6 +262,12 @@ export function mount(root, ctx) {
       else if (b.classList.contains('archive')) await ctx.backend.updateCampaign(c.id, { archived: !c.archived, archivedAt: c.archived ? null : Date.now() });
       else if (b.classList.contains('export')) await exportBackup(c);
       else if (b.classList.contains('delete')) await remove(c);
+      else if (b.classList.contains('leave')) {
+        if (!await confirmBox('Leave the campaign', `Leave ${c.name}? It goes from your list. Your trainers and Pokemon stay in it, and the GM can add you back or send you an invite link.`, { yes: 'Leave', danger: true })) return;
+        if (ctx.campaign?.id === c.id) ctx.closeCampaign();
+        await ctx.backend.leaveCampaign(c.id);
+        toast('You left the campaign.');
+      }
     } catch (err) { console.error(err); toast(err.message || String(err), { error: true }); }
   });
   let rulesTarget = null;

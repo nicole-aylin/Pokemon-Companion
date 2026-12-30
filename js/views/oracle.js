@@ -143,7 +143,7 @@ export function mount(root, ctx) {
   const tone = k => (k?.startsWith('yes') ? (k === 'yes-but' ? 'warn' : 'safe') : k === 'no-but' ? 'warn' : 'unsafe');
 
   function eventHtml(ev) {
-    return `<div class="or-event"><div class="lbl">${state.last?.kind === 'ask' ? `Natural ${state.last.natural} · random event` : 'Random event'} · d20 ${ev.roll}</div>
+    return `<div class="or-event"><div class="lbl">${state.last?.kind === 'ask' ? `Natural ${state.last.natural} · random event` : 'Random event'} · d20 ${esc(ev.roll)}</div>
       <strong>${esc(ev.text)}</strong><div class="small">${eventNote(ev)}</div>${eventActions(ev)}</div>`;
   }
 
@@ -159,11 +159,11 @@ export function mount(root, ctx) {
     if (!l) { box.innerHTML = '<div class="lbl">Answer</div><div class="or-big muted-lcd">Ask a question</div><div class="small">Type it, pick how likely, and press Ask. Inspiration rolls an action and a subject for open questions ("what does the stranger want?").</div>'; return; }
     let body = '';
     if (l.kind === 'ask') {
-      body = `<div class="lbl">Answer · d20 rolled ${l.natural}${l.mod ? `, ${S.signed(l.mod)} = ${l.total}` : ''}</div>
+      body = `<div class="lbl">Answer · d20 rolled ${esc(l.natural)}${l.mod ? `, ${S.signed(l.mod)} = ${l.total}` : ''}</div>
         <div class="g or-big or-${tone(l.answerKey)}">${esc(l.answer)}</div>
         <div class="small">${l.question ? `${esc(l.question)} · ` : ''}${esc(l.likelihoodLabel)}${l.meaning ? ` · ${esc(l.meaning)}` : ''}</div>`;
     } else if (l.kind === 'inspire') {
-      body = `<div class="lbl">Inspiration · d20 ${l.actionRoll}, d20 ${l.subjectRoll}</div>
+      body = `<div class="lbl">Inspiration · d20 ${esc(l.actionRoll)}, d20 ${esc(l.subjectRoll)}</div>
         <div class="g or-big">${esc(l.action)} + ${esc(l.subject)}</div>${l.question ? `<div class="small">${esc(l.question)}</div>` : ''}`;
     } else body = '<div class="lbl">Random event</div>';
     if (l.event) body += eventHtml(l.event);
@@ -217,7 +217,7 @@ export function mount(root, ctx) {
       let line;
       if (o.kind === 'ask') line = `${esc(o.question || 'A question')} <strong class="or-${tone(O.answerFor(o.total)[0])}">${esc(o.answer)}</strong>`;
       else if (o.kind === 'inspire') line = `Inspiration: <strong>${esc(o.action)} + ${esc(o.subject)}</strong>`;
-      else line = `Event ${o.event?.roll}: <strong>${esc(o.event?.text)}</strong>${o.event?.picked ? ` (${esc(o.event.picked.name)})` : ''}`;
+      else line = `Event ${esc(o.event?.roll)}: <strong>${esc(o.event?.text)}</strong>${o.event?.picked ? ` (${esc(o.event.picked.name)})` : ''}`;
       return `<li title="${esc(r.byName || r.by)} · ${esc(when(r.at))}${r.gameDate ? ` · ${esc(shortDate(r.gameDate))}` : ''}">${line} <span class="muted">· ${esc(String(r.byName || r.by || '').split('@')[0])}</span></li>`;
     }).join('') || '<li class="muted">No questions yet.</li>';
   }

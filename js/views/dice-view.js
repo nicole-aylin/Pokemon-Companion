@@ -3,6 +3,7 @@
 // edited or deleted. An Honour reroll is saved as a new roll that points to the one it replaces.
 import { esc, when, toast, confirmBox } from '../ui.js';
 import { parse, roll, rerollDie, formatExpr, DiceError } from '../dice.js';
+import { genWhy, resultFaces } from '../characters.js';
 
 const SIDES = [4, 6, 8, 10, 12, 20];
 
@@ -67,14 +68,14 @@ export function mount(root, ctx) {
     const btn = canReroll && t.kind === 'die'
       ? ` data-t="${ti}" data-d="${di}" title="Spend 1 Honour to reroll this die"` : '';
     return canReroll && t.kind === 'die'
-      ? `<button class="${cls} reroll"${btn} aria-label="d${t.sides}: ${label}. Reroll with Honour">${esc(label)}</button>`
+      ? `<button class="${cls} reroll"${btn} aria-label="d${esc(t.sides)}: ${label}. Reroll with Honour">${esc(label)}</button>`
       : `<span class="${cls}" title="${t.kind === 'die' ? 'd' + t.sides : t.kind}">${esc(label)}</span>`;
   }
 
   function breakdown(r, canReroll) {
     return r.result.terms.map((t, ti) => {
       const sign = ti === 0 ? (t.sign < 0 ? '−' : '') : (t.sign < 0 ? ' − ' : ' + ');
-      if (t.kind === 'flat') return `${sign}<span class="flat">${t.value}</span>`;
+      if (t.kind === 'flat') return `${sign}<span class="flat">${esc(t.value)}</span>`;
       const name = t.kind === 'die' ? `${t.count > 1 ? t.count : ''}d${t.sides}${t.explode ? '!' : ''}` : (t.kind === 'adv' ? 'Adv' : 'Dis');
       return `${sign}<span class="term"><span class="tname">${name}</span>${t.dice.map((d, di) => dieHtml(t, ti, di, d, canReroll)).join('')}</span>`;
     }).join('');
@@ -82,7 +83,7 @@ export function mount(root, ctx) {
 
   function showLast(r) {
     const mine = r.by === camp.me.email;
-    $('.last').innerHTML = `<div class="dc-result"><span class="n g" aria-label="Total ${r.result.total}">${r.result.total}</span>
+    $('.last').innerHTML = `<div class="dc-result"><span class="n g" aria-label="Total ${esc(r.show ?? r.result.total)}">${esc(r.show ?? r.result.total)}</span>
       <div class="detail"><div class="expr-txt">${esc(r.expr)}${r.why ? ` · ${esc(r.why)}` : ''}${mine ? '' : ` · ${esc(r.byName || r.by)}`}</div>
         <div class="dice">${breakdown(r, mine)}</div>
         ${mine && hasRerollable(r) ? '<div class="small">Tap a die to reroll it with 1 Honour (not Advantage dice).</div>' : ''}</div></div>`;
@@ -98,7 +99,13 @@ export function mount(root, ctx) {
     if (!ok) return;
     try {
       const result = rerollDie(r.result, ti, di);
-      const n = await camp.addRoll({ expr: r.expr, result, why: r.why, rerollOf: r.id, honour: true });
+      const extra = {};
+      if (r.gen) {   // a new Pokemon's roll: say what the new face means
+        const faces = resultFaces(result);
+        Object.assign(extra, { gen: r.gen, why: genWhy(r.gen, result), ...(faces.length > 1 ? { show: faces.join(' · ') } : {}) });
+        result.total = faces[faces.length - 1];
+      }
+      const n = await camp.addRoll({ expr: r.expr, result, why: r.why, rerollOf: r.id, honour: true, ...extra });
       showLast(n);
     } catch (e) { toast(e.message, { error: true }); }
   }
@@ -111,7 +118,7 @@ export function mount(root, ctx) {
     const shown = $('.last').dataset.id;
     $('.rolls').innerHTML = list.slice(0, 200).map(r => `
       <li class="dc-row ${replaced.has(r.id) ? 'superseded' : ''} ${r.id === shown ? 'on' : ''}">
-        <button class="show-roll" data-id="${esc(r.id)}" title="Show its dice"><span class="n g">${r.result.total}</span>
+        <button class="show-roll" data-id="${esc(r.id)}" title="Show its dice"><span class="n g">${esc(r.show ?? r.result.total)}</span>
           <span class="grow"><strong>${esc(r.why || r.expr)}</strong>
             <span class="small">${esc([r.byName || r.by, r.why ? r.expr : '', when(r.at)].filter(Boolean).join(' · '))}${r.honour ? ' · Honour reroll' : ''}${replaced.has(r.id) ? ' · rerolled' : ''}</span></span></button>
         ${r.by === me && !replaced.has(r.id) && hasRerollable(r) ? `<button class="small-key pick-reroll" data-id="${esc(r.id)}">Reroll · 1 Honour</button>` : ''}

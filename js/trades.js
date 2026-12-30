@@ -267,10 +267,12 @@ async function makePokemon(camp, trainer, np, dex, t) {
     companion: tradedCompanion(null),   // 🏠 Rules/03: traded Pokemon start at 1 Friendship
     tradedIn: { from: t.npc, date: t.answeredOn || camp.today(), trade: t.id },
   };
-  const rolls = [];
-  const d = (sides, what) => { const r = roll(`d${sides}`); rolls.push({ expr: `d${sides}`, result: r, why: `${species} from ${t.npc}: ${what}` }); return r.total; };
-  Object.assign(p, C.rollNewPokemon(info, d, { tera }).fields);
-  for (const r of rolls) await camp.addRoll(r);
+  const rolled = [];
+  const d = (sides, what, meta) => { const r = roll(`d${sides}`); rolled.push({ sides, result: r, meta }); return r.total; };
+  const { eggMoves, ...fields } = C.rollNewPokemon(info, d, { tera }).fields;
+  Object.assign(p, fields);
+  if (eggMoves) p.notes += ` Egg moves: ${eggMoves} to pick.`;
+  for (const r of C.genRollEntries(rolled, `${species} from ${t.npc}`)) await camp.addRoll(r);
   p.health = C.pokemonMaxHealth(p);
   await camp.put('pokemon', p, `Traded ${p.nickname || species} from ${t.npc} to ${trainer.name}`);
 }

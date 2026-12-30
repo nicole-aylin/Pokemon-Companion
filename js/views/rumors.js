@@ -163,20 +163,20 @@ export function mount(root, ctx, param = '') {
     if (g.kind === 'gossip') return `<div class="lcd rm-drawn"><div class="lbl">Just rolled · GM only until shared</div><form class="form gen-form">
       <p class="small"><strong>Town gossip</strong>${state.town ? ` in ${esc(placeName(state.town))}` : ''}</p>
       <dl class="fields small">
-        <dt>Who says it</dt><dd>${esc(g.sourceText)} <span class="muted">(d10 ${g.rolls.who}${g.who ? ': a local' : ': around town'})</span> ${rr('who', 'who says it')}</dd>
-        <dt>Subject</dt><dd>${esc(g.subject)} <span class="muted">(d20 ${g.rolls.subject})</span> ${rr('subject', 'the subject')}</dd>
-        <dt>What</dt><dd>${esc(g.what)} <span class="muted">(d6 ${g.rolls.what})</span> ${rr('what', 'what')}</dd>
-        <dt>Truth</dt><dd>${esc(P.truthName(g.truth))} <span class="muted">(d6 ${g.rolls.truth}, only you see this)</span> ${rr('truth', 'the truth')}</dd>
+        <dt>Who says it</dt><dd>${esc(g.sourceText)} <span class="muted">(d10 ${esc(g.rolls.who)}${g.who ? ': a local' : ': around town'})</span> ${rr('who', 'who says it')}</dd>
+        <dt>Subject</dt><dd>${esc(g.subject)} <span class="muted">(d20 ${esc(g.rolls.subject)})</span> ${rr('subject', 'the subject')}</dd>
+        <dt>What</dt><dd>${esc(g.what)} <span class="muted">(d6 ${esc(g.rolls.what)})</span> ${rr('what', 'what')}</dd>
+        <dt>Truth</dt><dd>${esc(P.truthName(g.truth))} <span class="muted">(d6 ${esc(g.rolls.truth)}, only you see this)</span> ${rr('truth', 'the truth')}</dd>
       </dl>
       <label>As the party hears it <textarea name="text" rows="2">${esc(g.text)}</textarea></label>
       <div class="row wrap end"><button type="button" class="discard-gen">Discard</button><button type="button" class="keep-gen">Keep for later (not heard yet)</button><button class="primary">They hear it</button></div></form></div>`;
     return `<div class="lcd rm-drawn"><div class="lbl">Just rolled · GM only until shared</div><form class="form gen-form">
       <dl class="fields small">
-        <dt>Source</dt><dd>${esc(g.source)} <span class="muted">(d20 ${g.rolls.source})</span> ${rr('source', 'the source')}</dd>
+        <dt>Source</dt><dd>${esc(g.source)} <span class="muted">(d20 ${esc(g.rolls.source)})</span> ${rr('source', 'the source')}</dd>
         <dt>Subject</dt><dd>${esc(g.subjectText)}${g.subjectText !== g.subject ? ` <span class="muted">(${esc(g.subject)})</span>` : ''} <span class="muted">(d20 ${g.rolls.subject ?? '—'})</span> ${rr('subject', 'the subject')}</dd>
-        <dt>Detail</dt><dd>${esc(g.detail)} <span class="muted">(d20 ${g.rolls.detail})</span> ${rr('detail', 'the detail')}</dd>
-        <dt>Where</dt><dd>${esc(P.WHERE_LABEL[g.whereKind])}: ${g.place ? `${esc(g.place.name)}${g.place.hidden ? ' 🔒' : ''}` : 'nowhere to pick'} <span class="muted">(d6 ${g.rolls.where})</span> ${rr('where', 'where')}</dd>
-        <dt>Truth</dt><dd>${esc(P.truthName(g.truth))} <span class="muted">(d6 ${g.rolls.truth}, only you see this)</span> ${rr('truth', 'the truth')}</dd>
+        <dt>Detail</dt><dd>${esc(g.detail)} <span class="muted">(d20 ${esc(g.rolls.detail)})</span> ${rr('detail', 'the detail')}</dd>
+        <dt>Where</dt><dd>${esc(P.WHERE_LABEL[g.whereKind])}: ${g.place ? `${esc(g.place.name)}${g.place.hidden ? ' 🔒' : ''}` : 'nowhere to pick'} <span class="muted">(d6 ${esc(g.rolls.where)})</span> ${rr('where', 'where')}</dd>
+        <dt>Truth</dt><dd>${esc(P.truthName(g.truth))} <span class="muted">(d6 ${esc(g.rolls.truth)}, only you see this)</span> ${rr('truth', 'the truth')}</dd>
       </dl>
       <label>As the party hears it <textarea name="text" rows="2">${esc(g.text)}</textarea></label>
       <div class="row wrap end"><button type="button" class="discard-gen">Discard</button><button type="button" class="keep-gen">Keep for later (not heard yet)</button><button class="primary">They hear it</button></div></form></div>`;

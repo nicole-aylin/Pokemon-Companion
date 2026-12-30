@@ -10,3 +10,11 @@ desktop.ini
 # Editor settings
 .vscode/
 .idea/
+
+# Sprite images: kept out of the public site, served from the private Storage bucket (see SETUP.md)
+assets/sprites/
+
+# Rules tests (test/rules): installed packages and emulator logs
+test/rules/node_modules/
+test/rules/*-debug.log
+

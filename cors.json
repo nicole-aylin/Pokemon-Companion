@@ -1,0 +1,8 @@
+[
+  {
+    "origin": ["https://nicole-aylin.github.io", "http://localhost:8765", "http://127.0.0.1:8765", "http://localhost:8770"],
+    "method": ["GET"],
+    "responseHeader": ["Content-Type"],
+    "maxAgeSeconds": 3600
+  }
+]

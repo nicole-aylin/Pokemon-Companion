@@ -1,6 +1,6 @@
 // App shell: connects storage, keeps the campaign list, opens the current campaign and shows
 // one view at a time. The view is the URL hash (#team, #battles, #calendar, #region, #map, #marts, #campaigns, and the screens under
-// them; #dice, #oracle and #lookup open as pop-ups from the header).
+// them; #chat, #dice, #oracle and #lookup open as pop-ups from the header).
 //
 // Each view module exports mount(root, ctx) and returns { update(coll), unmount() }.
 // update() is called when the open campaign's data changes, so a view can redraw only what it
@@ -29,6 +29,7 @@ import * as rumorsView from './views/rumors.js';
 import * as npcgenView from './views/npcgen.js';
 import * as travelView from './views/travel.js';
 import * as mapView from './views/map.js';
+import * as chatView from './views/chat.js';
 import { settleMine } from './trades.js';
 import { secureLists } from './region.js';
 import { toast, modal } from './ui.js';
@@ -61,8 +62,10 @@ const VIEWS = {
   trades: { label: 'Trades', mod: tradesView, needsCampaign: true, hidden: true, navAs: 'region', section: 'region' },
 };
 // The pop-ups the header opens over the current screen. Their old addresses (#dice, #oracle,
-// #lookup/<search>) open them too.
+// #lookup/<search>) open them too. A pop-up that `keep`s stays open when the screen changes (the chat
+// is a side panel on wide screens).
 const POPUPS = {
+  chat: { label: 'Chat', icon: '✉', mod: chatView, needsCampaign: true, keep: true, about: 'Chat: talk in and out of character' },
   dice: { label: 'Dice', icon: '⚄', mod: diceView, needsCampaign: true, about: 'Dice: roll, and the roll log' },
   oracle: { label: 'Oracle', icon: '◎', mod: oracleView, needsCampaign: true, about: 'Oracle: the 1d20 oracle' },
   lookup: { label: 'Rules', icon: '❖', mod: lookupView, needsCampaign: false, about: 'Rules: look up the rules and data' },
@@ -95,7 +98,7 @@ async function start() {
     }
     first = false;
     renderHeader();
-    mounted?.view.update?.('campaigns');
+    safeUpdate(mounted, 'campaigns');
   });
   window.addEventListener('hashchange', route);
   // offline use (feature 25): the sync badge follows the connection, and a change the server
@@ -117,9 +120,14 @@ if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
 function openCampaign(id, { quiet = false, view = 'team' } = {}) {
   const rec = ctx.campaigns.find(c => c.id === id);
   if (!rec) return;
+  closePopup();   // a pop-up belongs to the campaign it was opened in
   ctx.campaign?.close();
   ctx.campaign = new Campaign(ctx.backend, rec).open();
-  ctx.campaign.onChange(coll => { mounted?.view.update?.(coll); popup?.view.update?.(coll); if (coll === 'meta') refreshSections(); });
+  ctx.campaign.onChange(coll => {
+    safeUpdate(mounted, coll); safeUpdate(popup, coll);
+    if (coll === 'meta') refreshSections();
+    if (coll === 'chat' || coll.startsWith('private_')) renderHeader();   // the Chat button's unread count
+  });
   // finish my part of any accepted trade (moving my Pokemon), whichever screen is open
   const camp = ctx.campaign;
   camp.whenLoaded().then(() => {
@@ -150,6 +158,7 @@ function openCampaign(id, { quiet = false, view = 'team' } = {}) {
 }
 
 function closeCampaign() {
+  closePopup();
   ctx.campaign?.close();
   ctx.campaign = null;
   localStorage.removeItem(CURRENT);
@@ -193,17 +202,36 @@ function route() {
   if (!VIEWS[name]) name = 'campaigns';
   if (VIEWS[name].needsCampaign && !ctx.campaign) name = 'campaigns';
   mounted?.view.unmount?.();
-  closePopup();
-  document.querySelectorAll('.modal-wrap').forEach(m => m.remove()); // a dialog belongs to the view it came from
+  if (!POPUPS[popup?.name]?.keep || !ctx.campaign) closePopup();
+  document.querySelectorAll('.modal-wrap:not(.keep-open)').forEach(m => m.remove()); // a dialog belongs to the view it came from
   // each view gets a fresh element, so event listeners from the last view go with it
   const holder = document.getElementById('view');
   const root = document.createElement('div');
   root.className = 'view-root';
   holder.replaceChildren(...sectionTabs(name), root);
   holder.dataset.view = name;
-  mounted = { name, param, view: VIEWS[name].mod.mount(root, ctx, param) || {} };
+  mounted = { name, param, root, view: safeMount(VIEWS[name].mod, root, param) };
   renderNav(name);
   window.scrollTo(0, 0);
+}
+
+// ---------------------------------------------------------------- when a screen breaks
+// A document a screen can't make sense of (damaged, or saved by an older or tampered copy of the
+// app) stops only that screen, with a message, instead of leaving it blank.
+function showBroken(root, err) {
+  console.error(err);
+  if (!root) return;
+  root.innerHTML = `<section class="card"><h1>This screen couldn't be shown</h1>
+    <p>Something in this campaign's data doesn't look right, so this screen stopped. The other screens still work.</p>
+    <p class="muted small">If it keeps happening, the History screen shows the latest changes, and the GM can undo the one that caused it.</p>
+    <p class="muted small">${esc(err?.message || err)}</p></section>`;
+}
+function safeMount(mod, root, param) {
+  try { return mod.mount(root, ctx, param) || {}; } catch (e) { showBroken(root, e); return {}; }
+}
+function safeUpdate(holder, coll) {
+  if (!holder?.view?.update) return;
+  try { holder.view.update(coll); } catch (e) { showBroken(holder.root, e); holder.view = {}; }
 }
 
 /** Redraws the open screen's section tabs (a section with `when` may come or go). */
@@ -237,9 +265,12 @@ function openPopup(name, param = '') {
   if (!p || (p.needsCampaign && !ctx.campaign)) return;
   if (popup?.name === name) return;
   closePopup();
-  const m = modal(p.label, '', { onClose: () => { if (popup?.close === m.close) { popup.view.unmount?.(); popup = null; } } });
+  const m = modal(p.label, '', { onClose: () => { if (popup?.close === m.close) { popup.view.unmount?.(); popup = null; renderHeader(); } } });
   m.el.classList.add('popup-modal', `${name}-modal`);
-  popup = { name, close: m.close, view: p.mod.mount(m.el.querySelector('.modal-body'), ctx, param) || {} };
+  if (p.keep) m.el.classList.add('keep-open');
+  const body = m.el.querySelector('.modal-body');
+  popup = { name, close: m.close, root: body, view: safeMount(p.mod, body, param) };
+  renderHeader();
 }
 function closePopup() { popup?.close(); }
 
@@ -254,8 +285,12 @@ function renderHeader() {
     <span class="brand-block"><a class="brand" href="#campaigns">Tasmere Companion</a>
       <span class="current">${c ? `${esc(c.record.name)}${c.today() ? ` · ${esc(shortDate(c.today()))}` : ''}${c.isOwner ? ' · Owner' : ''}` : 'No campaign open'}</span></span>
     <span class="spacer"></span>
-    <span class="pop-btns">${Object.entries(POPUPS).filter(([, p]) => !p.needsCampaign || c).map(([k, p]) => `<button class="pop-btn" data-pop="${k}" aria-label="${esc(p.about)}" title="${esc(p.label)}"><span aria-hidden="true">${p.icon}</span><span class="lbl">${esc(p.label)}</span></button>`).join('')}</span>
-    <span class="sync ${ctx.backend.status}${waiting ? ' saving' : ''}" title="${ctx.backend.status === 'offline' ? 'No connection. Your changes are saved on this device and sent when the connection returns.' : 'Where your changes are saved'}">${status}</span>
+    <span class="pop-btns">${Object.entries(POPUPS).filter(([, p]) => !p.needsCampaign || c).map(([k, p]) => {
+      const n = k === 'chat' && popup?.name !== 'chat' ? chatView.unread(c) : 0;
+      const about = n ? `${p.about}. ${n} unread` : p.about;
+      return `<button class="pop-btn" data-pop="${k}" aria-label="${esc(about)}" title="${esc(p.label)}"><span aria-hidden="true">${p.icon}</span><span class="lbl">${esc(p.label)}</span>${n ? `<span class="unread" aria-hidden="true">${n > 99 ? '99+' : n}</span>` : ''}</button>`;
+    }).join('')}</span>
+    <span class="sync ${esc(ctx.backend.status)}${waiting ? ' saving' : ''}" title="${ctx.backend.status === 'offline' ? 'No connection. Your changes are saved on this device and sent when the connection returns.' : 'Where your changes are saved'}">${status}</span>
     ${ctx.backend.signOut ? `<button class="link signout" title="${esc(ctx.backend.me.email)}">Sign out</button>` : ''}`;
   document.querySelector('#top .signout')?.addEventListener('click', () => ctx.backend.signOut());
   document.querySelectorAll('#top .pop-btn').forEach(b => b.addEventListener('click', () => openPopup(b.dataset.pop)));
@@ -265,7 +300,7 @@ function renderNav(active) {
   document.getElementById('nav').innerHTML = Object.entries(VIEWS).filter(([, v]) => !v.hidden).map(([k, v]) => {
     const off = v.needsCampaign && !ctx.campaign;
     return `<a href="#${k}" class="${k === (VIEWS[active]?.navAs || active) ? 'on' : ''} ${off ? 'off' : ''}" ${off ? 'aria-disabled="true" title="Open a campaign first"' : ''}>
-      <span class="ico" aria-hidden="true">${v.icon}</span><span>${v.label}</span></a>`;
+      <span class="ico" aria-hidden="true">${v.icon}</span><span>${esc(v.label)}</span></a>`;
   }).join('');
 }
 

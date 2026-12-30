@@ -28,22 +28,31 @@ import { newId } from './backend.js';
 // journeys: trips along routes, rail and ferries, day by day (feature 17; travel.js). Each day's weather is on days/{iso}
 // battles: the combat tracker's battles (feature 12; combat.js). contests: the contest runner (feature 33; contests.js)
 // eggs, breeding: Eggs on trainers' sheets and each trainer's weekly breeding checks (feature 32; breeding.js)
-export const SHARED = ['rolls', 'history', 'notes', 'rules', 'regions', 'biomes', 'locations', 'swarms', 'meta',
+// chat: the scene chat (feature 41; views/chat.js), append-only. Only the newest CHAT_LIMIT are loaded
+// (LATEST); whispers are kept in the player's private_<email> collection, marked `_chat`.
+export const SHARED = ['chat', 'rolls', 'history', 'notes', 'rules', 'regions', 'biomes', 'locations', 'swarms', 'meta',
   'trainers', 'pokemon', 'ledger', 'days', 'activities', 'marts', 'stock', 'trades', 'threads', 'npcs', 'countdowns', 'encounters', 'rumors', 'journeys', 'battles', 'contests', 'eggs', 'breeding'];
 // Owner only: hidden places, GM notes on places, hidden towns' mart stock, hidden threads, unmet NPCs,
 // unrevealed countdowns, every wild Pokemon list in full (gm_lists, region.js), unheard rumors, and the
 // history of changes to those. gm_notes also holds each NPC's and rumor's GM-only part (people.js).
 export const GM_ONLY = ['gm_history', 'gm_locations', 'gm_notes', 'gm_stock', 'gm_threads', 'gm_npcs', 'gm_countdowns', 'gm_lists', 'gm_rumors'];
 export const COLLECTIONS = [...SHARED, ...GM_ONLY];
+// Shared collections only the owner can change, and ones only the owner can delete from: the same
+// lists as ownerWrites() and ownerDeletes() in firestore.rules. Keep them in step.
+export const OWNER_WRITES = ['rules', 'marts'];
+export const OWNER_DELETES = ['regions', 'biomes', 'locations', 'swarms', 'meta', 'threads', 'npcs', 'countdowns', 'rumors'];
 // not recorded change by change. Mart stock is recorded by the roll log (restocks) and the ledger
 // (purchases), and undoing a purchase in the Bag puts it back on the shelf.
-const UNTRACKED = new Set(['rolls', 'history', 'gm_history', 'rules', 'ledger', 'stock', 'gm_stock']);
+const UNTRACKED = new Set(['chat', 'rolls', 'history', 'gm_history', 'rules', 'ledger', 'stock', 'gm_stock']);
 // What "Copy setup" copies into a new campaign: the world, not the play
 export const SETUP_COLLECTIONS = ['rules', 'regions', 'biomes', 'locations', 'meta', 'gm_locations', 'gm_notes', 'gm_lists', 'marts'];
 export const privateColl = email => `private_${String(email || '').toLowerCase()}`;
 export const isPrivateColl = coll => coll.startsWith('private_');
 export const historyCollFor = coll => (coll.startsWith('gm_') ? 'gm_history' : isPrivateColl(coll) ? coll : 'history');
 const HISTORY_MERGE_MS = 10000;
+// Collections that grow without end: only the newest are watched, and older ones are fetched on asking.
+export const CHAT_LIMIT = 150;
+const LATEST = { chat: CHAT_LIMIT };
 
 // a time that always goes up, so entries made in the same millisecond still sort in order
 let lastAt = 0;
@@ -85,6 +94,16 @@ export class Campaign {
 
   open() {
     for (const c of this.readable) {
+      if (LATEST[c]) {
+        // the newest n, plus any older ones already fetched with loadOlder()
+        this.unsubs.push(this.backend.watchLatest(this.id, c, LATEST[c], map => {
+          const old = this.data.get(c);
+          const floor = Math.min(...[...map.values()].map(v => v?.updated || Infinity));
+          for (const [id, v] of old) if (!map.has(id) && (v?.updated || 0) < floor) map.set(id, v);
+          this.data.set(c, map); this.loaded.add(c); this.emit(c);
+        }));
+        continue;
+      }
       this.unsubs.push(this.backend.watch(this.id, c, map => {
         // history entries still in their merge window aren't saved yet: keep them on screen
         for (const p of this.pendingHistory.values()) if (historyCollFor(p.entry.coll) === c) map.set(p.entry.id, p.entry);
@@ -220,14 +239,23 @@ export class Campaign {
   }
 
   // ------------------------------------------------------------ undo
-  canUndo(entry) { return !entry.bulk && (this.isOwner || entry.by === this.me.email); }
+  canUndo(entry) {
+    if (entry.bulk) return false;
+    if (this.isOwner) return true;
+    if (entry.by !== this.me.email) return false;
+    // what the Firestore rules let only the owner do: change OWNER_WRITES, or delete from OWNER_DELETES
+    // (undoing a creation deletes the document)
+    if (OWNER_WRITES.includes(entry.coll)) return false;
+    if (entry.before === null && OWNER_DELETES.includes(entry.coll)) return false;
+    return true;
+  }
 
   /**
    * Returns 'done'; 'nothing' if the document is already as it was before this entry; or
    * 'conflict' if it changed again since, in which case nothing is done (pass force to go ahead).
    */
   async undo(entry, { force = false } = {}) {
-    if (!this.canUndo(entry)) throw new Error("Only the campaign owner can undo someone else's change.");
+    if (!this.canUndo(entry)) throw new Error('Only the campaign owner can undo this change.');
     const current = this.get(entry.coll, entry.docId) ?? null;
     if (same(stripMeta(current), stripMeta(entry.before))) return 'nothing';
     if (!force &&!same(stripMeta(current), stripMeta(entry.after))) return 'conflict';
@@ -254,6 +282,49 @@ export class Campaign {
     this.emit('rolls');
     await this.backend.set(this.id, 'rolls', r.id, r);
     return r;
+  }
+
+  // ------------------------------------------------------------ chat (feature 41, append-only)
+  /**
+   * Sends a chat message. msg: { kind: 'ic'|'ooc', text, as: { kind, ref, name }, emote, to }.
+   * With `to` (an email) it is a whisper between that player and the owner, saved in the player's
+   * private collection; otherwise it goes to everyone.
+   */
+  async addChat(msg) {
+    const at = stamp();
+    const m = { gameDate: this.today(), ...clone(msg), id: newId(), by: this.me.email, byName: this.me.name, at, updated: at };
+    const player = m.to ? (this.isOwner ? m.to : this.me.email) : null;
+    const coll = player ? privateColl(player) : 'chat';
+    if (player) { m._chat = true; m.to = player === this.me.email ? this.record.ownerEmail : player; }
+    this.data.get(coll)?.set(m.id, m);
+    this.emit(coll);
+    await this.backend.set(this.id, coll, m.id, m);
+    return m;
+  }
+
+  /** Every chat message this person can see (whispers included), oldest first. */
+  chatMessages() {
+    const all = this.all('chat').map(m => ({ ...m, coll: 'chat' }));
+    for (const c of this.privateColls) all.push(...this.all(c).filter(d => d._chat).map(m => ({ ...m, coll: c })));
+    return all.sort((a, b) => (a.at || 0) - (b.at || 0));
+  }
+
+  /** Fetches older documents of a LATEST collection. Resolves with how many arrived. */
+  async loadOlder(coll, n = LATEST[coll] || 100) {
+    const have = this.data.get(coll);
+    const before = Math.min(Date.now() + 1, ...[...have.values()].map(v => v?.updated || Infinity));
+    const more = await this.backend.fetchOlder(this.id, coll, before, n);
+    for (const [id, v] of more) have.set(id, v);
+    if (more.size) this.emit(coll);
+    return more.size;
+  }
+
+  /** Fetches every document of the LATEST collections (for a backup). */
+  async loadAllLatest() {
+    for (const c of Object.keys(LATEST)) {
+      if (!this.readable.includes(c)) continue;
+      while (await this.loadOlder(c, 500)) { /* keep going */ }
+    }
   }
 
   // ------------------------------------------------------------ backup

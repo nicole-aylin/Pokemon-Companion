@@ -4,8 +4,9 @@
 // #marts            the marts, and the regional list
 // #marts/<town id>  one town's mart
 //
-// Every member can buy, roll a missing week's stock, and edit the regional list and the tweaks of
-// the towns they can see. Only the owner sees hidden towns' marts.
+// Every member can buy and roll a missing week's stock, and see the regional list. Only the owner
+// can change the regional list (firestore.rules: marts is owner-only) and the towns' tweaks, and
+// only the owner sees hidden towns' marts.
 import { esc, md, toast, confirmBox } from '../ui.js';
 import { newId } from '../backend.js';
 import * as C from '../characters.js';
@@ -34,7 +35,7 @@ export function mount(root, ctx, param = '') {
   const stockFor = (week, id) => camp.get('stock', M.stockId(week, id)) || (camp.isOwner ? camp.get('gm_stock', M.stockId(week, id)) : null);
   const stockColl = (week, id) => (camp.get('stock', M.stockId(week, id)) ? 'stock' : 'gm_stock');
   const buyers = () => {
-    const ts = camp.all('trainers').filter(t => camp.isOwner || t.owner === me).sort((a, b) => (b.owner === me) - (a.owner === me) || a.name.localeCompare(b.name));
+    const ts = camp.all('trainers').filter(t => camp.isOwner || t.owner === me).sort((a, b) => (b.owner === me) - (a.owner === me) || String(a.name ?? '').localeCompare(String(b.name ?? '')));
     return [...ts.map(t => [t.id, t.name]), ['stash', 'Party stash']];
   };
   const money = holder => C.holdings(camp.all('ledger'), holder).money;
@@ -140,8 +141,8 @@ export function mount(root, ctx, param = '') {
     return `<section class="scr mt-basket"><div class="lbl">Basket</div>
       <label class="stack"><span class="lbl">Buyer</span><select class="buyer">${bs.map(([id, n]) => `<option value="${esc(id)}" ${id === state.buyer ? 'selected' : ''}>${esc(n)} · ${P(money(id))}</option>`).join('')}</select></label>
       ${!open ? '<p class="muted small">Open this week\'s stock at the party\'s town to fill the basket.</p>'
-        : lines.length ? lines.map(l => `<div class="mt-line"><button class="key icon-key b-less" data-i="${l.i}" aria-label="One fewer ${esc(l.line.item)}">−</button><strong class="q">${l.n}</strong>
-            <button class="key icon-key b-more" data-i="${l.i}" ${l.line.qty === null || l.line.left > l.n ? '' : 'disabled'} aria-label="One more ${esc(l.line.item)}">+</button>
+        : lines.length ? lines.map(l => `<div class="mt-line"><button class="key icon-key b-less" data-i="${esc(l.i)}" aria-label="One fewer ${esc(l.line.item)}">−</button><strong class="q">${esc(l.n)}</strong>
+            <button class="key icon-key b-more" data-i="${esc(l.i)}" ${l.line.qty === null || l.line.left > l.n ? '' : 'disabled'} aria-label="One more ${esc(l.line.item)}">+</button>
             <span class="grow">${esc(l.line.item)}</span><strong>${P(l.cost)}</strong></div>`).join('')
         : '<p class="muted small">Tap <strong>+ Add</strong> on an item.</p>'}
       ${lines.length ? `<div class="lcd mt-total"><div><span>Total</span><strong class="g">${P(total)}</strong></div><div><span>${esc(who)} after</span><strong class="${have - total < 0 ? 'neg' : ''}">${P(have - total)}</strong></div></div>` : ''}
@@ -153,26 +154,29 @@ export function mount(root, ctx, param = '') {
 
   // ---------------------------------------------------------------- the regional list
   function regionalTab(reg) {
+    const ed = camp.isOwner, off = ed ? '' : 'disabled';
     const noPrice = reg.items.filter(r => !(C.itemPrice(items.get(r.item))));
     return `<div class="mt-head"><div class="grow"><div class="lbl">Every mart's stock</div><h1 class="g">Regional item list</h1></div></div>
       <p class="muted small">Each week a mart puts every <strong>Always</strong> item on the shelf with no limit, then draws <strong>Items a week</strong> different items by weight (higher comes up more often; 0 never), each with a quantity from Min to Max. Prices come from the item list; a town can change them. Changes apply from the next restock.
         ⚠️ The rules give no mart list: the default is the app's starting point, built from the item list (cheaper items more often, in bigger stacks). Change it to suit the campaign.</p>
-      <label class="inline-num">Items a week <input type="number" class="picks" min="0" max="60" value="${esc(reg.picks ?? M.DEFAULT_PICKS)}" inputmode="numeric"></label>
-      ${reg.items.length ? `<div class="wild-wrap"><table class="items mart-list"><thead><tr><th>Item</th><th>Price</th><th>Always</th><th>Weight</th><th>Min</th><th>Max</th><th></th></tr></thead><tbody>
+      ${ed ? '' : '<p class="note">Only the campaign owner can change this list.</p>'}
+      <label class="inline-num">Items a week <input type="number" class="picks" min="0" max="60" value="${esc(reg.picks ?? M.DEFAULT_PICKS)}" inputmode="numeric" ${off}></label>
+      ${reg.items.length ? `<div class="wild-wrap"><table class="items mart-list"><thead><tr><th>Item</th><th>Price</th><th>Always</th><th>Weight</th><th>Min</th><th>Max</th>${ed ? '<th></th>' : ''}</tr></thead><tbody>
         ${reg.items.map((r, i) => `<tr data-i="${i}"><td>${esc(r.item)}</td><td class="small">${C.itemPrice(items.get(r.item)) ? P(C.itemPrice(items.get(r.item))) : '<span class="warn-text">none</span>'}</td>
-          <td><input type="checkbox" class="reg-f" data-k="always" ${r.always ? 'checked' : ''} aria-label="${esc(r.item)} always in stock"></td>
-          <td><input type="number" class="reg-f pts" data-k="weight" min="0" value="${esc(r.weight)}" ${r.always ? 'disabled' : ''} aria-label="${esc(r.item)} weight" inputmode="numeric"></td>
-          <td><input type="number" class="reg-f pts" data-k="min" min="1" value="${esc(r.min)}" ${r.always ? 'disabled' : ''} aria-label="${esc(r.item)} least" inputmode="numeric"></td>
-          <td><input type="number" class="reg-f pts" data-k="max" min="1" value="${esc(r.max)}" ${r.always ? 'disabled' : ''} aria-label="${esc(r.item)} most" inputmode="numeric"></td>
-          <td><button class="icon reg-del" aria-label="Take ${esc(r.item)} off the list">×</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">Nothing on the list yet.</p>'}
+          <td><input type="checkbox" class="reg-f" data-k="always" ${r.always ? 'checked' : ''} ${off} aria-label="${esc(r.item)} always in stock"></td>
+          <td><input type="number" class="reg-f pts" data-k="weight" ${off} min="0" value="${esc(r.weight)}" ${r.always ? 'disabled' : ''} aria-label="${esc(r.item)} weight" inputmode="numeric"></td>
+          <td><input type="number" class="reg-f pts" data-k="min" ${off} min="1" value="${esc(r.min)}" ${r.always ? 'disabled' : ''} aria-label="${esc(r.item)} least" inputmode="numeric"></td>
+          <td><input type="number" class="reg-f pts" data-k="max" ${off} min="1" value="${esc(r.max)}" ${r.always ? 'disabled' : ''} aria-label="${esc(r.item)} most" inputmode="numeric"></td>
+          ${ed ? `<td><button class="icon reg-del" aria-label="Take ${esc(r.item)} off the list">×</button></td>` : ''}</tr>`).join('')}</tbody></table></div>` : '<p class="muted">Nothing on the list yet.</p>'}
       ${noPrice.length ? `<p class="small warn-text">No price in the item list, so never stocked unless a town sets one: ${noPrice.map(r => esc(r.item)).join(', ')}.</p>` : ''}
-      <form class="form reg-add row wrap"><label style="flex:1">Add an item <input name="item" list="dl-mart-items" maxlength="60" required></label>
+      ${ed ? `<form class="form reg-add row wrap"><label style="flex:1">Add an item <input name="item" list="dl-mart-items" maxlength="60" required></label>
         <button class="primary">Add</button></form>
-      <div class="row wrap end">${items.size ? `<button class="key reg-default">${reg.items.length ? 'Replace with the default list…' : 'Fill from the item list'}</button>` : '<span class="muted small">Load the rules data to fill the list from the item list.</span>'}</div>
+      <div class="row wrap end">${items.size ? `<button class="key reg-default">${reg.items.length ? 'Replace with the default list…' : 'Fill from the item list'}</button>` : '<span class="muted small">Load the rules data to fill the list from the item list.</span>'}</div>` : ''}
     `;
   }
 
   async function saveRegional(change, label) {
+    if (!camp.isOwner) { toast('Only the campaign owner can change the regional list.', { error: true }); return; }
     const reg = regional();
     change(reg);
     await camp.put('marts', reg, label);

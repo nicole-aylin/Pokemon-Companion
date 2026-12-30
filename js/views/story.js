@@ -64,7 +64,7 @@ export function mount(root, ctx, param = '') {
         <span class="spacer"></span>
         <a class="key rm-link" href="#rumors">Rumors</a><a class="key" href="#rumors">Random NPC</a>
         ${owner ? '<button class="key import-story">Import NPCs and rumors…</button>' : ''}</div>
-      <div class="story-dash" data-tab="${state.tab}">
+      <div class="story-dash" data-tab="${esc(state.tab)}">
         <section class="scr st-col st-threads"><div class="st-head"><span class="lbl grow">Threads · ${nOpen} open</span><a class="key small-key" href="#story/thread/new">+ Thread</a></div>${threadsList()}</section>
         <section class="scr st-col st-people"><div class="st-head"><span class="lbl grow">People</span><a class="key small-key" href="#story/npc/new">+ NPC</a></div>
           <div class="st-filters">${peopleFilters}</div>${peopleList()}</section>
@@ -356,11 +356,11 @@ export function mount(root, ctx, param = '') {
         ${fac ? `<dt>Faction</dt><dd><a href="#story/npc/${esc(fac.doc.id)}">${esc(fac.doc.name)}</a></dd>` : ''}
         <dt>Time scale</dt><dd>${esc(S.scaleName(cd.scale))}</dd>
         <dt>Rolled</dt><dd>${+cd.rolls || 0} time${+cd.rolls === 1 ? '' : 's'}${cd.rolledThrough ? `, through the end of ${esc(shortDate(cd.rolledThrough))}` : ''}${+cd.successes ? ` · ${cd.successes} success${cd.successes > 1 ? 'es' : ''}` : ''}</dd>
-        ${+cd.resetTo ? `<dt>After a success</dt><dd>Starts again at d${cd.resetTo}</dd>` : cd.next ? `<dt>After a success</dt><dd>Starts <a href="#story/countdown/${esc(cd.next)}">${esc(others.find(o => o.id === cd.next)?.name || '?')}</a></dd>` : ''}
+        ${+cd.resetTo ? `<dt>After a success</dt><dd>Starts again at d${esc(cd.resetTo)}</dd>` : cd.next ? `<dt>After a success</dt><dd>Starts <a href="#story/countdown/${esc(cd.next)}">${esc(others.find(o => o.id === cd.next)?.name || '?')}</a></dd>` : ''}
         ${(cd.links || []).length ? `<dt>Links</dt><dd>${cd.links.map(l => esc(linkText(l, others))).join('<br>')}</dd>` : ''}
         ${cd.setbacks ? `<dt>Setbacks</dt><dd>${md(cd.setbacks)}</dd>` : ''}
       </dl>
-      ${cd.status === 'active' ? `<div class="row wrap"><button class="primary cd-roll">Roll d${cd.die}</button>
+      ${cd.status === 'active' ? `<div class="row wrap"><button class="primary cd-roll">Roll d${esc(cd.die)}</button>
         <button class="cd-force" data-o="progression" title="The party's actions give the faction a progression">Progression now</button>
         <button class="cd-force" data-o="setback" title="The party's actions give the faction a setback">Setback now</button>
 </div>
@@ -373,7 +373,7 @@ export function mount(root, ctx, param = '') {
       <p class="muted small">Progressions, setbacks and changes. ${plain ? `${plain} roll${plain > 1 ? 's' : ''} with no change are left out.` : ''} Make a thread from a step to give the party something to follow.</p>
       <ol class="plain entries">${log.map(e => `<li><div>${esc(S.reportLine({ ...e, name: shortDate(e.gameDate) }))}</div>
         ${['progression', 'setback', 'success'].includes(e.kind === 'roll' ? e.result : e.kind) ? `<div class="row wrap"><span class="muted small">${esc(e.by)}</span><span class="spacer"></span>
-          <button class="small mk-thread" data-at="${e.at}" data-kind="villain">Make a thread</button><button class="small mk-thread" data-at="${e.at}" data-kind="rumor">Make a rumor thread</button></div>` : ''}</li>`).join('') || '<li class="muted">Nothing has happened yet.</li>'}</ol></section>`;
+          <button class="small mk-thread" data-at="${esc(e.at)}" data-kind="villain">Make a thread</button><button class="small mk-thread" data-at="${esc(e.at)}" data-kind="rumor">Make a rumor thread</button></div>` : ''}</li>`).join('') || '<li class="muted">Nothing has happened yet.</li>'}</ol></section>`;
   }
 
   function linkText(l, others) {
@@ -616,7 +616,7 @@ export function mount(root, ctx, param = '') {
         recs = P.fromStoryImport(file, { existing: base => S.listOf(camp, base), places: places(), gmNote: id => camp.get('gm_notes', id),
           today: camp.today(), me: camp.me.email });
         const c = recs.counts;
-        pv.innerHTML = `<p>New: ${c.factions} factions, ${c.npcs} NPCs, ${c.rumors} rumors (all hidden).${c.updated ? ` ${c.updated} you already have get their empty fields filled.` : ''}${c.rumorsSkipped ? ` ${c.rumorsSkipped} rumors are already here.` : ''}</p>
+        pv.innerHTML = `<p>New: ${esc(c.factions)} factions, ${esc(c.npcs)} NPCs, ${esc(c.rumors)} rumors (all hidden).${c.updated ? ` ${c.updated} you already have get their empty fields filled.` : ''}${c.rumorsSkipped ? ` ${c.rumorsSkipped} rumors are already here.` : ''}</p>
           ${recs.missingPlaces.length ? `<p class="warn-note note">No place in this campaign called ${esc(recs.missingPlaces.join(', '))}: those come in with no town. Import the Tasmere region first to link them.</p>` : ''}`;
         go.disabled = !(c.factions + c.npcs + c.rumors + c.updated + recs.gm.length);
         if (go.disabled) pv.innerHTML += '<p>Nothing new to import.</p>';

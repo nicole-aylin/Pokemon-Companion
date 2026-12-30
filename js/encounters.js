@@ -161,18 +161,14 @@ export function pickWild(lists, column, d) {
 }
 
 /**
- * Rolls a wild Pokemon's sheet (Rules/04 generation, plus egg moves: d100, 91+ for each, rolling
- * again after each one). `row` is its dex row. Returns { wild, log }.
+ * Rolls a wild Pokemon's sheet (Rules/04 generation, egg moves included). `row` is its dex row. Returns { wild, log }.
  */
 export function generate(row, rank, d, { tera = false, boss = false } = {}) {
   const info = C.speciesInfo(row);
   const { fields, log } = C.rollNewPokemon(info, d, { tera });
-  let eggMoves = 0, n;
-  do { n = d(100, 'egg move'); if (n >= 91) eggMoves++; } while (n >= 91 && eggMoves < 4);
-  log.push(`Egg moves: ${eggMoves ? `${eggMoves} (pick from its egg moves)` : 'none'} (d100 ${n})`);
   const wild = {
     wid: Math.random().toString(36).slice(2, 10), species: info.name, rank, types: info.types, base: info.base,
-    growth: info.growth, ability: '', speciesSkill: info.speciesSkill, catchDie: info.catchDie, eggMoves,
+    growth: info.growth, ability: '', speciesSkill: info.speciesSkill, catchDie: info.catchDie, eggMoves: 0,
     status: [], boss, outcome: '', moves: ['', '', '', ''], ...fields,
   };
   wild.maxHealth = C.pokemonMaxHealth(wild);

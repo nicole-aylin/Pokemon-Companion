@@ -6,10 +6,13 @@
 //   updateCampaign(id, patch)
 //   deleteCampaign(id, collections)      deletes the record and every document in those collections
 //   watch(cid, coll, cb) -> unsubscribe  cb(Map id -> value)
+//   watchLatest(cid, coll, n, cb)        the same, for only the n newest documents (by `updated`)
+//   fetchOlder(cid, coll, before, n)     -> Map: the n newest documents saved before `before` (ms)
 //   set(cid, coll, id, value)
 //   setMany(cid, coll, values)           values each carry their own id; written together
 //   remove(cid, coll, id)
 //   joinCampaign(cid, code)              adds the signed-in person to a campaign by its invite code
+//   leaveCampaign(cid)                   takes the signed-in person (not the owner) out of a campaign
 //   status                               'local' | 'synced' | 'offline'
 //   waiting                              changes saved on this device and not yet sent (Firebase only)
 //   signOut()                            (Firebase only)
@@ -21,17 +24,72 @@
 // a 'utt-write-failed' event. 'utt-status' fires when the status or the waiting count changes.
 //
 // A campaign record holds: id, name, region, setting, game, ownerEmail, members (lower-case emails,
-// owner included), archived, created. Inside a campaign every document is stored as one JSON
+// owner included), formerMembers (people removed since, so deleting the campaign can find their
+// private collections), archived, created. Inside a campaign every document is stored as one JSON
 // string (Firestore can't hold arrays of arrays), with `by` and `updated` beside it.
-import { FIREBASE_CONFIG, GOOGLE_CLIENT_ID } from './firebase-config.js';
+import { FIREBASE_CONFIG, GOOGLE_CLIENT_ID, SPRITE_BUCKET } from './firebase-config.js';
 
 // On this computer (localhost), adding ?local to the address runs this-browser-only mode even when
 // Firebase is set up: for testing without signing in. It does nothing on the hosted app.
 const forceLocal = ['localhost', '127.0.0.1'].includes(location.hostname) && new URLSearchParams(location.search).has('local');
 export const firebaseEnabled = !!FIREBASE_CONFIG.apiKey && !forceLocal;
 
+// Sprites (sprites.js) come from the private bucket when one is set and Firebase is on. Reading
+// one needs a signed-in player, so spriteBlob() waits until sign-in has finished. Firebase's
+// Storage script is only loaded when the first sprite is asked for.
+export const spritesFromBucket = firebaseEnabled && !!SPRITE_BUCKET;
+let signedInApp;
+const appSignedIn = new Promise(resolve => (signedInApp = resolve));
+let storage;
+/** The sprite file at `path` in the sprite bucket (such as 'sprites/0ab86ddd.webp'), as a Blob. */
+export async function spriteBlob(path) {
+  storage ||= appSignedIn.then(async app => {
+    const St = await import(CDN + 'firebase-storage.js');
+    return { St, bucket: St.getStorage(app, `gs://${SPRITE_BUCKET}`) };
+  });
+  const { St, bucket } = await storage;
+  // getBlob sends the player's sign-in with every request, so storage.rules apply. (getDownloadURL
+  // would give a link with its own key that works for anyone, signed in or not.)
+  return St.getBlob(St.ref(bucket, path));
+}
+
 export const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 const clone = v => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
+// the n documents with the latest `updated`
+const newest = (map, n) => new Map([...map].sort((a, b) => (b[1]?.updated || 0) - (a[1]?.updated || 0)).slice(0, n));
+
+// ---------------------------------------------------------------- incoming documents
+// Every document but the owner-only rules data arrives through tidy(). Fields that should only hold a number, a die or a
+// fixed choice lose any character that could start HTML. The Firestore rules can't look inside
+// the stored JSON, so a player could otherwise put markup in, say, their trainer's Health.
+// (The views escape these fields too: this is the second line of defence.)
+const PLAIN_KEYS = new Set(['health', 'maxHealth', 'rank', 'level', 'exp', 'qty', 'money', 'price', 'cost', 'points',
+  'round', 'total', 'score', 'honour', 'kind', 'tier', 'sides', 'die', 'n', 'order', 'at', 'updated', 'init', 'tie',
+  'FORT', 'PHY', 'EDU', 'AWR', 'CHA', 'hp', 'atk', 'def', 'spa', 'spd', 'spe']);
+const UNSAFE = /[<>"'&`]/g;
+// a trainer's stats hold a die (d4…d12) or nothing
+const STAT_KEYS = new Set(['FORT', 'PHY', 'EDU', 'AWR', 'CHA']);
+export function tidy(v, key = '') {
+  if (typeof v === 'string' && STAT_KEYS.has(key)) return /^d\d{1,2}$/i.test(v) ? v : '';
+  if (typeof v === 'string') return PLAIN_KEYS.has(key) ? v.replace(UNSAFE, '') : v;
+  if (Array.isArray(v)) { for (let i = 0; i < v.length; i++) v[i] = tidy(v[i], key); return v; }
+  if (v && typeof v === 'object') { for (const k of Object.keys(v)) v[k] = tidy(v[k], k); return v; }
+  return v;
+}
+// Character sheets: the screens expect these fields to be lists or records, and one sheet with
+// something else in them (damaged, or saved by hand) would stop the whole Team screen.
+const SHEET_LISTS = ['moves', 'types', 'status', 'vitamins', 'badges', 'ribbons', 'stickers', 'specs', 'archetypes', 'typeSpecs'];
+const SHEET_RECORDS = ['stats', 'skills', 'fame', 'dex', 'companion', 'base'];
+const SHEETS = new Set(['trainers', 'pokemon', 'eggs']);
+function shapeSheet(v) {
+  for (const k of SHEET_LISTS) if (k in v && !Array.isArray(v[k])) v[k] = [];
+  for (const k of SHEET_RECORDS) if (k in v && (!v[k] || typeof v[k] !== 'object' || Array.isArray(v[k]))) v[k] = {};
+  for (const k of ['name', 'nickname', 'species']) if (k in v && typeof v[k] !== 'string') v[k] = v[k] == null ? '' : String(v[k]);
+  return v;
+}
+export const tidyDoc = (coll, v) => (v && typeof v === 'object' && SHEETS.has(coll) ? shapeSheet(tidy(v)) : tidy(v));
+// Append-only collections, where `by` is who sent the entry (and the rules check it)
+const SENT = new Set(['chat', 'rolls', 'history', 'gm_history', 'ledger']);
 
 // ---------------------------------------------------------------- this browser only
 // Most collections live in localStorage. localStorage holds only about 5 MB per site, so the
@@ -100,10 +158,17 @@ function localBackend() {
     watch(cid, coll, cb) {
       const k = ckey(cid, coll);
       const fire = BIG.has(coll)
-        ? () => idb.get(k).then(v => cb(new Map(Object.entries(v || {}))))
-        : () => cb(new Map(Object.entries(read(k))));
+        ? () => idb.get(k).then(v => cb(new Map(Object.entries(v || {}))))   // only `rules`, which is owner-only
+        : () => cb(new Map(Object.entries(read(k)).map(([id, d]) => [id, tidyDoc(coll, d)])));
       fire();
       return on(k, fire);
+    },
+    watchLatest(cid, coll, n, cb) {
+      return this.watch(cid, coll, map => cb(newest(map, n)));
+    },
+    async fetchOlder(cid, coll, before, n) {
+      const all = Object.entries(read(ckey(cid, coll))).filter(([, v]) => (v.updated || 0) < before).map(([id, d]) => [id, tidyDoc(coll, d)]);
+      return newest(new Map(all), n);
     },
     async set(cid, coll, id, value) { return this.setMany(cid, coll, [{ ...value, id }]); },
     async setMany(cid, coll, values) {
@@ -241,6 +306,7 @@ async function firebaseBackend() {
     });
   });
   document.getElementById('signin-gate').hidden = true;
+  signedInApp(app);
 
   let fs;
   try { fs = Fs.initializeFirestore(app, { localCache: Fs.persistentLocalCache({ tabManager: Fs.persistentMultipleTabManager() }) }); }
@@ -250,7 +316,23 @@ async function firebaseBackend() {
   const me = { email, name: user.displayName || email };
   // `owner` is copied out of the JSON so the Firestore rules can check who may change a sheet
   const pack = (v) => ({ json: JSON.stringify(v), updated: Date.now(), by: email, ...(typeof v?.owner === 'string' ? { owner: v.owner.toLowerCase() } : {}) });
-  const unpack = d => { const x = d.data(); try { return typeof x?.json === 'string' ? JSON.parse(x.json) : x; } catch { return null; } };
+  // The Firestore rules check the fields beside the JSON (`owner`, `by`) and the document's own id,
+  // not what's inside the JSON, so those win over any copy inside it. Otherwise a player could save
+  // a chat message whose JSON says another player sent it, or a sheet whose JSON names another owner.
+  const unpack = (d, coll) => {
+    const x = d.data();
+    let v;
+    try { v = typeof x?.json === 'string' ? JSON.parse(x.json) : { ...x }; } catch { return null; }
+    if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+    v.id = d.id;
+    if (typeof x.owner === 'string') v.owner = x.owner; else delete v.owner;
+    if ((SENT.has(coll) || v._chat) && typeof x.by === 'string') {
+      v.by = x.by;
+      // the display name can't be checked, so show who it really is
+      v.byName = x.by.split('@')[0];
+    }
+    return coll === 'rules' ? v : tidyDoc(coll, v);   // rules: owner-only, and large
+  };
   const cdoc = id => Fs.doc(fs, 'campaigns', id);
   const ccol = (cid, coll) => Fs.collection(fs, 'campaigns', cid, coll);
 
@@ -302,8 +384,21 @@ async function firebaseBackend() {
     },
     watch(cid, coll, cb) {
       return Fs.onSnapshot(ccol(cid, coll), snap => {
-        cb(new Map(snap.docs.map(d => [d.id, unpack(d)])));
+        cb(new Map(snap.docs.map(d => [d.id, unpack(d, coll)]).filter(([, v]) => v)));
       }, err => { console.warn(coll, err.code); cb(new Map()); });
+    },
+    // `updated` is saved beside the JSON (pack), so Firestore can sort on it. A long chat costs
+    // one read per document loaded, so only the newest are watched (Spark's daily read limit).
+    watchLatest(cid, coll, n, cb) {
+      const q = Fs.query(ccol(cid, coll), Fs.orderBy('updated', 'desc'), Fs.limit(n));
+      return Fs.onSnapshot(q, snap => {
+        cb(new Map(snap.docs.map(d => [d.id, unpack(d, coll)]).filter(([, v]) => v)));
+      }, err => { console.warn(coll, err.code); cb(new Map()); });
+    },
+    async fetchOlder(cid, coll, before, n) {
+      const q = Fs.query(ccol(cid, coll), Fs.where('updated', '<', before), Fs.orderBy('updated', 'desc'), Fs.limit(n));
+      const snap = await Fs.getDocs(q);
+      return new Map(snap.docs.map(d => [d.id, unpack(d, coll)]).filter(([, v]) => v));
     },
     set: (cid, coll, id, value) => settle(Fs.setDoc(Fs.doc(fs, 'campaigns', cid, coll, id), pack(value)), `${coll}/${id}`),
     async setMany(cid, coll, values) {
@@ -316,6 +411,8 @@ async function firebaseBackend() {
     // The rules let anyone signed in add themselves (and only themselves) to `members`, if the
     // code they send matches the campaign's invite code. They can't read the campaign first.
     joinCampaign: (cid, code) => Fs.updateDoc(cdoc(cid), { members: Fs.arrayUnion(email), joinCode: code }),
+    // formerMembers: so deleting the campaign later also deletes this person's private notes and whispers
+    leaveCampaign: cid => Fs.updateDoc(cdoc(cid), { members: Fs.arrayRemove(email), formerMembers: Fs.arrayUnion(email) }),
     remove: (cid, coll, id) => settle(Fs.deleteDoc(Fs.doc(fs, 'campaigns', cid, coll, id)), `${coll}/${id}`),
   };
   return backend;

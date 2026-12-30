@@ -140,7 +140,7 @@ export function mount(root, ctx, param = '') {
     return `<div class="npc-card">
         <span class="mono big" style="background:${trainer ? '#c8102e' : '#3a9be0'}">${initial(g.first)}</span>
         <div class="grow"><h2 class="g">${esc(g.first)} ${esc(g.surname)}</h2><div class="small muted">${esc(P.roleName(g.role))}</div></div>
-        <span class="att-pill ${S.reactionTone(g.attitude)}">${g.attitude}: ${esc(S.reactionName(g.attitude))}</span>
+        <span class="att-pill ${S.reactionTone(g.attitude)}">${esc(g.attitude)}: ${esc(S.reactionName(g.attitude))}</span>
         <button class="key icon-key reroll-att" aria-label="Reroll the attitude" title="Reroll the attitude">↻</button>
       </div>
       <div class="npc-cells">

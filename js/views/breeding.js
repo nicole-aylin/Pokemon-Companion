@@ -17,6 +17,7 @@ import * as B from '../breeding.js';
 import { weekOf } from '../marts.js';
 import { applyActivity, spentDay } from '../activities.js';
 import { typeFill } from '../icons.js';
+import { avatar } from '../sprites.js';
 
 export function mount(root, ctx, param = '', { embed = false } = {}) {
   const camp = ctx.campaign;
@@ -28,7 +29,7 @@ export function mount(root, ctx, param = '', { embed = false } = {}) {
   let noRules = false;
   const state = { shop: 'buy', what: 'egg' };
 
-  const trainers = () => camp.all('trainers').sort((a, b) => (b.owner === me) - (a.owner === me) || a.name.localeCompare(b.name));
+  const trainers = () => camp.all('trainers').sort((a, b) => (b.owner === me) - (a.owner === me) || String(a.name ?? '').localeCompare(String(b.name ?? '')));
   const pick = () => camp.get('trainers', param) || trainers()[0] || null;
   const pokemonOf = tid => camp.all('pokemon').filter(p => p.trainerId === tid).sort((a, b) => (a.place === 'box') - (b.place === 'box') || (a.order ?? 0) - (b.order ?? 0));
   const eggsOf = tid => camp.all('eggs').filter(e => e.trainerId === tid).sort((a, b) => (a.hatchOn || '9').localeCompare(b.hatchOn || '9') || (a.at || 0) - (b.at || 0));
@@ -117,7 +118,7 @@ export function mount(root, ctx, param = '', { embed = false } = {}) {
     const { pairs, notes } = B.breedingPairs(team, row);
     const st = checkState(t);
     const groups = p => B.eggGroups(row(p.species)).join(', ') || 'none';
-    const mono = p => { const info = C.speciesInfo(row(p.species)); return `<span class="mono sh" style="background:${typeFill(info?.types || [])}">${esc(pkName(p)[0])}</span>`; };
+    const mono = p => { const info = C.speciesInfo(row(p.species)); return avatar({ species: p.species, gender: p.gender, label: pkName(p), bg: typeFill(info?.types || []), cls: 'sh' }); };
     const dt = st.downtime ? { m: camp.get('pokemon', st.downtime.motherId), f: camp.get('pokemon', st.downtime.fatherId) } : null;
     const pairCard = pr => {
       const chk = B.checkFor(pr, st.downtime);
@@ -137,7 +138,7 @@ export function mount(root, ctx, param = '', { embed = false } = {}) {
       ${results}
       ${pairs.map(pairCard).join('') || '<p class="muted small">No Breeding Pairs on the team.</p>'}
       <span class="spacer-v"></span>
-      <p class="muted small">A pair is a female with at least ${B.MOTHER_MIN} Friendship and a male on the team with more than ${B.FATHER_MORE_THAN} who shares an egg group with her (Rules/04). Pairs come from the team: there is nothing to add by hand.</p>
+      <p class="muted small">A pair is a female with at least ${esc(B.MOTHER_MIN)} Friendship and a male on the team with more than ${esc(B.FATHER_MORE_THAN)} who shares an egg group with her (Rules/04). Pairs come from the team: there is nothing to add by hand.</p>
       ${notes.length ? `<details><summary class="small">Females not in a pair (${notes.length})</summary><ul class="plain small">${notes.map(n => `<li>${esc(pkName(n.p))} (${esc(n.p.species)}): ${esc(n.why)}</li>`).join('')}</ul></details>` : ''}`;
   }
 

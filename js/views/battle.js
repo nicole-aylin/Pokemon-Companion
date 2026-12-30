@@ -19,6 +19,7 @@ import * as E from '../encounters.js';
 import * as B from '../combat.js';
 import { weatherOn } from '../weather.js';
 import { typeLoz, typeFill } from '../icons.js';
+import { avatar } from '../sprites.js';
 import { throwDialog } from '../catching.js';
 
 const PHASES = { priority: 'Priority Phase', turns: 'Turn Order', crowd: 'Crowd Phase' };
@@ -40,7 +41,7 @@ export function mount(root, ctx, param = '') {
   const canEdit = rec => camp.isOwner || rec?.owner === me;
   const teraOn = () => C.teraOn(camp);
   const teamOf = tid => camp.all('pokemon').filter(p => p.trainerId === tid && p.place !== 'box').sort((a, b) => (a.order ?? 99) - (b.order ?? 99));
-  const trainers = () => camp.all('trainers').sort((a, b) => (b.owner === me) - (a.owner === me) || a.name.localeCompare(b.name));
+  const trainers = () => camp.all('trainers').sort((a, b) => (b.owner === me) - (a.owner === me) || String(a.name ?? '').localeCompare(String(b.name ?? '')));
   const byCid = (b, cid) => b.combatants.find(c => c.cid === cid);
   const P = n => `P${(+n || 0).toLocaleString()}`;
 
@@ -164,8 +165,8 @@ export function mount(root, ctx, param = '') {
     const live = all.filter(b => b.status !== 'done'), done = all.filter(b => b.status === 'done');
     const encs = camp.all('encounters').filter(e => e.status === 'open' && e.wild.some(w => !w.outcome) && !live.some(b => b.encounterId === e.id));
     const mini = c => { const pct = c.maxHealth ? Math.max(0, Math.min(100, c.health / c.maxHealth * 100)) : 0;
-      return `<div class="bl-c ${B.fainted(c) || c.fled ? 'out' : ''}"><span class="mono sm" style="background:${B.isPokemon(c) ? typeFill(B.defTypes(c)) : '#23262d'}">${esc((c.name || '?')[0])}</span>
-        <span class="grow"><span class="bl-name"><strong>${esc(c.name)}</strong><span class="small">${c.health}/${c.maxHealth}</span></span><span class="bar thin ${pct <= 50 ? 'low' : ''}"><span style="width:${pct}%"></span></span></span></div>`; };
+      return `<div class="bl-c ${B.fainted(c) || c.fled ? 'out' : ''}">${avatar({ species: B.isPokemon(c) && c.species, gender: (c.ref?.coll === 'pokemon' ? camp.get('pokemon', c.ref.id)?.gender : c.gender), label: c.name, bg: B.isPokemon(c) ? typeFill(B.defTypes(c)) : '#23262d', cls: 'sm' })}
+        <span class="grow"><span class="bl-name"><strong>${esc(c.name)}</strong><span class="small">${esc(c.health)}/${esc(c.maxHealth)}</span></span><span class="bar thin ${pct <= 50 ? 'low' : ''}"><span style="width:${pct}%"></span></span></span></div>`; };
     const side = (b, k) => b.combatants.filter(c => c.side === k && (c.inBattle || c.kind === 'trainer' || B.fainted(c)));
     const card = b => { const now = b.phase === 'turns' && b.turn ? byCid(b, b.turn) : null;
       return `<a class="scr bt-card" href="#battles/${esc(b.id)}">
@@ -202,7 +203,7 @@ export function mount(root, ctx, param = '') {
     return `<div class="battle-dash">
     <section class="scr bt-head">
       <div class="row wrap"><a href="#battles" class="back" aria-label="All battles">←</a><h1>${esc(b.title)}</h1>
-        ${done ? `<span class="pill dark">${esc(b.result?.label || 'Ended')}</span>` : `<span class="pill dark">Round ${b.round} · ${PHASES[b.phase]}</span>`}
+        ${done ? `<span class="pill dark">${esc(b.result?.label || 'Ended')}</span>` : `<span class="pill dark">Round ${esc(b.round)} · ${PHASES[b.phase]}</span>`}
         ${w?.key ? `<span class="pill dark">${esc(w.key)}${w.rounds ? ` · ${w.rounds}` : ''}</span>` : ''}<span class="spacer"></span></div>
       ${done ? resultHtml(b) : phaseHtml(b, now)}
     </section>
@@ -215,7 +216,7 @@ export function mount(root, ctx, param = '') {
     <section class="scr bt-side">
       ${limitNotes(b)}
       <div class="lbl">Log</div>
-      ${(b.log || []).length ? `<ol class="plain battle-log">${[...b.log].reverse().slice(0, 80).map(l => `<li><span class="muted">R${l.round}</span> ${esc(l.text)}</li>`).join('')}</ol>` : '<p class="muted small">Nothing yet.</p>'}
+      ${(b.log || []).length ? `<ol class="plain battle-log">${[...b.log].reverse().slice(0, 80).map(l => `<li><span class="muted">R${esc(l.round)}</span> ${esc(l.text)}</li>`).join('')}</ol>` : '<p class="muted small">Nothing yet.</p>'}
       ${done ? '' : fieldHtml(b)}
       ${b.crowd?.on && !done ? crowdHtml(b) : ''}
       ${done ? '' : '<div class="row"><span class="spacer"></span><button class="danger small del-battle">Delete battle</button></div>'}
@@ -235,7 +236,7 @@ export function mount(root, ctx, param = '') {
     return `<li><button class="order-row pick-c ${c.cid === sel.cid ? 'sel' : ''} ${cur ? 'cur' : ''} ${B.fainted(c) || c.fled ? 'out' : ''}" data-cid="${esc(c.cid)}" aria-pressed="${c.cid === sel.cid}">
       <span class="init g" title="Turn order">${iv ?? '–'}</span>
       <span class="grow"><span class="order-name"><strong>${esc(c.name)}</strong><span class="small muted">${sub}</span></span>
-        <span class="pk-hp"><span class="bar thin ${pct <= 50 ? 'low' : ''}"><span style="width:${pct}%"></span></span><span class="small"><strong>${c.health}/${c.maxHealth}</strong></span></span>
+        <span class="pk-hp"><span class="bar thin ${pct <= 50 ? 'low' : ''}"><span style="width:${pct}%"></span></span><span class="small"><strong>${esc(c.health)}/${esc(c.maxHealth)}</strong></span></span>
         ${note.length ? `<span class="order-note">${esc(note.join(' · '))}</span>` : ''}</span>
       <span class="side ${c.side === 'enemy' ? 'enemy' : 'party'}" title="${c.side === 'enemy' ? 'Enemy' : 'Party'}"></span></button></li>`;
   }
@@ -257,7 +258,7 @@ export function mount(root, ctx, param = '') {
     const kind = sheet?.companion?.kind || 'friendship';
     const chips = [
       nat ? `<span class="chip-i"><strong>${esc(sheet.nature)}</strong> <span class="nat-up">▲ ${SH[nat.up]}</span> <span class="nat-down">▼ ${SH[nat.down]}</span></span>` : '',
-      sheet ? `<span class="chip-i">${kind[0].toUpperCase()}${kind.slice(1)} <strong>${+sheet.companion?.points || 0}/${C.COMPANION[kind]}</strong></span>` : '',
+      sheet ? `<span class="chip-i">${kind[0].toUpperCase()}${kind.slice(1)} <strong>${+sheet.companion?.points || 0}/${esc(C.COMPANION[kind])}</strong></span>` : '',
       c.heldItem ? `<span class="chip-i">${esc(c.heldItem)}</span>` : '',
       c.tera ? `<span class="chip-i">💎 Tera ${esc(c.teraType)}</span>` : '', c.boss ? '<span class="chip-i">Boss</span>' : '',
       c.dirty ? '<span class="chip-i muted" title="Its sheet is updated from its player\'s device or the owner\'s">Sheet not updated yet</span>' : '',
@@ -267,27 +268,27 @@ export function mount(root, ctx, param = '') {
     const last = view.last[c.cid];
     const moves = pk ? movesOf(c) : [];
     return `<section class="scr bt-focus ${acting ? 'acting' : ''}" data-cid="${esc(c.cid)}">
-      <div class="pk-head"><span class="mono big" style="background:${pk ? typeFill(types) : '#23262d'}">${esc((c.name || '?')[0])}</span>
+      <div class="pk-head">${avatar({ species: pk && c.species, gender: sheet?.gender || c.gender, label: c.name, bg: pk ? typeFill(types) : '#23262d', cls: 'big' })}
         <div class="grow"><div class="lbl ${acting ? 'acting-lbl' : ''}">${who}</div>
           <h2>${esc(c.name)} <span class="muted sub">${c.kind === 'trainer' ? `Trainer · Level ${c.level}` : `${g}${esc(c.species && c.species !== c.name ? `${c.species} · ` : '')}Rank ${c.rank}${c.ability ? ` · ${esc(c.ability)}` : ''}`}</span></h2></div>
         ${pk ? typeLoz(types, { big: true }) : ''}</div>
       <div class="chips-i">${chips}</div>
       <div class="hp-line">${done ? '' : `<button class="pm hp" data-d="-1" aria-label="1 damage">−</button>`}
-        <div class="grow"><div class="lbl-row"><span class="lbl">Health · dies at ${c.deathAt}</span>
-          <span>${done ? `<strong>${c.health}</strong>` : `<input type="number" class="c-health hp-in" value="${esc(c.health)}" min="${c.deathAt}" max="${c.maxHealth}" aria-label="${esc(c.name)} Health" inputmode="numeric">`}<strong> / ${c.maxHealth}</strong></span></div>
+        <div class="grow"><div class="lbl-row"><span class="lbl">Health · dies at ${esc(c.deathAt)}</span>
+          <span>${done ? `<strong>${esc(c.health)}</strong>` : `<input type="number" class="c-health hp-in" value="${esc(c.health)}" min="${esc(c.deathAt)}" max="${esc(c.maxHealth)}" aria-label="${esc(c.name)} Health" inputmode="numeric">`}<strong> / ${esc(c.maxHealth)}</strong></span></div>
           <span class="bar ${pct <= 50 ? 'low' : ''}"><span style="width:${pct}%"></span></span></div>
         ${done ? '' : `<button class="pm hp" data-d="1" aria-label="Heal 1">+</button>`}</div>
       ${!done ? `<div><div class="lbl-row"><span class="lbl">Stages · −12 to +12 · halved, rounding up</span><button class="link small stage-reset">Reset</button></div>
         <div class="stage-grid">${B.STAGE_STATS.map(([k, l]) => { const v = +c.stages?.[k] || 0;
           return `<div class="stage-cell ${v ? 'set' : ''}"><button class="st stage-btn" data-k="${k}" data-d="-1" aria-label="Lower ${l}">−</button>
-            <span><span class="lbl">${SH[k]}</span><strong class="${v > 0 ? 'pos' : v < 0 ? 'neg' : ''}">${v > 0 ? '+' : ''}${v}</strong></span>
+            <span><span class="lbl">${esc(SH[k])}</span><strong class="${v > 0 ? 'pos' : v < 0 ? 'neg' : ''}">${v > 0 ? '+' : ''}${v}</strong></span>
             <button class="st stage-btn" data-k="${k}" data-d="1" aria-label="Raise ${l}">+</button></div>`; }).join('')}</div></div>` : ''}
       ${c.kind === 'trainer' ? archetypeBlock(b, c) : ''}
       ${!pk && !done && c.inBattle && !c.fled ? trainerBlock(b, c) : ''}
       ${pk && !B.fainted(c) ? `<div><div class="lbl" style="margin-bottom:6px">Roll a stat · die + Rank + stage</div>
         <div class="roll-keys six">${B.ROLL_STATS.map(([k, l]) => { const ex = B.statExpr(c, k, b);
-          return `<button class="key stat-roll ${mark(k) === ' ▲' ? 'up' : mark(k) === ' ▼' ? 'down' : ''}" data-k="${k}" title="${esc(`${l}: ${ex}`)}"><span class="lbl">${SH[k]}${mark(k)}</span><strong>${esc(ex.replace('! ', ' ').replace(/ \+ /g, '+').replace(/ - /g, '−').replace(/^(\S+) /, '$1'))}</strong></button>`; }).join('')}</div></div>
-        <div class="lcd" data-for="${esc(c.cid)}" aria-live="polite">${last ? `<span class="n">${last.n}</span><span>${esc(last.text)}</span>` : '<span class="muted-lcd">Tap a stat to roll it. Everyone at the table sees the roll in the log.</span>'}</div>` : ''}
+          return `<button class="key stat-roll ${mark(k) === ' ▲' ? 'up' : mark(k) === ' ▼' ? 'down' : ''}" data-k="${k}" title="${esc(`${l}: ${ex}`)}"><span class="lbl">${esc(SH[k])}${mark(k)}</span><strong>${esc(ex.replace('! ', ' ').replace(/ \+ /g, '+').replace(/ - /g, '−').replace(/^(\S+) /, '$1'))}</strong></button>`; }).join('')}</div></div>
+        <div class="lcd" data-for="${esc(c.cid)}" aria-live="polite">${last ? `<span class="n">${esc(last.n)}</span><span>${esc(last.text)}</span>` : '<span class="muted-lcd">Tap a stat to roll it. Everyone at the table sees the roll in the log.</span>'}</div>` : ''}
       ${moves.length && !done && c.inBattle && !B.fainted(c) ? `<div class="move-keys four">${moves.slice(0, 6).map(m => { const mv = moveOf(m);
         return `<button class="key attack" data-move="${esc(m)}"><strong>${esc(m)}</strong><span class="sub">${esc(mv.type ? [mv.type, (mv.category || '').replace('Physical', 'Phys').replace('Special', 'Spec'), mv.base || ''].filter(Boolean).join(' · ') : 'Pick from the list')}</span></button>`; }).join('')}</div>` : ''}
       <span class="spacer-v"></span>
@@ -333,8 +334,8 @@ export function mount(root, ctx, param = '') {
       return `<div class="arch-card"><strong>${esc(n)}</strong>
         ${row.Description ? `<p class="small muted">${md(row.Description)}</p>` : ''}
         <p class="small"><strong>Battle:</strong> ${md(row['Battle Ability'] || '')}</p>
-        ${u ? `<div class="row wrap arch-uses" data-arch="${esc(n)}" data-per="${u.per}">
-          <span class="badge ${left ? 'safe' : 'unsafe'}">${left}/${u.max} uses left ${per}</span>
+        ${u ? `<div class="row wrap arch-uses" data-arch="${esc(n)}" data-per="${esc(u.per)}">
+          <span class="badge ${left ? 'safe' : 'unsafe'}">${left}/${esc(u.max)} uses left ${per}</span>
           <button class="arch-use small" ${canUse && left ? '' : 'disabled'}>Use it</button>
           <button class="link small arch-undo" ${canUse && used ? '' : 'disabled'}>Undo a use</button>
           ${u.per === 'session' ? `<button class="link small arch-reset" ${canUse && used ? '' : 'disabled'}>New session</button>` : ''}
@@ -369,7 +370,7 @@ export function mount(root, ctx, param = '') {
           return `<button class="key t-stat" data-k="${k}" data-l="${esc(l)}" ${ex ? '' : 'disabled'} title="${esc(`${l}: ${ex || 'no die yet'}`)}"><span class="lbl">${k}</span><strong>${esc(ex ? short(ex) : '–')}</strong></button>`; }).join('')}</div>
         <div class="roll-keys two" style="margin-top:6px">${['Athletics', 'Subtlety'].map(k =>
           `<button class="key t-roll" data-skill="${k}" title="${esc(tExpr(c, k))}"><span class="lbl">${k} (PHY)</span><strong>${esc(short(tExpr(c, k)))}</strong></button>`).join('')}</div>
-        <div class="lcd" data-for="${esc(c.cid)}" aria-live="polite">${last ? `<span class="n">${last.n}</span><span>${esc(last.text)}</span>` : '<span class="muted-lcd">Tap to roll. Everyone sees the roll in the log.</span>'}</div></div>
+        <div class="lcd" data-for="${esc(c.cid)}" aria-live="polite">${last ? `<span class="n">${esc(last.n)}</span><span>${esc(last.text)}</span>` : '<span class="muted-lcd">Tap to roll. Everyone sees the roll in the log.</span>'}</div></div>
       <div><div class="lbl" style="margin-bottom:6px">Trainer Action · one each turn, after moving</div>
         <div class="tr-acts">
           ${key(`dodge ${c.dodge ? 'on' : ''}`, c.dodge ? 'Stop the Dodge Dance' : 'Dodge Dance', 'Advantage on defending rolls')}
@@ -384,7 +385,7 @@ export function mount(root, ctx, param = '') {
   function showRoll(cid, r, text) {
     view.last[cid] = { n: r.total, text };
     const shown = root.querySelector(`.lcd[data-for="${CSS.escape(cid)}"]`);
-    if (shown) shown.innerHTML = `<span class="n">${r.total}</span><span>${esc(text)}</span>`;
+    if (shown) shown.innerHTML = `<span class="n">${esc(r.total)}</span><span>${esc(text)}</span>`;
   }
 
   /** Throw Ball: the Wild screen's throw, at a wild Pokemon in this battle. */
@@ -398,7 +399,7 @@ export function mount(root, ctx, param = '') {
     const ws = wildTargets(b);
     if (!t) return toast('This trainer has no sheet to catch with.', { error: true });
     if (ws.length === 1) return go(ws[0]);
-    const m = modal('Throw a ball at…', `<div class="roll-keys two">${ws.map(w => `<button class="key pick-w" data-cid="${esc(w.cid)}"><strong>${esc(w.name)}</strong><span class="sub">${w.health}/${w.maxHealth} Health</span></button>`).join('')}</div>`);
+    const m = modal('Throw a ball at…', `<div class="roll-keys two">${ws.map(w => `<button class="key pick-w" data-cid="${esc(w.cid)}"><strong>${esc(w.name)}</strong><span class="sub">${esc(w.health)}/${esc(w.maxHealth)} Health</span></button>`).join('')}</div>`);
     m.el.querySelectorAll('.pick-w').forEach(k => k.onclick = () => { m.close(); go(ws.find(w => w.cid === k.dataset.cid)); });
   }
 
@@ -409,14 +410,14 @@ export function mount(root, ctx, param = '') {
     if (!t) return;
     const have = C.holdings(camp.all('ledger'), t.id).items;
     const list = [...have].filter(([, n]) => n > 0).map(([name, n]) => { const text = effectText(R.items.get(name)); return { name, n, text, fx: B.itemEffect(text) }; })
-      .sort((x, y) => B.itemDoesSomething(y.fx) - B.itemDoesSomething(x.fx) || x.name.localeCompare(y.name));
+      .sort((x, y) => B.itemDoesSomething(y.fx) - B.itemDoesSomething(x.fx) || String(x.name ?? '').localeCompare(String(y.name ?? '')));
     const mons = b.combatants.filter(x => x.trainerCid === cid && !B.dead(x));
     if (!list.length) return toast(`${t.name}'s bag is empty.`, { error: true });
     if (!mons.length) return toast(`${t.name} has no Pokemon in this battle.`, { error: true });
     const m = modal(`${t.name}: use an item`, `<form class="form use-item">
-      <label>Item <select name="item">${list.map(x => `<option value="${esc(x.name)}">${esc(x.name)} ×${x.n}</option>`).join('')}</select></label>
+      <label>Item <select name="item">${list.map(x => `<option value="${esc(x.name)}">${esc(x.name)} ×${esc(x.n)}</option>`).join('')}</select></label>
       <p class="small fx"></p>
-      <label>On <select name="tgt">${mons.map(x => `<option value="${esc(x.cid)}" ${x.cid === view.sel ? 'selected' : ''}>${esc(x.name)} · ${x.health}/${x.maxHealth}${(x.status || []).length ? ` · ${esc(x.status.join(', '))}` : ''}${x.inBattle ? '' : ' (in its ball)'}</option>`).join('')}</select></label>
+      <label>On <select name="tgt">${mons.map(x => `<option value="${esc(x.cid)}" ${x.cid === view.sel ? 'selected' : ''}>${esc(x.name)} · ${esc(x.health)}/${esc(x.maxHealth)}${(x.status || []).length ? ` · ${esc(x.status.join(', '))}` : ''}${x.inBattle ? '' : ' (in its ball)'}</option>`).join('')}</select></label>
       <p class="muted small">You must be next to the Pokemon, or use it on its Poke Ball (Rules/07). The item is taken from the bag.</p>
       <div class="row end"><button type="button" class="cancel">Cancel</button><button class="primary">Use it</button></div></form>`);
     const f = m.el.querySelector('form');
@@ -534,11 +535,11 @@ export function mount(root, ctx, param = '') {
     const fans = spectators(b);
     if (!fans.length) return '<section class="card"><h2>Crowd</h2><p class="muted small">Every trainer is battling, so no one is in the crowd.</p></section>';
     const targets = b.combatants.filter(c => B.isPokemon(c) && c.inBattle && !B.fainted(c));
-    return `<section class="card"><h2>Crowd</h2><p class="muted small">Each player not battling starts with ${B.CHEER_START} Cheer Points and gets 1 back at the end of each round (Rules/07). Cheers happen in the Crowd Phase.</p>
+    return `<section class="card"><h2>Crowd</h2><p class="muted small">Each player not battling starts with ${esc(B.CHEER_START)} Cheer Points and gets 1 back at the end of each round (Rules/07). Cheers happen in the Crowd Phase.</p>
       <table class="crowd"><tbody>${fans.map(t => `<tr data-tid="${esc(t.id)}"><td>${esc(t.name)}</td><td><span class="badge">${b.crowd.points?.[t.id] ?? B.CHEER_START} points</span></td>
-        <td>${b.phase === 'crowd' ? `<select class="cheer small" aria-label="Cheer"><option value="">Cheer…</option>${B.CHEERS.map(ch => `<option value="${ch.key}" ${(b.crowd.points?.[t.id] ?? B.CHEER_START) < ch.cost ? 'disabled' : ''}>${esc(ch.label)} (${ch.cost})</option>`).join('')}</select>
+        <td>${b.phase === 'crowd' ? `<select class="cheer small" aria-label="Cheer"><option value="">Cheer…</option>${B.CHEERS.map(ch => `<option value="${esc(ch.key)}" ${(b.crowd.points?.[t.id] ?? B.CHEER_START) < ch.cost ? 'disabled' : ''}>${esc(ch.label)} (${esc(ch.cost)})</option>`).join('')}</select>
           <select class="cheer-for small" aria-label="For">${targets.map(c => `<option value="${esc(c.cid)}">${esc(c.name)}</option>`).join('')}</select><button class="small do-cheer">Cheer</button>` : '<span class="muted small">In the Crowd Phase</span>'}</td></tr>`).join('')}</tbody></table>
-      <ul class="muted small">${B.CHEERS.map(ch => `<li>${esc(ch.label)} (${ch.cost}): ${esc(ch.text)}</li>`).join('')}</ul></section>`;
+      <ul class="muted small">${B.CHEERS.map(ch => `<li>${esc(ch.label)} (${esc(ch.cost)}): ${esc(ch.text)}</li>`).join('')}</ul></section>`;
   }
   const spectators = b => trainers().filter(t => !b.combatants.some(c => c.kind === 'trainer' && c.ref?.id === t.id));
 
@@ -776,8 +777,8 @@ export function mount(root, ctx, param = '') {
     const recoil = dmg?.total && B.hasRecoil(mv) ? B.recoilOf(dmg.total) : 0;
     out.innerHTML = `<div class="day-result"><p><strong>${esc(lines[0])}</strong></p>
       ${ex ? `<p class="muted small">Attacking: ${esc(ex.att)}${ex.why.length ? ` (${esc(ex.why.join(', '))})` : ''} · Defending: ${esc(ex.def)}${ex.defWhy.length ? ` (${esc(ex.defWhy.join(', '))})` : ''}</p>` : ''}
-      ${dmg ? (dmg.total || dmg.immune ? `<p>${dmg.immune ? esc(dmg.note) : `<strong>${dmg.total} damage</strong>: ${esc(dmg.steps.map(([l, n]) => `${l} ${n > 0 ? '+' : ''}${n}`).join(', '))}${dmg.total === 1 ? ' (at least 1)' : ''}`}</p>` : `<p class="small">${esc(dmg.note)}: apply its effect by hand.</p>`) : ''}
-      <div class="row wrap">${dmg?.total ? `<button type="button" class="primary apply-dmg">Apply ${dmg.total} damage to ${esc(t.name)}${recoil ? ` and ${recoil} recoil to ${esc(a.name)}` : ''}</button>` : ''}
+      ${dmg ? (dmg.total || dmg.immune ? `<p>${dmg.immune ? esc(dmg.note) : `<strong>${esc(dmg.total)} damage</strong>: ${esc(dmg.steps.map(([l, n]) => `${l} ${n > 0 ? '+' : ''}${n}`).join(', '))}${dmg.total === 1 ? ' (at least 1)' : ''}`}</p>` : `<p class="small">${esc(dmg.note)}: apply its effect by hand.</p>`) : ''}
+      <div class="row wrap">${dmg?.total ? `<button type="button" class="primary apply-dmg">Apply ${esc(dmg.total)} damage to ${esc(t.name)}${recoil ? ` and ${recoil} recoil to ${esc(a.name)}` : ''}</button>` : ''}
         ${hit && B.hasMay(mv) ? '<button type="button" class="roll-may">Roll the secondary effect ("may")</button>' : ''}</div><div class="may-result small"></div></div>`;
     await change(x => {
       addLog(x, `${lines[0].replace(/[.!]$/, '')}${/!$/.test(lines[0]) ? '!' : '.'}${dmg && dmg.immune ? ` ${dmg.note}.` : ''}`);
@@ -909,7 +910,7 @@ export function mount(root, ctx, param = '') {
     const drawExp = () => {
       const won = f.outcome.value === 'won';
       const x = B.battleExp(b, won);
-      box.innerHTML = `<p><strong>${esc(D.BATTLE[x.difficulty].label)}</strong>${b.band ? ' (from the encounter)' : ''}: ${x.yield} EXP${x.extra ? ` (with ${x.extra} extra enemy Pokemon)` : ''}.</p>
+      box.innerHTML = `<p><strong>${esc(D.BATTLE[x.difficulty].label)}</strong>${b.band ? ' (from the encounter)' : ''}: ${esc(x.yield)} EXP${x.extra ? ` (with ${x.extra} extra enemy Pokemon)` : ''}.</p>
         ${party.map(tc => {
           const t = camp.get('trainers', tc.ref.id);
           if (!t) return '';
@@ -978,7 +979,7 @@ export function mount(root, ctx, param = '') {
       const text = `${label} · ${formatResult(r)}${overTL ? ` · Disadvantage ×${overTL} (past the Training Limit)` : ''}`;
       view.last[cid] = { n: r.total, text };
       const shown = root.querySelector(`.lcd[data-for="${CSS.escape(cid)}"]`);
-      if (shown) shown.innerHTML = `<span class="n">${r.total}</span><span>${esc(text)}</span>`;
+      if (shown) shown.innerHTML = `<span class="n">${esc(r.total)}</span><span>${esc(text)}</span>`;
       else toast(`${c.name}, ${label}: ${r.total} (${formatResult(r)})`);
       return;
     }

@@ -3,6 +3,7 @@
 <style>body{font:14px system-ui;padding:1rem} .ok{color:#2f7a3d} .bad{color:#a3302a;font-weight:700}</style></head>
 <body><h1>Encounter, catch and loot tests</h1><ol id="out"></ol><p id="sum"></p>
 <script type="module">
+import * as C from '../js/characters.js';
 import * as E from '../js/encounters.js';
 import * as G from '../js/region.js';
 const out = document.getElementById('out');
@@ -156,12 +157,27 @@ await lt('older lists move to gm_lists once, for the owner only', async () => {
 const row = { 'Pokemon Name': 'Wingull', Type1: 'Water', Type2: 'Flying', HP: 'd6', Attack: 'd6', Defense: 'd6', 'Special Attack': 'd8', 'Special Defense': 'd6', Speed: 'd8',
   'Ability 1': 'Keen Eye', 'Ability 2': 'Hydration', 'Hidden Ability': 'Rain Dish', 'Species Skill': 'Observe', 'Leveling Rate': 'Medium Fast', Gender: '50/50', 'Catch Die': 'd6' };
 t('a wild Pokemon is rolled with its sheet and egg moves', () => {
-  // shiny d100, size d100, nature 2d6, ability d10, gender d100, random skill d10, then egg moves
-  const { wild, log } = E.generate(row, 3, seq([1, 50, 1, 1, 9, 10, 1, 95, 92, 10]));
+  // shiny d100, size d100, nature 2d6, ability d10, egg moves d100 (91+ rolls again), gender d100, random skill d10
+  const { wild, log } = E.generate(row, 3, seq([1, 50, 1, 1, 9, 95, 92, 10, 10, 1]));
   eq(wild.species, 'Wingull'); eq(wild.rank, 3); eq(wild.ability, 'Rain Dish'); eq(wild.gender, 'Female');
   eq(wild.nature, 'Playful'); eq(wild.eggMoves, 2); eq(wild.catchDie, 'd6');
   eq(wild.maxHealth, 5 + 6 + 3); eq(wild.health, wild.maxHealth);
   if (!log.some(l => /Egg moves: 2/.test(l))) throw new Error('egg move log');
+});
+
+t('a new Pokemon\'s rolls are logged with what they mean, nature as one entry', () => {
+  const rolled = [];
+  const faces = [98, 63, 4, 6, 10, 95, 3, 30, 3];
+  let i = 0;
+  const d = (sides, what, meta) => { const v = faces[i++]; rolled.push({ sides, meta, result: { terms: [{ kind: 'die', sign: 1, count: 1, sides, explode: false, dice: [{ chain: [v] }], subtotal: v }], total: v } }); return v; };
+  const info = C.speciesInfo({ ...row, 'Pokemon Name': 'Absol', Type1: 'Dark', Type2: '', 'Species Skill': 'Observe' });
+  const out = C.rollNewPokemon(info, d, { tera: false });
+  eq(out.fields.eggMoves, 1);
+  const whys = C.genRollEntries(rolled, 'New Absol').map(e => e.why);
+  eq(whys, ['New Absol: Shiny: Not shiny', 'New Absol: Size: Average', 'New Absol: Nature: Quiet (+SpA, −Spe)',
+    'New Absol: Ability: Rain Dish (Hidden Ability)', 'New Absol: Egg move: Egg Move! Roll again', 'New Absol: Egg move: No Egg Move',
+    'New Absol: Gender: Female', 'New Absol: Random skill: Empathy']);
+  eq(C.genRollEntries(rolled, 'x')[2].show, '4 · 6');
 });
 
 // ---------------------------------------------------------------- catching
@@ -208,7 +224,7 @@ t('catch odds match the Rules/04 table', () => {
   eq(Math.abs(E.catchChance('d6 + 0', 'd20 + 1') - 0.125) < 1e-9, true);   // the table's 13% is 12.5% rounded
 });
 t('a caught Pokemon becomes a sheet for its trainer', () => {
-  const { wild } = E.generate(row, 2, seq([1, 50, 1, 1, 1, 10, 1, 10]));
+  const { wild } = E.generate(row, 2, seq([1, 50, 1, 1, 1, 10, 10, 1]));
   wild.health = 3; wild.status = ['Burned']; wild.outcome = 'caught';
   const pk = E.toSheet(wild, { id: 't1', owner: 'a@b' }, { friendship: 3 });
   eq([pk.trainerId, pk.owner, pk.place, pk.health, pk.status, pk.companion], ['t1', 'a@b', 'team', 3, ['Burned'], { kind: 'friendship', points: 3 }]);

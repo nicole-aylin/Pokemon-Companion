@@ -19,15 +19,21 @@ import { KINDS, placeName, setLocalPlaceVisible } from '../region.js';
 import * as W from '../weather.js';
 
 const LEAFLET = 'https://unpkg.com/leaflet@1.9.4/dist/';
+// Subresource Integrity: the browser refuses the files if unpkg ever serves anything else.
+// Changing the Leaflet version means new hashes (sha384 of each file, base64).
+const LEAFLET_SRI = {
+  css: 'sha384-sHL9NAb7lN7rfvG5lfHpm643Xkcjzp4jFvuavGOndn6pjVqS6ny56CAt3nsEVT4H',
+  js: 'sha384-cxOPjt7s7Iz04uaHJceBmS+qpjv2JkIHNVcuOrM+YHwZOmJGBXI00mdUXEq65HTH',
+};
 let leafletReady = null;
 function loadLeaflet() {
   if (window.L) return Promise.resolve(window.L);
   leafletReady ||= new Promise((resolve, reject) => {
     const css = document.createElement('link');
-    css.rel = 'stylesheet'; css.href = LEAFLET + 'leaflet.css'; css.crossOrigin = '';
+    css.rel = 'stylesheet'; css.href = LEAFLET + 'leaflet.css'; css.integrity = LEAFLET_SRI.css; css.crossOrigin = 'anonymous';
     document.head.append(css);
     const js = document.createElement('script');
-    js.src = LEAFLET + 'leaflet.js'; js.crossOrigin = '';
+    js.src = LEAFLET + 'leaflet.js'; js.integrity = LEAFLET_SRI.js; js.crossOrigin = 'anonymous';
     js.onload = () => resolve(window.L);
     js.onerror = () => { leafletReady = null; reject(new Error("The map library couldn't be loaded. Check the connection and try again.")); };
     document.head.append(js);
@@ -58,7 +64,7 @@ export function mount(root, ctx) {
   // a place in a town sits at its town, if the town is on the map and this person can see it
   const townOf = p => (p?.map?.at ? seen(p.map.at) : null);
   const spotOf = p => (!p ? null : hasSpot(p) && !WAYS.has(p.kind) ? p : hasSpot(townOf(p)) ? townOf(p) : null);
-  const insideOf = townId => visible().filter(p => p.map?.at === townId).sort((a, b) => (a.map.how === 'near') - (b.map.how === 'near') || a.name.localeCompare(b.name));
+  const insideOf = townId => visible().filter(p => p.map?.at === townId).sort((a, b) => (a.map.how === 'near') - (b.map.how === 'near') || String(a.name ?? '').localeCompare(String(b.name ?? '')));
 
   root.innerHTML = `<section class="scr map-scr">
       <div class="map-bar">
@@ -194,7 +200,7 @@ export function mount(root, ctx) {
   function fillFind(list) {
     const groups = [['Towns', p => p.kind === 'city' || p.kind === 'town'], ['Places', p => !WAYS.has(p.kind) && p.kind !== 'city' && p.kind !== 'town'],
       ['Routes', p => p.kind === 'route'], ['Rail and ferries', p => p.kind === 'rail' || p.kind === 'ferry']];
-    const sort = (a, b) => (a.kind === 'route' && b.kind === 'route' ? (a.number ?? 999) - (b.number ?? 999) : a.name.localeCompare(b.name));
+    const sort = (a, b) => (a.kind === 'route' && b.kind === 'route' ? (a.number ?? 999) - (b.number ?? 999) : String(a.name ?? '').localeCompare(String(b.name ?? '')));
     find.hidden = false;
     find.innerHTML = `<option value="">Find on the map…</option>` + groups.map(([label, test]) => {
       const items = list.filter(test).sort(sort);

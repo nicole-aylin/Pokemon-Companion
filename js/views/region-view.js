@@ -29,7 +29,7 @@ export function mount(root, ctx, param = '') {
   let openSheet = null;   // { kind: 'place'|'biome'|'region', id, el, close, edit }
 
   // ---------------------------------------------------------------- data helpers
-  const regions = () => camp.all('regions').sort((a, b) => (a.order ?? 0) - (b.order ?? 0) || a.name.localeCompare(b.name));
+  const regions = () => camp.all('regions').sort((a, b) => (a.order ?? 0) - (b.order ?? 0) || String(a.name ?? '').localeCompare(String(b.name ?? '')));
   const biomes = () => camp.all('biomes');
   const swarms = () => camp.all('swarms');
   const restricted = () => camp.get('meta', 'restricted')?.list || [];
@@ -46,7 +46,7 @@ export function mount(root, ctx, param = '') {
   const regionName = id => camp.get('regions', id)?.name || '';
   const biomeName = id => camp.get('biomes', id)?.name || '';
   // routes by number, everything else by name
-  const sortPlaces = (a, b) => (a.kind === 'route' && b.kind === 'route' && (a.number ?? 9999) - (b.number ?? 9999)) || a.name.localeCompare(b.name);
+  const sortPlaces = (a, b) => (a.kind === 'route' && b.kind === 'route' && (a.number ?? 9999) - (b.number ?? 9999)) || String(a.name ?? '').localeCompare(String(b.name ?? ''));
 
   // ---------------------------------------------------------------- list screen
   function render() {
@@ -420,7 +420,7 @@ export function mount(root, ctx, param = '') {
     const bs = biomes().filter(b => b.regionId === r.id);
     return bs.length ? `<optgroup label="${esc(r.name)}">${bs.map(b => opt(b.id, b.name, b.id === sel)).join('')}</optgroup>` : '';
   }).join('')}${biomes().filter(b => !camp.get('regions', b.regionId)).map(b => opt(b.id, b.name, b.id === sel)).join('')}</select>`;
-  const endPlaces = () => places().filter(p => ['city', 'town', 'poi', 'daycare'].includes(p.kind)).sort((a, b) => a.name.localeCompare(b.name));
+  const endPlaces = () => places().filter(p => ['city', 'town', 'poi', 'daycare'].includes(p.kind)).sort((a, b) => String(a.name ?? '').localeCompare(String(b.name ?? '')));
   const placeSelect = (name, sel) => `<select name="${name}"><option value="">—</option>${endPlaces().map(p => opt(p.id, p.name + (p._hidden ? ' (hidden)' : ''), p.id === sel)).join('')}</select>`;
 
   function placeForm(p, newKind) {

@@ -19,7 +19,7 @@ export function flowerSvg(cells, { current = null, from = null, editable = false
     const x = ox + W * c.q, y = oy + H * (c.r + c.q / 2);
     const k = cells[c.i], info = T.weatherOf(k);
     const cls = ['hex', `w-${k}`, c.i === current ? 'cur' : '', c.i === from && from !== current ? 'from' : '', info.obstacle ? 'obstacle' : ''].filter(Boolean).join(' ');
-    return `<g class="${cls}" data-i="${c.i}" ${editable ? 'role="button" tabindex="0"' : ''} aria-label="${esc(info.label)}${c.i === current ? ' (today)' : ''}">
+    return `<g class="${cls}" data-i="${esc(c.i)}" ${editable ? 'role="button" tabindex="0"' : ''} aria-label="${esc(info.label)}${c.i === current ? ' (today)' : ''}">
       <title>${esc(info.label)}${info.battle ? ` (battles: ${esc(info.battle)})` : ''}${c.i === T.CENTER ? ' · centre' : ''}</title>
       <polygon points="${pts(x, y)}"></polygon><g class="wx-ico" transform="translate(${(x - 12).toFixed(1)} ${(y - 21).toFixed(1)})">${weatherPaths(k)}</g>
       <text x="${x.toFixed(1)}" y="${(y + 17).toFixed(1)}" text-anchor="middle">${esc(WX[k]?.[0] || info.label)}</text></g>`;
@@ -28,7 +28,7 @@ export function flowerSvg(cells, { current = null, from = null, editable = false
 }
 
 /** The flower's weathers and their share, as a short list. */
-export const sharesHtml = cells => `<p class="small muted">${T.flowerShares(cells).map(([k, n]) => `${weatherSvg(k, 16)} ${esc(T.weatherOf(k).label)} ${n}`).join(' · ')} <span>(hexes of ${T.HEX_COUNT})</span></p>`;
+export const sharesHtml = cells => `<p class="small muted">${T.flowerShares(cells).map(([k, n]) => `${weatherSvg(k, 16)} ${esc(T.weatherOf(k).label)} ${n}`).join(' · ')} <span>(hexes of ${esc(T.HEX_COUNT)})</span></p>`;
 export const movesHtml = () => `<p class="small muted">Each day: 2d6 from yesterday's hex (${esc(T.MOVES_TEXT)}). Off the edge, it stays. Harsher weather goes at the top, milder at the bottom.</p>`;
 
 /**

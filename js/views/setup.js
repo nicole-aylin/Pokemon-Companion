@@ -15,7 +15,16 @@ const SETTINGS = {
   standard: ['Standard', 'The full Pokedex and the Standard item list.'],
   custom: ['Custom', 'Pick the dex and item list yourself.'],
 };
-export const newCode = () => Array.from(crypto.getRandomValues(new Uint8Array(8)), b => 'abcdefghjkmnpqrstuvwxyz23456789'[b % 31]).join('');
+// An invite code: 10 characters from 31 (no 0/o, 1/l/i), about 49 bits. Bytes of 248 and over are
+// skipped so every character is equally likely (248 = 8 × 31).
+export function newCode(length = 10) {
+  const ABC = 'abcdefghjkmnpqrstuvwxyz23456789';
+  let out = '';
+  while (out.length < length) {
+    for (const b of crypto.getRandomValues(new Uint8Array(16))) if (b < 248 && out.length < length) out += ABC[b % 31];
+  }
+  return out;
+}
 
 export function mount(root, ctx, param = '') {
   const [mode, srcId] = param.split('/');

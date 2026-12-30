@@ -1,0 +1,18 @@
+rules_version = '2';
+// Paste this into Firebase console → Storage → Rules, then Publish. (If the project ever has more
+// than one bucket, each has its own rules: choose the SPRITE_BUCKET one in the list at the top.)
+//
+// Who can do what:
+// - Anyone signed in with a verified email (as in firestore.rules) can read the sprites: that is
+//   any Google account, not only the players in your campaigns.
+// - Nobody can write through the app. tools/upload_sprites.py uploads them with your own Google
+//   Cloud sign-in, which these rules don't apply to.
+// - Everything else in the bucket is closed.
+service firebase.storage {
+  match /b/{bucket}/o {
+    match /sprites/{file} {
+      allow read: if request.auth != null && request.auth.token.email_verified == true;
+      allow write: if false;
+    }
+  }
+}

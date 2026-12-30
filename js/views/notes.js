@@ -23,7 +23,7 @@ export const LINK_KINDS = [['trainer', 'Trainer'], ['pokemon', 'Pokemon'], ['pla
 /** Every note this person can read, with `coll` set on each. */
 export function allNotes(camp) {
   const out = camp.all('notes').map(n => ({ ...n, coll: 'notes' }));
-  for (const c of camp.privateColls) out.push(...camp.all(c).filter(d => !d._h).map(n => ({ ...n, coll: c })));
+  for (const c of camp.privateColls) out.push(...camp.all(c).filter(d => !d._h && !d._chat).map(n => ({ ...n, coll: c })));
   return out.sort((a, b) => (b.updated || b.at || 0) - (a.updated || a.at || 0));
 }
 /** Notes that link to a thing (or, for a day, are dated that day). */
@@ -83,7 +83,7 @@ export function mount(root, ctx, param = '') {
   }
 
   function blank(link) {
-    const n = { id: newId(), coll: 'notes', title: '', body: '', tags: [], day: camp.today(), links: [], by: me, at: Date.now() };
+    const n = { id: newId(), coll: 'notes', title: '', body: '', tags: [], day: camp.today(), links: [], by: me, owner: me, at: Date.now() };
     if (link?.kind === 'day') n.day = link.ref;
     else if (link) n.links.push({ kind: link.kind, ref: link.ref, label: '' });
     return n;
@@ -126,7 +126,8 @@ export function mount(root, ctx, param = '') {
 
   // ---------------------------------------------------------------- one note
   function findNote(id) { return allNotes(camp).find(n => n.id === id) || null; }
-  const canEdit = n => camp.isOwner || n.by === me || (n.coll === mine);
+  // `owner` is checked by the Firestore rules; notes from before it have only `by`
+  const canEdit = n => camp.isOwner || (n.owner || n.by) === me || (n.coll === mine);
 
   const visText = n => n.coll === 'notes' ? 'Shared with the party' : n.coll === mine ? (camp.isOwner ? 'Private: only you' : 'Private: you and the owner') : `Private note of ${esc(n.coll.slice(8))}`;
   const kindName = l => (LINK_KINDS.find(k => k[0] === l.kind) || [, l.kind])[1];
@@ -212,6 +213,7 @@ export function mount(root, ctx, param = '') {
     const { coll, _vis, ...rec } = d;
     rec.title = rec.title.trim();
     rec.tags = [...new Set(rec.tags)];
+    if (!rec.owner) rec.owner = rec.by || me;   // notes from before owners (firestore.rules)
     if (old && old.coll !== wantColl) {
       await camp.put(wantColl, rec, wantColl === 'notes' ? `Shared a note: ${rec.title}` : `Made a note private: ${rec.title}`);
       await camp.del(old.coll, rec.id, `Moved a note: ${rec.title}`);

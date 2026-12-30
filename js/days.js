@@ -27,14 +27,16 @@ export const daysBetween = (a, b) => Math.round((toDate(b) - toDate(a)) / 864000
 export const weekday = iso => toDate(iso).getUTCDay();   // 0 Sunday … 6 Saturday
 export const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 export const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+// a date saved in a document that isn't a real date shows as nothing, instead of stopping the screen
+const realDate = iso => { const d = iso ? toDate(iso) : null; return d && !Number.isNaN(d.getTime()) ? d : null; };
 export function longDate(iso) {
-  if (!iso) return '';
-  const d = toDate(iso);
+  const d = realDate(iso);
+  if (!d) return '';
   return `${WEEKDAYS[d.getUTCDay()]} ${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
 }
 export function shortDate(iso) {
-  if (!iso) return '';
-  const d = toDate(iso);
+  const d = realDate(iso);
+  if (!d) return '';
   return `${WEEKDAYS[d.getUTCDay()].slice(0, 3)} ${d.getUTCDate()} ${MONTHS[d.getUTCMonth()].slice(0, 3)}`;
 }
 const SOUTH = ['Summer', 'Summer', 'Autumn', 'Autumn', 'Autumn', 'Winter', 'Winter', 'Winter', 'Spring', 'Spring', 'Spring', 'Summer'];

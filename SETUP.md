@@ -3,7 +3,7 @@
 The app is plain HTML and JavaScript, with no build step. It runs in two modes:
 
 - **This browser only.** This is the mode until Firebase is set up. Campaigns are saved in the browser's local storage, so nobody else can see them. It's good for solo play and for trying the app out.
-- **Shared.** Once `js/firebase-config.js` has your Firebase settings, players sign in with Google and see each campaign in real time. Everything fits in Firebase's free **Spark** plan: sign-in and Firestore only, with no file storage and no Cloud Functions.
+- **Shared.** Once `js/firebase-config.js` has your Firebase settings, players sign in with Google and see each campaign in real time. Sign-in and Firestore fit in Firebase's free amounts, with no Cloud Functions. The one exception is the sprites' private Storage bucket, which needs the pay-as-you-go **Blaze** plan but stays within its free amounts (see "Where the sprites live").
 
 ## Run it on this computer
 
@@ -69,6 +69,38 @@ python app/tools/build_story.py
 This reads `Setting/Local-NPCs.md`, `Setting/Gym-Leaders.md` and `Setting/Villain-Teams.md`, plus the rumours named in `Setting/Region-Gazetteer.md` and `Setting/Local-NPCs.md` (a list in the script: it stops if the setting no longer says them). It writes `App-Import/tasmere-story.json`: 75 NPCs, 2 villain factions and 8 rumors. Like the region file, it holds GM-only material, so it's written outside `app/`.
 
 In the app, the owner loads it on **Story → People → Import NPCs and rumors**. Import the region first, so each NPC and rumor links to its town. Everything new starts hidden from players. NPCs and factions you already have (by name) are kept, with only their empty fields filled in. Each NPC's "Based on" and hooks go to the owner-only GM notes.
+
+## Build the custom species' sprites
+
+```powershell
+python app/tools/build_sprites.py
+```
+
+Needs Pillow (`pip install pillow`). This gives each **custom species** and each of Tasmere's **regional forms** a sprite: species in `Rules/Data/TM-Dex.md` that aren't in `Rules/Data/Pokedex.md`, and forms such as `Gyarados (Regional)` or `Oricorio (Baile Style)`. Canon species never get one. It takes the image from `Art/Pokemon/`: `Albuff.png` for a custom species, `<Species>_Regional` or `<Species>_<FormName>_Regional` for a regional form (`Gyarados_Regional.png`, `Chatot_Galah_Regional.png`), and `<Species>_<FormName>` for another form (`Oricorio_Baile.png`). A plain species name (`Gyarados.png`) is the canon art and is never used. Then it makes a white background transparent, trims and squares it, and saves a 256px copy in `app/assets/sprites/`. The full-size art stays in `Art/`, outside the app. A species whose male and female look different can have `<name>_male` and `<name>_female` images (such as `Kakaplume_male.png`): each Pokemon then shows the one for its gender, and the male one until its gender is set. It also writes `js/sprite-index.js`, the list of species that have a sprite.
+
+Sprite files are named by a code made from the species name, so the app's code doesn't list the species.
+
+The app shows the sprite in place of the type-coloured initial on team tiles, the Pokemon sheet, battles, wild encounters, breeding and trades. A species with no sprite, or a sprite that can't load, shows the initial as before. To take every sprite down, make `js/sprite-index.js` an empty list (`export const SPRITES = {};`) and commit it.
+
+Run it again after adding or changing art, then run `python app/tools/upload_sprites.py` and commit `app/js/sprite-index.js`.
+
+### Where the sprites live (private)
+
+The images are **not** published with the site: `.gitignore` keeps `app/assets/sprites/` out of git. They live in a private Cloud Storage bucket that only signed-in players can read, set by `SPRITE_BUCKET` in `js/firebase-config.js`. Each player's browser downloads each sprite once and keeps it (it works offline after that), and fetches it again only when the art changes. With `SPRITE_BUCKET` empty, or in `?local` mode, the app reads `app/assets/sprites/` instead, so sprites show on this PC and nowhere else.
+
+For adding, changing or removing sprites later, see [SPRITES.md](SPRITES.md).
+
+Setting up the bucket (once):
+
+1. **Blaze plan.** Cloud Storage needs it. Firebase console → gear → **Usage and billing** → **Modify plan** → Blaze. Then in the Google Cloud console → **Billing** → **Budgets & alerts**, add a budget (say AU$2 a month) so you get an email if anything ever costs money. Sign-in and Firestore stay within their free amounts as before.
+2. **The bucket.** Firebase console → **Storage** → **Get started**. Firebase names the bucket itself (`pokemon-companion-381bf.firebasestorage.app`); that's fine. When it asks for the location, choose **US-CENTRAL1** (Storage's free amounts only apply in `us-central1`, `us-east1` and `us-west1`; the rest of the project stays in Melbourne, and the location can't be changed later). Start in **production mode**: step 3 replaces its rules.
+3. **The rules.** **Storage → Rules**, paste `app/storage.rules`, and **Publish**.
+4. **The app.** Put the bucket's name in `SPRITE_BUCKET` in `js/firebase-config.js`, without `gs://`: `pokemon-companion-381bf.firebasestorage.app`.
+5. **The Google Cloud CLI.** Install it from https://cloud.google.com/sdk/docs/install (it doesn't need Node), then sign in as the account that owns the project: `gcloud auth login`.
+6. **Upload.** `python app/tools/upload_sprites.py`. It sets the bucket's CORS from `app/cors.json` (the addresses the app may read the bucket from) and copies the sprites up. If the app ever runs at another address, add it to `cors.json` and run this again.
+7. Commit and push. Players see the sprites the next time they open the app.
+
+If a sprite shows only its initial on the published app, open the browser's console (F12): `storage/unauthorized` means the rules aren't published on that bucket, and a CORS error means `cors.json` doesn't list the address.
 
 ## Turn on sharing (Firebase, free Spark plan)
 

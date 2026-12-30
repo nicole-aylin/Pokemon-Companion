@@ -141,9 +141,11 @@ export const canAct = c => c.inBattle && !fainted(c) && !c.fled;
 
 // ------------------------------------------------------------------ rolls
 /** The Speed roll for turn order (Rules/06), or a trainer's Athletics (Physique) check (🏠). */
+// a die from a sheet, or d4 if the sheet holds something that isn't a die (so turn order still rolls)
+const sheetDie = d => (/^d\d{1,2}$/i.test(String(d || '')) ? d : 'd4');
 export function initExpr(c) {
-  if (c.kind === 'trainer') return `${c.phy || 'd4'}! + ${(+c.level || 0) + (+c.athletics || 0)}`;
-  return `${c.dice?.spe || 'd4'}! + ${+c.rank || 1}`;
+  if (c.kind === 'trainer') return `${sheetDie(c.phy)}! + ${(+c.level || 0) + (+c.athletics || 0)}`;
+  return `${sheetDie(c.dice?.spe)}! + ${+c.rank || 1}`;
 }
 /** The die size that breaks a tie: the Speed die, or Physique for a trainer. */
 export const initDie = c => C.dieMax(c.kind === 'trainer' ? c.phy : c.dice?.spe);
@@ -151,7 +153,8 @@ export const initDie = c => C.dieMax(c.kind === 'trainer' ? c.phy : c.dice?.spe)
 /** Where a combatant stands in turn order now: Paralyzed halves it (down), Speed stages move it. */
 export function initValue(c) {
   if (c.init === null || c.init === undefined) return null;
-  const base = (c.status || []).includes('Paralyzed') ? Math.floor(c.init / 2) : c.init;
+  const init = +c.init || 0;   // a number, whatever the saved battle holds
+  const base = (c.status || []).includes('Paralyzed') ? Math.floor(init / 2) : init;
   return base + (+c.stages?.spe || 0);
 }
 

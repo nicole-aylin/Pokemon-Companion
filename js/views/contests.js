@@ -27,9 +27,9 @@ export function mount(root, ctx, param = '') {
 
   const contest = () => (id ? camp.get('contests', id) : null);
   const canEdit = rec => camp.isOwner || rec?.owner === me;
-  const trainers = () => camp.all('trainers').sort((a, b) => (b.owner === me) - (a.owner === me) || a.name.localeCompare(b.name));
+  const trainers = () => camp.all('trainers').sort((a, b) => (b.owner === me) - (a.owner === me) || String(a.name ?? '').localeCompare(String(b.name ?? '')));
   const teamOf = tid => camp.all('pokemon').filter(p => p.trainerId === tid && p.place !== 'box').sort((a, b) => (a.order ?? 99) - (b.order ?? 99));
-  const halls = () => camp.all('locations').filter(l => l.services?.contestHall).sort((a, b) => a.name.localeCompare(b.name));
+  const halls = () => camp.all('locations').filter(l => l.services?.contestHall).sort((a, b) => String(a.name ?? '').localeCompare(String(b.name ?? '')));
   const entrant = (c, eid) => c.entrants.find(e => e.eid === eid);
 
   function logRoll(expr, why) {
@@ -67,11 +67,11 @@ export function mount(root, ctx, param = '') {
         <div class="lbl">${esc([c.circuit ? 'Contest Circuit' : 'Contest', c.category, `${c.judges} judges`].filter(Boolean).join(' · '))}</div>
         <h2 class="g">${esc(c.title)}</h2>
         <div class="small">${esc([D.shortDate(c.gameDate || ''), c.hall].filter(Boolean).join(' · '))}</div>
-        <div class="cs-mini">${st.map(r => `<div class="cs-mini-row ${r.place === 1 && r.total ? 'lead' : ''}"><span class="grow"><strong>${esc(r.name)}</strong>${entrant(c, r.eid)?.pokemonName ? ` <span class="muted small">with ${esc(entrant(c, r.eid).pokemonName)}</span>` : ''}</span><strong class="g">${r.total}</strong></div>`).join('')}</div>
+        <div class="cs-mini">${st.map(r => `<div class="cs-mini-row ${r.place === 1 && r.total ? 'lead' : ''}"><span class="grow"><strong>${esc(r.name)}</strong>${entrant(c, r.eid)?.pokemonName ? ` <span class="muted small">with ${esc(entrant(c, r.eid).pokemonName)}</span>` : ''}</span><strong class="g">${esc(r.total)}</strong></div>`).join('')}</div>
         <span class="att-pill ${done ? 'safe' : 'warn'}">${done ? `Won by ${esc((c.winners || []).map(w => entrant(c, w)?.name).join(' and ') || '?')}` : `Going on · ${esc(stageLabel(autoStage(c)))}`}</span></a>`; };
     return `<div class="st-bar"><span class="g bl-title">Contests</span><span class="spacer"></span><button class="primary new-contest">New contest</button></div>
       <div class="contest-list">${all.map(card).join('') || `<section class="scr cs-empty"><div class="lbl">Contests</div><h2 class="g">No contests yet</h2>
-        <p class="muted">Any contest of skill in front of judges (Rules/12): a Talent Round, then three Action rounds. A Contest Circuit winner gets a Contest Ribbon; ${C.RIBBONS_FOR_FESTIVAL} enter the Grand Festival.</p></section>`}</div>`;
+        <p class="muted">Any contest of skill in front of judges (Rules/12): a Talent Round, then three Action rounds. A Contest Circuit winner gets a Contest Ribbon; ${esc(C.RIBBONS_FOR_FESTIVAL)} enter the Grand Festival.</p></section>`}</div>`;
   }
 
   const STAGES = [['talent', 'Talent'], ['r0', 'Action 1'], ['r1', 'Action 2'], ['r2', 'Action 3'], ['results', 'Results']];
@@ -90,15 +90,15 @@ export function mount(root, ctx, param = '') {
     const done = c.status === 'done';
     const st = K.standings(c);
     const cur = stage && STAGES.some(x => x[0] === stage) ? stage : autoStage(c);
-    const mark = res => res ? `<span class="${res.pass ? 'ok-text' : 'neg'}">${res.pass ? '✓' : '✗'}</span> ${res.move ? `${esc(res.move)} ` : ''}${res.total}` : '';
+    const mark = res => res ? `<span class="${res.pass ? 'ok-text' : 'neg'}">${res.pass ? '✓' : '✗'}</span> ${res.move ? `${esc(res.move)} ` : ''}${esc(res.total)}` : '';
     const talentCell = (e, r) => { const t = c.talent?.[e.eid] || {};
-      return t.check || t.move ? `<strong>${r.talent}</strong> <span class="small muted">${[t.check ? `${esc(c.skill)} ${t.check.pass ? '✓' : '✗'}` : '', t.move ? `Move ${t.move.pass ? '✓' : '✗'}` : ''].filter(Boolean).join(' · ')}</span>` : cur === 'talent' && !done ? '<span class="muted">… rolling</span>' : '<span class="muted">–</span>'; };
+      return t.check || t.move ? `<strong>${esc(r.talent)}</strong> <span class="small muted">${[t.check ? `${esc(c.skill)} ${t.check.pass ? '✓' : '✗'}` : '', t.move ? `Move ${t.move.pass ? '✓' : '✗'}` : ''].filter(Boolean).join(' · ')}</span>` : cur === 'talent' && !done ? '<span class="muted">… rolling</span>' : '<span class="muted">–</span>'; };
     const table = `<table class="cs-table"><thead><tr class="lbl"><th>Entrant</th>${STAGES.slice(0, 4).map(([k, l]) => `<th class="${k === cur ? 'cur' : ''}">${l}</th>`).join('')}<th class="num">Points</th></tr></thead><tbody>
       ${st.map(r => { const e = entrant(c, r.eid);
         return `<tr class="${r.place === 1 && r.total ? 'lead' : ''}"><td><strong>${esc(r.name)}</strong><div class="small muted">${esc([e?.pokemonName, e?.npc ? 'rival' : ''].filter(Boolean).join(' · '))}</div></td>
           <td class="${cur === 'talent' ? 'cur' : ''}">${talentCell(e, r)}</td>
           ${c.rounds.map((rd, i) => `<td class="${cur === `r${i}` ? 'cur' : ''}">${rd.results?.[r.eid] ? mark(rd.results[r.eid]) : cur === `r${i}` && !done ? '<span class="muted">… rolling</span>' : '<span class="muted">–</span>'}</td>`).join('')}
-          <td class="num"><strong class="g">${r.total}</strong></td></tr>`; }).join('')}</tbody></table>`;
+          <td class="num"><strong class="g">${esc(r.total)}</strong></td></tr>`; }).join('')}</tbody></table>`;
     const panel = cur === 'talent' ? talentHtml(c, done) : cur === 'results' ? `<section class="cs-stage"><div class="lbl">Results</div>
         ${done ? doneHtml(c) : `<p>${K.complete(c) ? 'Everyone has rolled.' : 'Not everyone has rolled everything yet.'} ${(() => { const top = K.leaders(c); return top.length > 1 ? 'A tie on points: the judges pick.' : top.length ? `${esc(entrant(c, top[0])?.name || '')} leads with ${st[0]?.total || 0} points.` : ''; })()}</p>
           <button class="primary decide">Decide the winner…</button>`}</section>`
@@ -124,7 +124,7 @@ export function mount(root, ctx, param = '') {
       </div>`;
   }
 
-  const resultText = r => (r ? `${r.move ? `${esc(r.move)}: ` : ''}<strong>${r.total}</strong> vs ${r.vs}${r.repeat ? ' (repeated: Disadvantage)' : ''} → <span class="badge ${r.pass ? 'safe' : 'muted'}">${r.pass ? 'pass' : 'fail'}</span>` : '');
+  const resultText = r => (r ? `${r.move ? `${esc(r.move)}: ` : ''}<strong>${esc(r.total)}</strong> vs ${esc(r.vs)}${r.repeat ? ' (repeated: Disadvantage)' : ''} → <span class="badge ${r.pass ? 'safe' : 'muted'}">${r.pass ? 'pass' : 'fail'}</span>` : '');
   const edgeSelect = (cls, label) => `<select class="${cls} small" aria-label="${label}"><option value="">No edge</option><option value="adv">Advantage</option><option value="dis">Disadvantage</option></select>`;
   const movesOf = e => (e.pokemonId ? (camp.get('pokemon', e.pokemonId)?.moves || []).filter(Boolean) : e.moves || []);
   /** A move list, with the first move not used yet picked (a repeated Move has Disadvantage). */
@@ -136,8 +136,8 @@ export function mount(root, ctx, param = '') {
   };
 
   function talentHtml(c, done) {
-    return `<section class="cs-stage"><div class="lbl">Talent Round · DC ${c.talentDC}</div><h2 class="g">${esc(c.skill)} and a Move</h2>
-      <p class="muted small">${esc(c.skill)} check by the trainer and a Move by the Pokemon, each against DC ${c.talentDC}. Each judge gives 1 point to each passing roll (${c.judges} a pass). Give Advantage or Disadvantage for a hyped or angry audience, advertising and the like.</p>
+    return `<section class="cs-stage"><div class="lbl">Talent Round · DC ${esc(c.talentDC)}</div><h2 class="g">${esc(c.skill)} and a Move</h2>
+      <p class="muted small">${esc(c.skill)} check by the trainer and a Move by the Pokemon, each against DC ${esc(c.talentDC)}. Each judge gives 1 point to each passing roll (${esc(c.judges)} a pass). Give Advantage or Disadvantage for a hyped or angry audience, advertising and the like.</p>
       <ul class="plain contest-rows">${c.entrants.map(e => {
         const t = c.talent?.[e.eid] || {};
         return `<li data-eid="${esc(e.eid)}"><strong>${esc(e.name)}</strong>${e.pokemonName ? ` <span class="muted small">with ${esc(e.pokemonName)}</span>` : ''}
@@ -166,7 +166,7 @@ export function mount(root, ctx, param = '') {
     const w = c.winners?.length === 1 ? entrant(c, c.winners[0]) : null;
     const t = w?.trainerId ? camp.get('trainers', w.trainerId) : null;
     return `<p><strong>${esc(names || 'No winner')} won${c.winners?.length > 1 ? ' (a tie)' : ''}.</strong></p>
-      ${c.circuit ? (c.ribbon ? `<p class="small">🎀 ${esc(t?.name || 'The winner')} has the Contest Ribbon (${(t?.ribbons || []).length}/${C.RIBBONS_FOR_FESTIVAL}).</p>`
+      ${c.circuit ? (c.ribbon ? `<p class="small">🎀 ${esc(t?.name || 'The winner')} has the Contest Ribbon (${(t?.ribbons || []).length}/${esc(C.RIBBONS_FOR_FESTIVAL)}).</p>`
         : t ? (canEdit(t) ? `<button class="primary give-ribbon">Give ${esc(t.name)} the Contest Ribbon</button>` : `<p class="small">${esc(t.name)}'s player (or the owner) can give the Contest Ribbon from here.</p>`)
         : '<p class="muted small">The winner has no sheet, so there is no ribbon to give.</p>') : ''}`;
   }
@@ -179,7 +179,7 @@ export function mount(root, ctx, param = '') {
       <div class="two"><label>Contest hall <select name="hall"><option value="">None</option>${halls().map(h => `<option value="${esc(h.id)}">${esc(h.services.contestHall)}, ${esc(h.name)}</option>`).join('')}</select></label>
         <label class="check"><input type="checkbox" name="circuit" checked> A Contest Circuit event (Flair; the winner gets a ribbon)</label></div>
       <label>Ribbon category <select name="category"><option value="">None</option>${RIBBON_KINDS.map(k => `<option>${k}</option>`).join('')}</select></label>
-      <div class="two"><label>Judges <input name="judges" type="number" min="1" max="9" value="${K.DEFAULTS.judges}"></label><label>Talent Round DC <input name="talentDC" type="number" min="1" max="40" value="${K.DEFAULTS.talentDC}"></label></div>
+      <div class="two"><label>Judges <input name="judges" type="number" min="1" max="9" value="${esc(K.DEFAULTS.judges)}"></label><label>Talent Round DC <input name="talentDC" type="number" min="1" max="40" value="${esc(K.DEFAULTS.talentDC)}"></label></div>
       <fieldset><legend>Entrants</legend>${ts.map(t => `<div class="row wrap"><label class="check"><input type="checkbox" name="t" value="${esc(t.id)}" checked> ${esc(t.name)}</label>
         <label class="small">with <select name="p-${esc(t.id)}">${teamOf(t.id).map(p => `<option value="${esc(p.id)}">${esc(p.nickname || p.species)}</option>`).join('')}</select></label></div>`).join('') || '<p class="muted small">No trainer has a team yet.</p>'}
         <label>Rivals, one a line: name, their skill roll, their Move roll <textarea name="npcs" rows="3" placeholder="Rhea and Milcery, d8! + 3, d10! + 4"></textarea></label></fieldset>
@@ -289,7 +289,7 @@ export function mount(root, ctx, param = '') {
     const m = modal('Decide the winner', `<form class="form">
       ${K.complete(c) ? '' : '<p class="warn-text small">Not everyone has rolled everything yet.</p>'}
       <p>${top.length > 1 ? 'A tie on points: the judges pick (⚠️ the rules give no tie-break).' : `${esc(entrant(c, top[0])?.name || '')} leads with ${st[0]?.total || 0} points.`}</p>
-      <label>Winner <select name="w">${st.map(r => `<option value="${esc(r.eid)}" ${r.eid === top[0] ? 'selected' : ''}>${esc(r.name)} (${r.total})</option>`).join('')}</select></label>
+      <label>Winner <select name="w">${st.map(r => `<option value="${esc(r.eid)}" ${r.eid === top[0] ? 'selected' : ''}>${esc(r.name)} (${esc(r.total)})</option>`).join('')}</select></label>
       <div class="row end"><button type="button" class="cancel">Cancel</button><button class="primary">Decide</button></div></form>`);
     const f = m.el.querySelector('form');
     m.el.querySelector('.cancel').onclick = m.close;

@@ -54,7 +54,7 @@ export function mount(root, ctx, param = '') {
   }).catch(() => {});
 
   // ---------------------------------------------------------------- data
-  const trainers = () => camp.all('trainers').sort((a, b) => (b.owner === me) - (a.owner === me) || a.name.localeCompare(b.name));
+  const trainers = () => camp.all('trainers').sort((a, b) => (b.owner === me) - (a.owner === me) || String(a.name ?? '').localeCompare(String(b.name ?? '')));
   const pokemonOf = tid => camp.all('pokemon').filter(p => p.trainerId === tid).sort((a, b) => (a.place === 'box') - (b.place === 'box') || (a.order ?? 0) - (b.order ?? 0));
   const teamOf = tid => pokemonOf(tid).filter(p => p.place !== 'box');
   const canEdit = rec => camp.isOwner || rec?.owner === me;
@@ -253,7 +253,7 @@ export function mount(root, ctx, param = '') {
   function allDayNotes() {
     // every note with a day, shared and private alike
     const out = camp.all('notes');
-    for (const c of camp.privateColls) out.push(...camp.all(c).filter(d => !d._h));
+    for (const c of camp.privateColls) out.push(...camp.all(c).filter(d => !d._h && !d._chat));
     return out.filter(n => n.day);
   }
 
@@ -566,8 +566,8 @@ export function mount(root, ctx, param = '') {
       <table class="items rations"><thead><tr><th>Trainer</th><th>Fed</th><th>Rations</th><th>Pokemon food</th><th>Pokemon food from the bag</th></tr></thead><tbody>
       ${rows.map((r, i) => `<tr><td>${esc(r.t.name)}<br><span class="muted small">${r.team.map(p => `${esc(pkName(p))} ${esc(D.sizeClassOf(p, dex.get(p.species)))}`).join(', ') || 'no team'}</span></td>
         <td><label class="check small"><input type="checkbox" name="fed${i}" class="fed" aria-label="${esc(r.t.name)} and their team are fed at a Pokemon Center or similar"> Fed</label></td>
-        <td><input name="tneed${i}" type="number" min="0" value="${r.tneed}" class="pts" inputmode="numeric" aria-label="Rations for ${esc(r.t.name)}"></td>
-        <td><input name="need${i}" type="number" min="0" value="${r.need}" class="pts" inputmode="numeric" aria-label="Pokemon food needed"></td>
+        <td><input name="tneed${i}" type="number" min="0" value="${esc(r.tneed)}" class="pts" inputmode="numeric" aria-label="Rations for ${esc(r.t.name)}"></td>
+        <td><input name="need${i}" type="number" min="0" value="${esc(r.need)}" class="pts" inputmode="numeric" aria-label="Pokemon food needed"></td>
         <td><select name="item${i}" aria-label="Food item"><option value="">Pokemon food, most first</option>${[...r.items.keys()].filter(k => !D.isTrainerFood(k)).map(k => `<option ${k === r.pick ? 'selected' : ''}>${esc(k)}</option>`).join('')}<option value="-">Don't subtract</option></select>
           <span class="small have" data-i="${i}"></span></td></tr>`).join('') || '<tr><td colspan="5" class="muted">No trainers.</td></tr>'}</tbody></table>
       <p class="muted small">Rules/12: each trainer eats 1 Rations a day, from their bag and then the party stash. Each team Pokemon eats 1 Pokemon food a day if it is Medium or smaller, 2 if Large, 3 if Huge or bigger. Pokemon food comes from the picked item first, then the trainer's other Pokemon food, then Pokemon food in the party stash. Tick <strong>Fed</strong> for a trainer whose meals and team's meals are provided (a Pokemon Center or similar): nothing is subtracted for them. "Don't subtract" skips both the trainer's ration and their team's food. Sizes come from the TM Dex height in metres times the size roll (Pygmy ×0.75 … King ×1.75), or the Standard Pokedex's size, or the Size category set on a Pokemon's sheet.
@@ -848,7 +848,10 @@ export function mount(root, ctx, param = '') {
     f.onsubmit = async e => {
       e.preventDefault();
       const cur = RC.recapNote(camp, iso);
-      const note = cur ? { ...cur, body: f.body.value } : { id: newId(), title: RC.recapTitle(iso), body: f.body.value, tags: [RC.RECAP_TAG], day: iso, links: [], by: me, at: Date.now() };
+      // a shared note carries `owner` (firestore.rules): only they or the campaign owner may change it
+      const owner = cur ? cur.owner || cur.by || me : me;
+      if (!camp.isOwner && owner !== me) { toast(`This recap was saved by ${owner}: only they or the campaign owner can change it.`, { error: true }); return; }
+      const note = cur ? { ...cur, owner, body: f.body.value } : { id: newId(), title: RC.recapTitle(iso), body: f.body.value, tags: [RC.RECAP_TAG], day: iso, links: [], by: me, owner, at: Date.now() };
       await camp.put('notes', note, `${cur ? 'Changed' : 'Saved'} the recap for ${D.shortDate(iso)}`);
       m.close();
       toast('Recap saved as the day\'s note.');

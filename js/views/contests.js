@@ -23,6 +23,7 @@ export function mount(root, ctx, param = '') {
   const R = { moves: new Map() };
   const id = param || '';
   let pending = false;
+  let stage = null;   // the stage shown: 'talent', 'r0'..'r2' or 'results' (null: the first not finished)
 
   const contest = () => (id ? camp.get('contests', id) : null);
   const canEdit = rec => camp.isOwner || rec?.owner === me;
@@ -56,34 +57,71 @@ export function mount(root, ctx, param = '') {
     if (el && root.contains(el) && el.matches('input, textarea, select')) { pending = true; return; }
     pending = false;
     const c = contest();
-    root.innerHTML = id ? (c ? contestPage(c) : '<section class="card"><p>This contest was deleted.</p><a href="#contests">All contests</a></section>') : listPage();
+    root.innerHTML = id ? (c ? contestPage(c) : '<section class="scr cs-empty"><p>This contest was deleted.</p><a href="#contests">All contests</a></section>') : listPage();
   }
 
   function listPage() {
     const all = camp.all('contests').sort((a, b) => (b.at || 0) - (a.at || 0));
-    return `<section class="card"><header class="row wrap"><h1>Contests</h1><span class="spacer"></span><button class="primary new-contest">New contest</button></header>
-      <p class="muted small">Any contest of skill in front of judges (Rules/12): a Talent Round, then three Action rounds. A Contest Circuit winner gets a Contest Ribbon; 5 enter the Grand Festival.</p></section>
-      ${all.length ? `<section class="card"><ul class="plain place-list">${all.map(c => `<li><a class="row-btn" href="#contests/${esc(c.id)}"><span class="name">${esc(c.title)}</span>
-        ${c.circuit ? '<span class="badge">Contest Circuit</span>' : ''}<span class="badge ${c.status === 'done' ? 'muted' : 'safe'}">${c.status === 'done' ? `Won by ${esc((c.winners || []).map(w => entrant(c, w)?.name).join(' and ') || '?')}` : 'Going on'}</span>
-        <span class="muted small sub">${esc(D.shortDate(c.gameDate || ''))}${c.hall ? ` · ${esc(c.hall)}` : ''} · ${c.entrants.map(e => esc(e.name)).join(', ')}</span></a></li>`).join('')}</ul></section>` : '<p class="card muted">No contests yet.</p>'}`;
+    const card = c => { const st = K.standings(c), done = c.status === 'done';
+      return `<a class="scr cs-card ${done ? 'done' : ''}" href="#contests/${esc(c.id)}">
+        <div class="lbl">${esc([c.circuit ? 'Contest Circuit' : 'Contest', c.category, `${c.judges} judges`].filter(Boolean).join(' · '))}</div>
+        <h2 class="g">${esc(c.title)}</h2>
+        <div class="small">${esc([D.shortDate(c.gameDate || ''), c.hall].filter(Boolean).join(' · '))}</div>
+        <div class="cs-mini">${st.map(r => `<div class="cs-mini-row ${r.place === 1 && r.total ? 'lead' : ''}"><span class="grow"><strong>${esc(r.name)}</strong>${entrant(c, r.eid)?.pokemonName ? ` <span class="muted small">with ${esc(entrant(c, r.eid).pokemonName)}</span>` : ''}</span><strong class="g">${r.total}</strong></div>`).join('')}</div>
+        <span class="att-pill ${done ? 'safe' : 'warn'}">${done ? `Won by ${esc((c.winners || []).map(w => entrant(c, w)?.name).join(' and ') || '?')}` : `Going on · ${esc(stageLabel(autoStage(c)))}`}</span></a>`; };
+    return `<div class="st-bar"><span class="g bl-title">Contests</span><span class="spacer"></span><button class="primary new-contest">New contest</button></div>
+      <div class="contest-list">${all.map(card).join('') || `<section class="scr cs-empty"><div class="lbl">Contests</div><h2 class="g">No contests yet</h2>
+        <p class="muted">Any contest of skill in front of judges (Rules/12): a Talent Round, then three Action rounds. A Contest Circuit winner gets a Contest Ribbon; ${C.RIBBONS_FOR_FESTIVAL} enter the Grand Festival.</p></section>`}</div>`;
+  }
+
+  const STAGES = [['talent', 'Talent'], ['r0', 'Action 1'], ['r1', 'Action 2'], ['r2', 'Action 3'], ['results', 'Results']];
+  const stageLabel = k => STAGES.find(x => x[0] === k)?.[1] || '';
+  const talentDone = c => c.entrants.every(e => c.talent?.[e.eid]?.check && c.talent?.[e.eid]?.move);
+  const roundDone = (c, i) => c.entrants.every(e => c.rounds[i]?.results?.[e.eid]);
+  const stageDone = (c, k) => k === 'talent' ? talentDone(c) : k === 'results' ? c.status === 'done' : roundDone(c, +k.slice(1));
+  function autoStage(c) {
+    if (c.status === 'done') return 'results';
+    if (!talentDone(c)) return 'talent';
+    const i = c.rounds.findIndex((_, n) => !roundDone(c, n));
+    return i < 0 ? 'results' : `r${i}`;
   }
 
   function contestPage(c) {
     const done = c.status === 'done';
     const st = K.standings(c);
-    return `<section class="card"><header class="row wrap"><a href="#contests" class="back" aria-label="All contests">← Contests</a><h1>${esc(c.title)}</h1>
-        ${c.circuit ? '<span class="badge">Contest Circuit</span>' : ''}<span class="spacer"></span><span class="muted small">${esc(D.shortDate(c.gameDate || ''))}${c.hall ? ` · ${esc(c.hall)}` : ''}</span></header>
-      <form class="row wrap contest-set">
-        <label class="small">Judges <input name="judges" type="number" min="1" max="9" class="pts" value="${esc(c.judges)}" ${done ? 'disabled' : ''}></label>
-        <label class="small">Talent Round DC <input name="talentDC" type="number" min="1" max="40" class="pts" value="${esc(c.talentDC)}" ${done ? 'disabled' : ''}></label>
-        <label class="small">Skill <select name="skill" ${done ? 'disabled' : ''}>${C.SKILLS.map(([n]) => `<option ${n === c.skill ? 'selected' : ''}>${n}</option>`).join('')}</select></label></form>
-      <p class="muted small">⚠️ The rules set no DCs or number of judges: the observers set them. ${c.circuit ? 'A formal Contest Circuit uses Flair.' : 'An informal contest can use any skill.'}</p></section>
-    <section class="card"><h2>Points</h2><table class="standings"><thead><tr><th></th><th>Entrant</th><th>Talent</th><th>Action</th><th>Total</th></tr></thead><tbody>
-      ${st.map(r => `<tr class="${r.place === 1 && r.total ? 'lead' : ''}"><td>${r.place}</td><td>${esc(r.name)}${entrant(c, r.eid)?.pokemonName ? ` <span class="muted small">with ${esc(entrant(c, r.eid).pokemonName)}</span>` : ''}</td><td>${r.talent}</td><td>${r.action}</td><td><strong>${r.total}</strong></td></tr>`).join('')}</tbody></table>
-      ${done ? doneHtml(c) : `<div class="row wrap"><span class="muted small">${K.complete(c) ? 'Everyone has rolled.' : 'Roll for everyone, then decide.'}</span><span class="spacer"></span><button class="primary decide">Decide the winner…</button></div>`}</section>
-    ${talentHtml(c, done)}
-    ${c.rounds.map((r, i) => roundHtml(c, r, i, done)).join('')}
-    <section class="card"><div class="row wrap">${done ? '<button class="small reopen">Reopen</button>' : '<button class="small add-entrant">Add an entrant…</button>'}<span class="spacer"></span><button class="small danger del-contest">Delete</button></div></section>`;
+    const cur = stage && STAGES.some(x => x[0] === stage) ? stage : autoStage(c);
+    const mark = res => res ? `<span class="${res.pass ? 'ok-text' : 'neg'}">${res.pass ? '✓' : '✗'}</span> ${res.move ? `${esc(res.move)} ` : ''}${res.total}` : '';
+    const talentCell = (e, r) => { const t = c.talent?.[e.eid] || {};
+      return t.check || t.move ? `<strong>${r.talent}</strong> <span class="small muted">${[t.check ? `${esc(c.skill)} ${t.check.pass ? '✓' : '✗'}` : '', t.move ? `Move ${t.move.pass ? '✓' : '✗'}` : ''].filter(Boolean).join(' · ')}</span>` : cur === 'talent' && !done ? '<span class="muted">… rolling</span>' : '<span class="muted">–</span>'; };
+    const table = `<table class="cs-table"><thead><tr class="lbl"><th>Entrant</th>${STAGES.slice(0, 4).map(([k, l]) => `<th class="${k === cur ? 'cur' : ''}">${l}</th>`).join('')}<th class="num">Points</th></tr></thead><tbody>
+      ${st.map(r => { const e = entrant(c, r.eid);
+        return `<tr class="${r.place === 1 && r.total ? 'lead' : ''}"><td><strong>${esc(r.name)}</strong><div class="small muted">${esc([e?.pokemonName, e?.npc ? 'rival' : ''].filter(Boolean).join(' · '))}</div></td>
+          <td class="${cur === 'talent' ? 'cur' : ''}">${talentCell(e, r)}</td>
+          ${c.rounds.map((rd, i) => `<td class="${cur === `r${i}` ? 'cur' : ''}">${rd.results?.[r.eid] ? mark(rd.results[r.eid]) : cur === `r${i}` && !done ? '<span class="muted">… rolling</span>' : '<span class="muted">–</span>'}</td>`).join('')}
+          <td class="num"><strong class="g">${r.total}</strong></td></tr>`; }).join('')}</tbody></table>`;
+    const panel = cur === 'talent' ? talentHtml(c, done) : cur === 'results' ? `<section class="cs-stage"><div class="lbl">Results</div>
+        ${done ? doneHtml(c) : `<p>${K.complete(c) ? 'Everyone has rolled.' : 'Not everyone has rolled everything yet.'} ${(() => { const top = K.leaders(c); return top.length > 1 ? 'A tie on points: the judges pick.' : top.length ? `${esc(entrant(c, top[0])?.name || '')} leads with ${st[0]?.total || 0} points.` : ''; })()}</p>
+          <button class="primary decide">Decide the winner…</button>`}</section>`
+      : roundHtml(c, c.rounds[+cur.slice(1)], +cur.slice(1), done);
+    return `<div class="st-bar contest-bar"><a class="key" href="#contests">← Contests</a><span class="spacer"></span>
+        <div class="stage-seg" role="tablist">${STAGES.map(([k, l]) => `<button class="go-stage ${k === cur ? 'on' : ''}" data-s="${k}" role="tab" aria-selected="${k === cur}">${l}${stageDone(c, k) ? ' ✓' : ''}</button>`).join('')}</div></div>
+      <div class="contest-dash">
+        <section class="cs-left">
+          <div class="scr cs-head"><div class="lbl">${esc([c.circuit ? 'Contest Circuit' : 'Contest', `${c.judges} judges`, c.skill, c.category].filter(Boolean).join(' · '))}</div>
+            <h1 class="g">${esc(c.title)}</h1>
+            <div class="small">${esc([D.shortDate(c.gameDate || ''), c.hall, `Talent DC ${c.talentDC}`, c.circuit ? 'the winner earns a Contest Ribbon' : ''].filter(Boolean).join(' · '))}</div>
+            ${done ? '' : `<form class="row wrap contest-set">
+              <label class="small">Judges <input name="judges" type="number" min="1" max="9" class="pts" value="${esc(c.judges)}"></label>
+              <label class="small">Talent Round DC <input name="talentDC" type="number" min="1" max="40" class="pts" value="${esc(c.talentDC)}"></label>
+              <label class="small">Skill <select name="skill">${C.SKILLS.map(([n]) => `<option ${n === c.skill ? 'selected' : ''}>${n}</option>`).join('')}</select></label></form>`}</div>
+          <div class="scr cs-points">${table}
+            <p class="small muted">Each judge gives 1 point for each passing Talent roll, and each Action success is +1. ⚠️ The rules set no DCs or number of judges, and give no tie-break: the observers decide. ${c.circuit ? 'A formal Contest Circuit uses Flair.' : 'An informal contest can use any skill.'}</p></div>
+        </section>
+        <section class="scr cs-side ${done ? '' : 'live'}">${panel}
+          <span class="spacer-v"></span>
+          <div class="row wrap">${done ? '<button class="key reopen">Reopen</button>' : '<button class="key add-entrant">Add an entrant…</button>'}<span class="spacer"></span><button class="key danger-text del-contest">Delete</button></div>
+        </section>
+      </div>`;
   }
 
   const resultText = r => (r ? `${r.move ? `${esc(r.move)}: ` : ''}<strong>${r.total}</strong> vs ${r.vs}${r.repeat ? ' (repeated: Disadvantage)' : ''} → <span class="badge ${r.pass ? 'safe' : 'muted'}">${r.pass ? 'pass' : 'fail'}</span>` : '');
@@ -98,7 +136,7 @@ export function mount(root, ctx, param = '') {
   };
 
   function talentHtml(c, done) {
-    return `<section class="card"><h2>Talent Round</h2>
+    return `<section class="cs-stage"><div class="lbl">Talent Round · DC ${c.talentDC}</div><h2 class="g">${esc(c.skill)} and a Move</h2>
       <p class="muted small">${esc(c.skill)} check by the trainer and a Move by the Pokemon, each against DC ${c.talentDC}. Each judge gives 1 point to each passing roll (${c.judges} a pass). Give Advantage or Disadvantage for a hyped or angry audience, advertising and the like.</p>
       <ul class="plain contest-rows">${c.entrants.map(e => {
         const t = c.talent?.[e.eid] || {};
@@ -110,7 +148,7 @@ export function mount(root, ctx, param = '') {
   }
 
   function roundHtml(c, r, i, done) {
-    return `<section class="card" data-round="${i}"><h2>Action round ${i + 1}</h2>
+    return `<section class="cs-stage" data-round="${i}"><div class="lbl">Action round ${i + 1}</div><h2 class="g">${esc(r.theme || 'No theme yet')}</h2>
       <form class="row wrap round-set">
         <label class="small">Theme or obstacle <input name="theme" maxlength="80" value="${esc(r.theme)}" placeholder="e.g. Cute, or a rain-soaked stage" ${done ? 'disabled' : ''}></label>
         <label class="small">Against <select name="mode" ${done ? 'disabled' : ''}><option value="dc" ${r.mode === 'dc' ? 'selected' : ''}>a DC</option><option value="die" ${r.mode === 'die' ? 'selected' : ''}>a die (an opponent)</option></select></label>
@@ -280,6 +318,7 @@ export function mount(root, ctx, param = '') {
     if (!b) return;
     const li = b.closest('[data-eid]'), eid = li?.dataset.eid;
     const ri = b.closest('[data-round]')?.dataset.round;
+    if (b.matches('.go-stage')) { stage = b.dataset.s; return draw(); }
     if (b.matches('.new-contest')) return newContestDialog();
     if (b.matches('.add-entrant')) return addEntrantDialog();
     if (b.matches('.decide')) return decideDialog();

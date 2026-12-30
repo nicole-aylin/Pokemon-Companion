@@ -161,15 +161,32 @@ export function mount(root, ctx, param = '') {
   function listPage() {
     const all = camp.all('battles').sort((a, b) => (b.at || 0) - (a.at || 0));
     const live = all.filter(b => b.status !== 'done'), done = all.filter(b => b.status === 'done');
-    const row = b => `<li><a class="row-btn" href="#battles/${esc(b.id)}"><span class="name">${esc(b.title)}</span>
-      <span class="badge ${b.status === 'done' ? 'muted' : 'safe'}">${b.status === 'done' ? esc(b.result?.label || 'Ended') : `Round ${b.round}`}</span>
-      <span class="muted small sub">${esc(D.shortDate(b.gameDate || ''))} · ${b.combatants.filter(c => B.isPokemon(c)).map(c => esc(c.name)).join(', ')}</span></a></li>`;
-    return `<section class="card"><header class="row wrap"><h1>Battles</h1><span class="spacer"></span>
-        <button class="primary new-battle">New battle</button></header>
-      <p class="muted small">Turn order, Health, conditions, stages, weather and damage, round by round (Rules/06, 07, 13, 14). Start one here, or from an encounter on the <a href="#encounters/open">Wild</a> screen.</p></section>
-      ${live.length ? `<section class="card"><h2>Going on</h2><ul class="plain place-list">${live.map(row).join('')}</ul></section>` : ''}
-      ${done.length ? `<section class="card"><h2>Past battles</h2><ul class="plain place-list">${done.slice(0, 30).map(row).join('')}</ul></section>` : ''}
-      ${!all.length ? '<p class="card muted">No battles yet.</p>' : ''}`;
+    const encs = camp.all('encounters').filter(e => e.status === 'open' && e.wild.some(w => !w.outcome) && !live.some(b => b.encounterId === e.id));
+    const mini = c => { const pct = c.maxHealth ? Math.max(0, Math.min(100, c.health / c.maxHealth * 100)) : 0;
+      return `<div class="bl-c ${B.fainted(c) || c.fled ? 'out' : ''}"><span class="mono sm" style="background:${B.isPokemon(c) ? typeFill(B.defTypes(c)) : '#23262d'}">${esc((c.name || '?')[0])}</span>
+        <span class="grow"><span class="bl-name"><strong>${esc(c.name)}</strong><span class="small">${c.health}/${c.maxHealth}</span></span><span class="bar thin ${pct <= 50 ? 'low' : ''}"><span style="width:${pct}%"></span></span></span></div>`; };
+    const side = (b, k) => b.combatants.filter(c => c.side === k && (c.inBattle || c.kind === 'trainer' || B.fainted(c)));
+    const card = b => { const now = b.phase === 'turns' && b.turn ? byCid(b, b.turn) : null;
+      return `<a class="scr bt-card" href="#battles/${esc(b.id)}">
+        <div class="lbl">${esc(`Round ${b.round} · ${PHASES[b.phase] || ''}${b.weather?.key ? ` · ${b.weather.key}` : ''}`)}</div>
+        <h2 class="g">${esc(b.title)}</h2>
+        <div class="small">${esc([D.shortDate(b.gameDate || ''), now ? `${now.name}'s turn` : ''].filter(Boolean).join(' · '))}</div>
+        <div class="bl-sides"><div><div class="lbl">Party</div>${side(b, 'party').map(mini).join('')}</div><div><div class="lbl">Enemy</div>${side(b, 'enemy').map(mini).join('')}</div></div>
+        <span class="primary bl-go">Open the battle</span></a>`; };
+    return `<div class="st-bar"><span class="g bl-title">Battles</span><span class="spacer"></span><button class="primary new-battle">New battle</button></div>
+      <div class="battles-dash">
+        <section class="bl-live">${live.length ? live.map(card).join('') : `<section class="scr bl-empty"><div class="lbl">Going on</div><h2 class="g">No battle going on</h2>
+          <p class="muted">Turn order, Health, conditions, stages, weather and damage, round by round (Rules/06, 07, 13, 14). Start one with New battle, or from an encounter.</p></section>`}</section>
+        <section class="scr bl-side">
+          <div class="lbl">Ready to battle · open encounters</div>
+          ${encs.length ? encs.map(e => `<a class="key bl-enc" href="#battles/new/${esc(e.id)}"><strong>${esc(e.title || 'Encounter')}</strong><span class="sub">${esc(e.wild.filter(w => !w.outcome).map(w => `${w.species} R${w.rank}`).join(', '))}</span></a>`).join('')
+            : '<p class="muted small">No open encounters. They come from the <a href="#encounters/open">Wild</a> screen.</p>'}
+          <div class="lbl" style="margin-top:6px">Past battles · ${done.length}</div>
+          <div class="bl-past">${done.slice(0, 30).map(b => `<a class="bl-past-row" href="#battles/${esc(b.id)}"><span class="grow"><strong>${esc(b.title)}</strong>
+            <span class="small muted">${esc([D.shortDate(b.gameDate || ''), b.combatants.filter(c => B.isPokemon(c)).map(c => c.name).join(', ')].filter(Boolean).join(' · '))}</span></span>
+            <span class="att-pill">${esc(b.result?.label || 'Ended')}</span></a>`).join('') || '<p class="muted small">None yet.</p>'}</div>
+        </section>
+      </div>`;
   }
 
   function battlePage(b) {

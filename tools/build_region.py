@@ -505,13 +505,8 @@ def main():
              'rail': {'stops': [slug(s) for s in stops]},
              'gm': {'basedOn': plain(r[4]), 'theme': plain(r[5]) if len(r) > 5 else '', 'notes': []}})
 
-    # ferries. Huonwood–Laurelbourne is drawn on the map, but the campaign has no Huonwood ferry
-    # (decided 29 Dec 2026), so it is left out.
-    skipped = []
+    # ferries: every lane the map script draws
     for a, b in consts['FERRIES']:
-        if 'Huonwood' in (a, b):
-            skipped.append(f'{a}–{b}')
-            continue
         for end in (a, b):
             if end not in by_name:
                 problems.append(f'Ferry {a}–{b}: no place called {end}')
@@ -547,8 +542,6 @@ def main():
     print(f'  {len(regions)} regions, {len(biomes)} biomes, {len(restricted)} restricted species')
     print('  ' + ', '.join(f'{v} {k}' for k, v in sorted(counts.items())))
     print(f'  hidden at the start: {sum(1 for l in locations if l["hidden"])}')
-    if skipped:
-        print(f'  left out: ferry {", ".join(skipped)} (no Huonwood ferry in this campaign)')
 
 
 if __name__ == '__main__':

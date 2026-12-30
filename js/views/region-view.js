@@ -10,7 +10,7 @@ import { esc, md, modal, confirmBox, toast } from '../ui.js';
 import { newId } from '../backend.js';
 import {
   KINDS, GROUPS, COLUMNS, emptyLists, loadDex, checkSlot, effectiveLists, findPlace, placeName,
-  fullOf, listCounts, saveLists, dropLists,
+  fullOf, listCounts, saveLists, dropLists, setLocalPlaceVisible,
 } from '../region.js';
 import * as TR from '../travel.js';
 import * as HF from './hexflower.js';
@@ -329,7 +329,9 @@ export function mount(root, ctx, param = '') {
     const gm = owner ? camp.get('gm_notes', p.id) : null;
     return owner ? `<section class="gm-block"><h3>GM only <span class="badge">Players can't see this</span></h3>
       ${gm?.text ? `<div class="gm-text">${md(gm.text)}</div>` : '<p class="muted small">No GM notes.</p>'}
-      ${gm?.localPlaces?.length ? `<h4>Local places</h4><ul>${gm.localPlaces.map(lp => `<li>${lp.hidden ? '🔒 ' : ''}<strong>${esc(lp.name)}</strong>: ${md(lp.text)}</li>`).join('')}</ul>` : ''}
+      ${gm?.localPlaces?.length ? `<h4>Local places</h4><p class="muted small">Show one to players and they see its name and this description on the town.</p>
+        <ul class="local-places">${gm.localPlaces.map((lp, i) => `<li>${lp.hidden ? '🔒 ' : ''}<strong>${esc(lp.name)}</strong>${lp.visible ? ' <span class="badge">Players can see</span>' : ''}: ${md(lp.text)}
+          <button class="link small lp-vis" data-i="${i}" data-v="${lp.visible ? '0' : '1'}">${lp.visible ? 'Hide from players' : 'Show to players'}</button></li>`).join('')}</ul>` : ''}
       ${gm?.nearby ? `<h4>Everything nearby (including hidden)</h4><p class="small">${esc([...(gm.nearby.towns || []), ...(gm.nearby.places || [])].join('; '))}</p>` : ''}
       </section>` : '';
   }
@@ -373,6 +375,7 @@ export function mount(root, ctx, param = '') {
       ${ways ? `<div class="lbl">${p.route ? 'Between' : p.rail ? 'Stops' : 'Ways out'}</div><div class="way-grid">${ways}</div>` : ''}
       ${near.towns?.length || near.places?.length ? `<div class="small muted">Nearby: ${esc([...(near.towns || []), ...(near.places || [])].join('; '))}</div>` : ''}
       ${p.notes ? `<div class="tile md small">${md(p.notes)}</div>` : ''}
+      ${!owner && p.localPlaces?.length ? `<div class="lbl">Local places</div><ul class="local-places">${p.localPlaces.map(lp => `<li><strong>${esc(lp.name)}</strong>${lp.text ? `: ${md(lp.text)}` : ''}</li>`).join('')}</ul>` : ''}
       ${wildBlock(p)}
       ${gmBlock(p)}`;
   }
@@ -643,6 +646,9 @@ export function mount(root, ctx, param = '') {
           const sw = camp.get('swarms', b.dataset.id);
           await camp.put('swarms', { ...sw, active: false }, `Swarm ended: ${sw.species} on ${p?.name || ''}`);
           fillSheet({}, cur()); renderResults();
+        } else if (b.classList.contains('lp-vis') && p && owner) {
+          await setLocalPlaceVisible(camp, p.id, +b.dataset.i, b.dataset.v === '1');
+          fillSheet({}, cur());
         } else if (b.classList.contains('toggle-hidden') && p) {
           const hidden = isHidden(p.id);
           await camp.move(hidden ? 'gm_locations' : 'locations', hidden ? 'locations' : 'gm_locations', p.id, `${hidden ? 'Revealed' : 'Hid'} ${p.name}`);

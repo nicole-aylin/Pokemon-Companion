@@ -41,7 +41,24 @@ This reads `Setting/Region-Gazetteer.md`, `Setting/Biome-Encounters.md`, `Settin
 
 The file holds GM-only material (real-world bases, hooks, hideouts, hidden places), so it's written outside `app/` and never published. In the app, pick it on the **Region** step of **New campaign**. Places the player map hides, and all villain hideouts, start hidden from players. Each place's "Based on" note, hooks and GM notes go to the owner-only GM notes.
 
-The Huonwood–Laurelbourne ferry that `build_region_map.py` draws is left out, because this campaign has no Huonwood ferry.
+## Build the Tasmere map
+
+The **World → Map** screen shows the player map with every town, place, route, railway and ferry lane on it tappable. To make its files, run:
+
+```powershell
+python app/tools/build_map.py
+```
+
+This reads `Setting/build_region_map.py` and the player map `Setting/Region-Map-Network.png`, and writes two files:
+
+- `app/assets/tasmere-map.webp`: the player map image (about 500 KB). It's published with the app, which is fine because the player map already leaves hidden places off.
+- `App-Import/tasmere-map.json`: where each place and route sits on the image. It names hidden places, so it's written outside `app/` and never published.
+
+Build the region import first: the map file matches places by the names in `App-Import/tasmere-region.json`. If you change the map script, rebuild the player map first (`python Setting/build_region_map.py network`), then this, so the image and the positions agree.
+
+In the app, the owner opens **World → Map**, picks **Load map positions…** and chooses `App-Import/tasmere-map.json`. Each position is saved on its place's own record, so a hidden place's position stays hidden from players until you reveal the place. A revealed place that the image doesn't show gets a pin drawn by the app. Load the file again whenever you rebuild it.
+
+The map library (Leaflet 1.9.4) loads from unpkg.com the first time the Map screen opens. After that the app keeps a copy for offline use.
 
 ## Build the Tasmere NPC and rumor import
 

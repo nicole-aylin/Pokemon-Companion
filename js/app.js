@@ -1,5 +1,5 @@
 // App shell: connects storage, keeps the campaign list, opens the current campaign and shows
-// one view at a time. The view is the URL hash (#team, #battles, #calendar, #region, #marts, #campaigns, and the screens under
+// one view at a time. The view is the URL hash (#team, #battles, #calendar, #region, #map, #marts, #campaigns, and the screens under
 // them; #dice, #oracle and #lookup open as pop-ups from the header).
 //
 // Each view module exports mount(root, ctx) and returns { update(coll), unmount() }.
@@ -28,6 +28,7 @@ import * as encountersView from './views/encounters.js';
 import * as rumorsView from './views/rumors.js';
 import * as npcgenView from './views/npcgen.js';
 import * as travelView from './views/travel.js';
+import * as mapView from './views/map.js';
 import { settleMine } from './trades.js';
 import { secureLists } from './region.js';
 import { toast, modal } from './ui.js';
@@ -39,11 +40,12 @@ const VIEWS = {
   team: { label: 'Team', icon: '☺', mod: teamView, needsCampaign: true },
   battles: { label: 'Battle', icon: '⚔', mod: battleView, needsCampaign: true, sections: ['encounters', 'battles', 'contests'], tabLabel: 'Battles' },
   calendar: { label: 'Calendar', icon: '▦', mod: calendarView, needsCampaign: true, sections: ['calendar', 'travel', 'notes'], tabLabel: 'Calendar' },
-  region: { label: 'World', icon: '⌖', mod: regionView, needsCampaign: true, sections: ['region', 'story', 'marts'], tabLabel: 'Region' },
+  region: { label: 'World', icon: '⌖', mod: regionView, needsCampaign: true, sections: ['region', 'map', 'story', 'marts'], tabLabel: 'Region' },
   campaigns: { label: 'Campaigns', icon: '◫', mod: campaignsView, needsCampaign: false, sections: ['campaigns', 'history'] },
   // reached from those
   encounters: { label: 'Wild', mod: encountersView, needsCampaign: true, hidden: true, navAs: 'battles' },
   contests: { label: 'Contests', mod: contestsView, needsCampaign: true, hidden: true, navAs: 'battles' },
+  map: { label: 'Map', mod: mapView, needsCampaign: true, hidden: true, navAs: 'region' },
   story: { label: 'Story', mod: storyView, needsCampaign: true, hidden: true, navAs: 'region' },
   marts: { label: 'Shopping', mod: martsView, needsCampaign: true, hidden: true, navAs: 'region' },
   rumors: { label: 'Rumors', mod: rumorsView, needsCampaign: true, hidden: true, navAs: 'region', section: 'story' },

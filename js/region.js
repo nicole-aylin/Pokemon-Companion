@@ -248,6 +248,31 @@ export async function saveImport(camp, recs, label) {
 
 const hideAll = lists => Object.fromEntries(COLUMNS.map(([c]) => [c, (lists[c] || Array(6).fill(null)).map(s => (s?.species ? { species: s.species, marks: s.marks || '', visible: false } : null))]));
 
+// ------------------------------------------------------------------ local places
+// A town's local places (the Ironbark Lab, The Vault...) are GM notes: gm_notes/{town id}.localPlaces,
+// [{ name, text, hidden, visible }]. One the owner shows to players is copied, name and text only, to
+// the town's own record as `localPlaces`, which players read. Hiding it again takes the copy away.
+// A hidden town's copy is on its owner-only record, so players see it once the town is revealed.
+
+/** The players' copy of a town's local places: the ones the owner has shown. */
+export const publicLocalPlaces = list => (list || []).filter(lp => lp.visible).map(lp => ({ name: lp.name, text: lp.text || '' }));
+
+/** Shows one of a place's local places to players, or hides it again (owner only). */
+export async function setLocalPlaceVisible(camp, placeId, index, visible) {
+  const notes = camp.get('gm_notes', placeId);
+  const lp = notes?.localPlaces?.[index];
+  if (!lp) return;
+  const list = notes.localPlaces.map((l, i) => (i === index ? { ...l, visible } : l));
+  await camp.put('gm_notes', { ...notes, localPlaces: list }, `${visible ? 'Shown to players' : 'Hidden from players'}: ${lp.name}`);
+  const coll = camp.get('locations', placeId) ? 'locations' : 'gm_locations';
+  const place = camp.get(coll, placeId);
+  if (!place) return;
+  const pub = publicLocalPlaces(list);
+  const { localPlaces, ...rest } = place;
+  await camp.put(coll, pub.length ? { ...rest, localPlaces: pub } : rest,
+    `${visible ? 'Local place shown to players' : 'Local place hidden from players'}: ${lp.name} (${place.name})`);
+}
+
 /** Copies the setup collections of one campaign into another (feature 26, "copy setup"). */
 export async function copySetup(fromCamp, toCamp, collections) {
   for (const c of collections) {

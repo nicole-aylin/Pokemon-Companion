@@ -2,7 +2,7 @@
 //
 // Sources (Rules/ is canonical):
 //   Rules/01  Advantage and Disadvantage (a d4, exploding), Stages (🏠 halved, rounding up; ±12)
-//   Rules/03  attacking and defending rolls, critical hits (+3 at 10 or more over), 🏠 auto-hit
+//   Rules/03  attacking and defending rolls, critical hits (🏠 + Base Damage again, at 10 or more over), 🏠 auto-hit
 //             moves (Rank added twice), 🏠 damage (Base + STAB + half Rank), types, recoil, secondary
 //             effects ("may": the attack die against the target's HP die)
 //   Rules/05  Battle EXP
@@ -449,7 +449,7 @@ export function hitResult(att, def, m) {
 }
 
 /**
- * Damage (🏠 Rules/03): Base + STAB + half Rank, then a critical hit (+3), weather, terrain and Burned,
+ * Damage (🏠 Rules/03): Base + STAB + half Rank, then a critical hit (+ Base Damage again), weather, terrain and Burned,
  * then vulnerability (+1 each) and resistance (−1 each, to a minimum of 1). Immunity is no damage.
  * Returns { total, steps: [[label, n]], immune, note }.
  */
@@ -463,7 +463,7 @@ export function damage(a, t, m, battle = {}, { crit = false } = {}) {
   if (teraNow && a.teraType === m.type && types.includes(m.type)) steps.push(['Tera Type matches an original type', 1]);
   const half = Math.floor((+a.rank || 1) / 2);
   if (half) steps.push(['Half Rank', half]);
-  if (crit) steps.push(['Critical hit', 3]);
+  if (crit) steps.push(['Critical hit: Base Damage again', m.base]);
   const w = battle.weather?.key || '';
   if (/Harsh Sunlight/.test(w)) { if (m.type === 'Fire') steps.push([w, 2]); if (m.type === 'Water' && w === 'Harsh Sunlight') steps.push([w, -2]); }
   if (/Rain/.test(w)) { if (m.type === 'Water') steps.push([w, 2]); if (m.type === 'Fire' && w === 'Rain') steps.push([w, -2]); }

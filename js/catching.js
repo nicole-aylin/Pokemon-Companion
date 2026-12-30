@@ -9,11 +9,13 @@ import * as C from './characters.js';
 import * as E from './encounters.js';
 import { shortDate } from './days.js';
 
-export function throwDialog(camp, eid, wid, { items, trainers, tid = '', rounds = 0, extra = null, onDone = () => {} }) {
+export function throwDialog(camp, eid, wid, { items, trainers, tid = '', rounds = 0, extra = null, live = null, onDone = () => {} }) {
   const me = camp.me.email;
   const e = camp.get('encounters', eid);
-  const w = e?.wild.find(x => x.wid === wid);
-  if (!w) return;
+  const saved = e?.wild.find(x => x.wid === wid);
+  if (!saved) return;
+  // In a battle, the combatant's Health and conditions are the live ones (the encounter copy can lag).
+  const w = live ? { ...saved, health: live.health, maxHealth: live.maxHealth || saved.maxHealth, status: live.status || [] } : saved;
   const ts = trainers;
   if (!ts.length) { toast('You need a trainer of your own to throw a ball. Add one on the Team screen.', { error: true }); return; }
   const all = [...items].filter(([, row]) => E.ballDieText(row)).map(([name, row]) => ({ name, row, info: E.ballInfo(E.ballDieText(row)) }));

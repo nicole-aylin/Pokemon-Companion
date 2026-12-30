@@ -133,7 +133,7 @@ The in-game date is kept in the campaign (`meta/calendar`), so any player can en
 
 Only a sheet's player and the campaign owner can change it. When a player ends the day, the rest for other players' trainers waits on the Calendar screen until their player (or the owner) applies it.
 
-**Discord:** with Discord sync turned on for a campaign, the owner pastes the channel's webhook URL into the End the day dialog once. It's saved in that browser only, never in the campaign. The app then posts the day-end message itself. On other devices, the message is shown to copy.
+**Discord:** with Discord sync turned on for a campaign, the owner pastes the channel's webhook URL into the End the day dialog once. It's saved in that browser only, never in the campaign. The app then posts the day-end message itself, followed by that day's roll log (everyone's rolls with the in-game date of the day that ended, oldest first; rolls replaced by an Honour reroll are struck through). A long log goes as one message with a text file attached. On other devices, the message is shown to copy.
 
 **LegendKeeper:** turn it on in the campaign's **Options** (or the Sync step of New campaign), and give the calendar's name (for the Wednesday game, `Campaign Calendar`). Give the world or folder it's in (`Pokemon (Wed)`) only if more than one resource has that name. The calendar is a LegendKeeper timeline with a **Current Date** lane holding one event named **Today**, and an **Events** lane. The owner pastes a LegendKeeper API key (Project Settings → Developers → API Keys) into the End the day dialog once. Like the webhook, it's saved in that browser only.
 

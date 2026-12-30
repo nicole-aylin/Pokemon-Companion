@@ -628,7 +628,7 @@ export function mount(root, ctx, param) {
     <section class="card">
       <h2>Moves</h2>
       ${[0, 1, 2, 3].map(i => moveRow(p, i, dice, edit)).join('')}
-      <p class="muted small">Damage = Base Damage + STAB (+1 for its own type${tera() ? ', or its Tera Type once Terastallized, +1 more if both match' : ''}) + half Rank (${Math.floor((+p.rank || 1) / 2)}). Then a crit adds 3, each weakness +1 and each resistance −1 (at least 1).</p>
+      <p class="muted small">Damage = Base Damage + STAB (+1 for its own type${tera() ? ', or its Tera Type once Terastallized, +1 more if both match' : ''}) + half Rank (${Math.floor((+p.rank || 1) / 2)}). Then a crit adds the Base Damage again, each weakness +1 and each resistance −1 (at least 1).</p>
     </section>
 
     <section class="card">

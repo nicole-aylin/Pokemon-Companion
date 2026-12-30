@@ -342,7 +342,7 @@ export function mount(root, ctx, param = '') {
     const b = battle(), c = byCid(b, cid), t = tSheet(c);
     const go = w => {
       const extra = b.combatants.filter(x => x.side !== c.side && x.cid !== w.cid && B.isPokemon(x) && x.inBattle && !B.fainted(x)).length;
-      throwDialog(camp, w.ref.enc, w.ref.wid, { items: R.items, trainers: [t], tid: t.id, rounds: b.round, extra,
+      throwDialog(camp, w.ref.enc, w.ref.wid, { items: R.items, trainers: [t], tid: t.id, rounds: b.round, extra, live: w,
         onDone: ({ caught, line }) => change(x => { addLog(x, `Throw Ball: ${line}`); const y = byCid(x, w.cid); if (caught && y) { y.inBattle = false; y.outcome = 'caught'; } }, 'Battle: Throw Ball') });
     };
     const ws = wildTargets(b);
@@ -412,7 +412,7 @@ export function mount(root, ctx, param = '') {
       await change(bb => {
         const y = byCid(bb, d.cid);
         let tail = '';
-        if (h.hit && what === 'damage') { const n = h.crit ? 3 : 1; const r = B.hurt(y, n); y.dirty = true; tail = `: ${n} damage${r.fainted ? `, and ${y.name} falls` : ''}`; }
+        if (h.hit && what === 'damage') { const n = h.crit ? 2 : 1; /* 🏠 Rules/07: trainer attacks are Base Damage 1, so a crit adds 1 */ const r = B.hurt(y, n); y.dirty = true; tail = `: ${n} damage${r.fainted ? `, and ${y.name} falls` : ''}`; }
         if (h.hit && what === 'restrain') { y.restrained = { by: a.cid, round: bb.round }; tail = `: ${y.name} is restrained`; }
         addLog(bb, `${line}${tail}.`);
       }, 'Battle: trainer attack');

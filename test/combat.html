@@ -41,7 +41,7 @@ t('stages are halved, rounding up, and stay within ±12', () => {
 t('damage: Base + STAB + half Rank, then crit, vulnerability and resistance (min 1)', () => {
   const a = mon({ rank: 5 }), d = mon({ types: ['Normal'] });
   eq(B.damage(a, d, tackle).total, 2 + 1 + 2, 'Tackle from a Rank 5 Normal type');
-  eq(B.damage(a, d, tackle, {}, { crit: true }).total, 8);
+  eq(B.damage(a, d, tackle, {}, { crit: true }).total, 5 + 2, '🏠 a crit adds the Base Damage again');
   eq(B.damage(a, mon({ types: ['Rock', 'Steel'] }), tackle).total, 3, 'resisted twice');
   eq(B.damage(mon({ rank: 1, types: ['Water'] }), mon({ types: ['Rock', 'Steel'] }), tackle).total, 1, 'never below 1');
   eq(B.damage(a, mon({ types: ['Ghost'] }), tackle).total, 0, 'Ghost is immune');

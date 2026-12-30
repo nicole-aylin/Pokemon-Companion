@@ -242,7 +242,8 @@ export function healthMod(cur, max) {
 
 /** Every modifier on the Pokemon's roll: [[label, value]], its total, and whether it can be caught. */
 export function catchMods(w, { extra = 0, other = 0 } = {}) {
-  const h = healthMod(+w.health, +w.maxHealth);
+  const max = +w.maxHealth || C.pokemonMaxHealth(w);   // older records may lack maxHealth
+  const h = healthMod(w.health === undefined || w.health === '' ? max : +w.health, max);
   const parts = [[`Health ${Math.round(h.pct)}%`, h.mod]];
   if ((w.status || []).length || +w.health <= 0) parts.push(['Status condition', -1]);
   if (w.boss) parts.push(['Boss', 2]);

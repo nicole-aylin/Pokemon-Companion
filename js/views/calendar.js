@@ -705,7 +705,9 @@ export function mount(root, ctx, param = '') {
     }
     const lkMsg = await syncLK(iso);
     const msg = D.dayEndMessage(iso, { hemisphere: hemi(), careDue, swarm, weather: weather ? T.weatherLine(weather) : '' });
-    const posted = await postDiscord(msg, iso);
+    const rollLines = D.dayRollLines(camp.all('rolls'), iso);
+    const rollHead = `🎲 **Rolls on ${D.longDate(iso)}** (${rollLines.length})`;
+    const posted = await postDiscord(msg, iso, { rollHead, rollLines });
     const short = rationLog.filter(r => r.short);
     const res = modal(`It's ${D.shortDate(next)}`, `<p>${esc(D.longDate(next))}, ${esc(D.season(next, hemi()))}.</p>
       <ul class="small">
@@ -724,12 +726,16 @@ export function mount(root, ctx, param = '') {
         ${lkMsg ? `<li class="${lkMsg.includes('not synced') ? 'warn-text' : ''}">${esc(lkMsg)}</li>` : ''}
         ${posted ? `<li>${esc(posted)}</li>` : ''}
       </ul>
-      ${cfg().sync?.discord?.on && !posted?.startsWith('Posted') ? `<details><summary class="small">Day-end message to copy</summary><textarea rows="6" readonly>${esc(msg)}</textarea></details>` : ''}
+      ${cfg().sync?.discord?.on && !posted?.startsWith('Posted') ? `<details><summary class="small">Day-end message to copy</summary><textarea rows="6" readonly>${esc([msg, rollLines.length ? [rollHead, ...rollLines].join('\n') : ''].filter(Boolean).join('\n\n'))}</textarea></details>` : ''}
       <div class="row end"><button class="primary ok">OK</button></div>`);
     res.el.querySelector('.ok').onclick = res.close;
   }
 
-  async function postDiscord(text, iso) {
+  /**
+   * Posts the day-end message, then the day's roll log: as messages when it fits in a few,
+   * otherwise as one message with the whole log attached as a text file.
+   */
+  async function postDiscord(text, iso, { rollHead = '', rollLines = [] } = {}) {
     if (!cfg().sync?.discord?.on) return '';
     if (!camp.isOwner) return 'Discord: only the campaign owner\'s device posts. Copy the message below if it should go out now.';
     const url = (localStorage.getItem(WEBHOOK_KEY(camp.id)) || '').trim();
@@ -740,9 +746,33 @@ export function mount(root, ctx, param = '') {
         body: JSON.stringify({ content: text, allowed_mentions: { parse: [] } }) });
       if (!r.ok) return `Discord: not posted (Discord answered ${r.status}).`;
       await saveDay(iso, d => { d.end = { ...(d.end || {}), posted: Date.now() }; }, 'Posted the day end to Discord');
-      return 'Posted the day-end message to Discord.';
+      if (!rollLines.length) return 'Posted the day-end message to Discord (no rolls that day).';
+      const rolls = await postRolls(url.split('?')[0] + '?wait=true', iso, rollHead, rollLines);
+      return `Posted the day-end message to Discord${rolls}`;
     } catch {
       return 'Discord: no answer, so it may not have posted. Check the channel before posting again.';
+    }
+  }
+
+  async function postRolls(url, iso, head, lines) {
+    const send = body => fetch(url, body instanceof FormData ? { method: 'POST', body }
+      : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    try {
+      const chunks = D.chunkLines(head, lines);
+      if (chunks.length <= 4) {
+        for (const c of chunks) {
+          const r = await send({ content: c, allowed_mentions: { parse: [] } });
+          if (!r.ok) return `, but the roll log stopped part-way (Discord answered ${r.status}).`;
+        }
+        return `, with ${lines.length} roll${lines.length === 1 ? '' : 's'}.`;
+      }
+      const fd = new FormData();
+      fd.append('payload_json', JSON.stringify({ content: `${head}: too many for messages, so the full log is attached.`, allowed_mentions: { parse: [] } }));
+      fd.append('files[0]', new Blob([lines.join('\n').replace(/\*\*|~~|`|\\/g, '')], { type: 'text/plain' }), `rolls-${iso}.txt`);
+      const r = await send(fd);
+      return r.ok ? `, with ${lines.length} rolls attached as a file.` : `, but not the roll log (Discord answered ${r.status}).`;
+    } catch {
+      return ', but the roll log may not have posted. Check the channel.';
     }
   }
 

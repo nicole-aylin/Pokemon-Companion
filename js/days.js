@@ -273,4 +273,36 @@ export function dayEndMessage(ending, { hemisphere = 'southern', careDue = [], s
   return lines.join('\n');
 }
 
+/** Escapes Discord markdown in text typed by players. */
+const discordSafe = s => String(s ?? '').replace(/([\\*_~`|[\]])/g, '\\$1').replace(/@/g, '@\u200b');
+
+/**
+ * The roll log for one in-game day (`iso`), oldest first, as Discord lines. A roll replaced by an
+ * Honour reroll is struck through. `zone` is for tests; the clock time is the device's local time.
+ */
+export function dayRollLines(rolls, iso, { zone } = {}) {
+  const day = rolls.filter(r => r.gameDate === iso).sort((a, b) => (a.at || 0) - (b.at || 0));
+  const replaced = new Set(day.filter(r => r.rerollOf).map(r => r.rerollOf));
+  const clock = at => new Date(at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: zone });
+  return day.map(r => {
+    const what = discordSafe(r.why || r.expr);
+    const dice = r.expr && r.expr !== '—' ? ` · ${discordSafe(r.expr)} → **${r.result?.total ?? '?'}**` : '';
+    const body = `${what}${dice}${r.honour ? ' (Honour reroll)' : ''}`;
+    return `• \`${clock(r.at)}\` ${discordSafe(r.byName || String(r.by || '').split('@')[0])}: ${replaced.has(r.id) ? `~~${body}~~ (rerolled)` : body}`;
+  });
+}
+
+/** Splits lines into Discord messages of at most `limit` characters, the header on the first. */
+export function chunkLines(header, lines, limit = 1900) {
+  const out = [];
+  let cur = header;
+  for (const raw of lines) {
+    const line = raw.length > limit ? raw.slice(0, limit - 1) + '…' : raw;
+    if (cur && cur.length + 1 + line.length > limit) { out.push(cur); cur = line; }
+    else cur = cur ? `${cur}\n${line}` : line;
+  }
+  if (cur) out.push(cur);
+  return out;
+}
+
 export const DISCORD_PREFIXES = ['https://discord.com/api/webhooks/', 'https://discordapp.com/api/webhooks/'];

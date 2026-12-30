@@ -196,5 +196,24 @@ t('sheltering early means fewer checks', () => {
   eq(s.strikes.map(x => x.hour), [2, 4]);
 });
 
+t('the day-end roll log lists that day\'s rolls, oldest first, for Discord', () => {
+  const rolls = [
+    { id: 'b', gameDate: '2026-05-01', at: Date.UTC(2026, 0, 1, 9, 6), byName: 'Ash', expr: 'd6 + 2', result: { total: 8 }, why: 'Reroll', rerollOf: 'a', honour: true },
+    { id: 'a', gameDate: '2026-05-01', at: Date.UTC(2026, 0, 1, 9, 5), byName: 'Ash', expr: 'd6 + 2', result: { total: 7 }, why: 'Ash throws a *Great* Ball @everyone' },
+    { id: 'c', gameDate: '2026-05-02', at: 1, by: 'x@y', expr: 'd4', result: { total: 1 } },
+    { id: 'd', gameDate: '2026-05-01', at: Date.UTC(2026, 0, 1, 9, 7), by: 'misty@x.com', expr: '—', result: { total: 0 }, why: 'Master Ball: automatic catch' },
+  ];
+  eq(D.dayRollLines(rolls, '2026-05-01', { zone: 'UTC' }), [
+    '• `09:05` Ash: ~~Ash throws a \\*Great\\* Ball @\u200beveryone · d6 + 2 → **7**~~ (rerolled)',
+    '• `09:06` Ash: Reroll · d6 + 2 → **8** (Honour reroll)',
+    '• `09:07` misty: Master Ball: automatic catch',
+  ]);
+});
+t('long roll logs split into Discord-sized messages', () => {
+  const chunks = D.chunkLines('Head', Array(100).fill('x'.repeat(50)));
+  eq(chunks.every(c => c.length <= 1900), true);
+  eq(chunks[0].startsWith('Head\n'), true);
+  eq(chunks.join('\n').split('\n').length, 101);
+});
 document.getElementById('sum').innerHTML = `<strong class="${fail ? 'bad' : 'ok'}">${pass} passed, ${fail} failed</strong>`;
 </script></body></html>

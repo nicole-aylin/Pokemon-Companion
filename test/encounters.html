@@ -196,6 +196,8 @@ t('every catch modifier adds up', () => {
   const m = E.catchMods({ health: 6, maxHealth: 16, status: ['Asleep'], boss: true }, { extra: 2, other: -1 });
   eq(m.total, 1 - 1 + 2 + 2 - 1); eq(m.cannot, false);
   eq(E.catchMods({ health: 0, maxHealth: 16, status: [] }).total, -1);   // unconscious counts as a status
+  eq(E.catchMods({ health: 16, maxHealth: 16, status: [] }).cannot, true);   // above 75%: can't be caught
+  eq(E.catchMods({ health: 7, maxHealth: 16, status: ['Burned'] }).total, 1 - 1);   // 44%: +1, status −1
 });
 t('catch odds match the Rules/04 table', () => {
   // Trainer Level 0 vs a Rank 1 Pokemon, +0 Health: d6 Catch Die

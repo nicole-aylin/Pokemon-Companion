@@ -283,7 +283,7 @@ export function mount(root, ctx) {
 
   root.addEventListener('change', e => {
     if (e.target.classList.contains('rules-file') && e.target.files[0] && rulesTarget) { loadRules(rulesTarget, e.target.files[0]); e.target.value = ''; return; }
-    if (e.target.classList.contains('file') && e.target.files[0]) { restoreFile(e.target.files[0]); e.target.value = ''; }
+    if (e.target.classList.contains('file') && e.target.files[0]) { restoreFile(e.target.files[0]).catch(err => { console.error(err); toast(err.message || String(err), { error: true }); }); e.target.value = ''; }
   });
 
   render();

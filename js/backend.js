@@ -367,7 +367,15 @@ async function firebaseBackend() {
     },
     async createCampaign(meta) {
       const ref = Fs.doc(Fs.collection(fs, 'campaigns'));
-      await Fs.setDoc(ref, { ...clone(meta), created: Date.now() });
+      try {
+        await Fs.setDoc(ref, { ...clone(meta), created: Date.now() });
+      } catch (e) {
+        // firestore.rules: only people on the campaign makers list can make one
+        if (e?.code === 'permission-denied') {
+          throw new Error(`${email} isn't on this app's list of campaign makers yet. Ask the person who runs the app to add it, then try again. (You can still join campaigns by invite link.)`);
+        }
+        throw e;
+      }
       return ref.id;
     },
     updateCampaign: (id, patch) => Fs.updateDoc(cdoc(id), clone(patch)),

@@ -113,9 +113,24 @@ If a sprite shows only its initial on the published app, open the browser's cons
 7. Set up Google's sign-in button. Firebase's own sign-in pop-up breaks in many browsers when the app isn't hosted on Firebase (the pop-up closes and nothing happens), so the app uses Google's button instead:
    - In **Authentication → Sign-in method → Google**, open **Web SDK configuration** and copy the **Web client ID** (it ends in `.apps.googleusercontent.com`). Paste it into `GOOGLE_CLIENT_ID` in `app/js/firebase-config.js`.
    - In the Google Cloud console (https://console.cloud.google.com, same project), go to **APIs & Services → Credentials** and open that client ("Web client (auto created by Google Service)"). Under **Authorized JavaScript origins**, add every address the app runs on: `https://yourname.github.io`, and `http://localhost:8765` and `http://localhost` for testing. Click **Save**. It can take a few minutes to start working.
+8. Make the campaign makers list (below), with at least your own email on it. Without it, nobody can make a campaign.
+
+### Who can make campaigns
+
+Anyone with a Google account can sign in, so the rules only let people on a list make campaigns. Otherwise a stranger could use up the project's free daily limits. Everyone else can still join a campaign by invite link.
+
+The list is one document, kept in the Firebase console (the app can't read or change it):
+
+1. In **Firestore Database → Data**, click **Start collection** (or **+ Add collection** if you already have campaigns). Collection ID: `settings`.
+2. Document ID: `creators`.
+3. Add a field: name `emails`, type **array**. Add one **string** item per person, in lower case: your own email first, then each player who should be able to make their own (solo) campaigns.
+4. Click **Save**.
+
+To let someone else make campaigns later, open `settings → creators` and add their email to `emails`. It works straight away: there's nothing to republish. Someone who isn't on the list gets a message saying so when they try.
 
 The config values aren't secret: anyone can see them in a web page. Access is controlled by sign-in and the rules:
 
+- Only people on the campaign makers list (`settings/creators`) can make a campaign.
 - Only people in a campaign's **People** list can open it, and only the owner can change that list.
 - Collections whose names start with `gm_` are owner-only.
 - `private_<email>` collections belong to that player, and the owner can read them too.

@@ -1,8 +1,27 @@
 [
   {
-    "origin": ["https://nicole-aylin.github.io", "http://localhost:8765", "http://127.0.0.1:8765", "http://localhost:8770"],
-    "method": ["GET"],
-    "responseHeader": ["Content-Type"],
+    "origin": [
+      "https://nicole-aylin.github.io",
+      "http://localhost:8765",
+      "http://127.0.0.1:8765",
+      "http://localhost:8770"
+    ],
+    "method": [
+      "GET",
+      "POST",
+      "PUT",
+      "DELETE"
+    ],
+    "responseHeader": [
+      "Content-Type",
+      "Authorization",
+      "X-Goog-Upload-Protocol",
+      "X-Goog-Upload-Command",
+      "X-Goog-Upload-Status",
+      "X-Goog-Upload-URL",
+      "X-Goog-Upload-Offset",
+      "X-Firebase-Storage-Version"
+    ],
     "maxAgeSeconds": 3600
   }
 ]

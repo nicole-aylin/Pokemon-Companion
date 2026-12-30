@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Character tests</title>
+<style>body{font:14px system-ui;padding:1rem} .ok{color:#2f7a3d} .bad{color:#a3302a;font-weight:700}</style></head>
+<body><h1>Character tests</h1><ol id="out"></ol><p id="sum"></p>
+<script type="module">
+import * as C from '../js/characters.js';
+const out = document.getElementById('out');
+let pass = 0, fail = 0;
+const t = (name, fn) => { try { fn(); pass++; out.insertAdjacentHTML('beforeend', `<li class="ok">${name}</li>`); }
+  catch (e) { fail++; out.insertAdjacentHTML('beforeend', `<li class="bad">${name}: ${e.message}</li>`); } };
+const eq = (a, b, m = '') => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${m} expected ${JSON.stringify(b)}, got ${JSON.stringify(a)}`); };
+
+t('dice sizes: read, name, and step within d4..d20', () => {
+  eq(C.dieMax('d8'), 8); eq(C.dieMax('D12'), 12); eq(C.dieMax(''), 0); eq(C.dieMax(null), 0);
+  eq(C.dieName(10), 'd10'); eq(C.dieName(0), '');
+  eq(C.stepDie('d8', 1), 'd10'); eq(C.stepDie('d8', -1), 'd6');
+  eq(C.stepDie('d4', -1), 'd4', 'floor'); eq(C.stepDie('d20', 1), 'd20', 'ceiling');
+  eq(C.stepDie('d12', 3), 'd18'); eq(C.stepDie('x', 1), 'x', 'not a die');
+});
+
+t('🏠 15-point buy: d4 = 1 … d12 = 5; a d20 costs nothing because it is not allowed', () => {
+  eq(C.POINT_BUY, 15);
+  eq(C.pointsSpent({ FORT: 'd4', PHY: 'd8', EDU: 'd6', AWR: 'd10', CHA: 'd12' }), 15);
+  eq(C.pointsSpent({ PHY: 'd6' }), 2);
+  eq(C.pointsSpent({}), 0); eq(C.pointsSpent(undefined), 0);
+  eq(C.pointsSpent({ PHY: 'd20' }), 0);
+});
+
+t('Skill Points: 6 + 3 per level; free specialization points cost nothing', () => {
+  eq(C.skillPointsAvailable(0), 6); eq(C.skillPointsAvailable(3), 15); eq(C.skillPointsAvailable(''), 6);
+  const tr = { skills: { Athletics: 2, Observe: 1 }, typeSpecs: [{ type: 'Fire', points: 2 }],
+    specs: [{ name: '', points: 1, free: 1 }, { name: 'Ancient', points: 3, free: 1 }] };
+  eq(C.skillPointsSpent(tr), 3 + 2 + 0 + 2);
+  eq(C.skillPointsSpent({}), 0);
+  eq(C.SKILLS.map(s => s[0]), [...C.SKILLS.map(s => s[0])].sort((a, b) => a.localeCompare(b)), 'alphabetical');
+  eq(C.SKILLS.some(([n]) => n === 'Observe') && !C.SKILLS.some(([n]) => n === 'Spot Hidden'), true, '🏠 Observe, not Spot Hidden');
+  eq(C.SKILLS.some(([n]) => n === 'Crafting') && !C.SKILLS.some(([n]) => n === 'Cooking'), true, '🏠 Crafting, not Cooking');
+});
+
+t('free specialization: added for Scholar/Traveller, removed or kept when the archetype goes', () => {
+  const tr = { archetypes: ['Scholar'], specs: [] };
+  eq(C.syncFreeSpecs(tr), true);
+  eq(tr.specs, [{ name: '', points: 1, free: 1, from: 'Scholar' }]);
+  eq(C.syncFreeSpecs(tr), false, 'second call changes nothing');
+  tr.archetypes = [];
+  eq(C.syncFreeSpecs(tr), true); eq(tr.specs, [], 'a blank free row goes');
+  const named = { archetypes: ['Breeder'], specs: [{ name: 'Ancient', points: 2, free: 1, from: 'Scholar' }] };
+  C.syncFreeSpecs(named);
+  eq(named.specs, [{ name: 'Ancient', points: 1 }], 'a named row stays, paid for');
+  const both = { archetypes: ['Scholar', 'Traveller'] };
+  C.syncFreeSpecs(both);
+  eq(both.specs.map(s => s.from), ['Scholar', 'Traveller']);
+});
+
+t('ability uses are read from the text', () => {
+  eq(C.abilityUses('A number of times equal to your Training Limit per day.', { level: 3 }), { max: 3, per: 'day', how: 'Training Limit' });
+  eq(C.abilityUses('a number of times equal to half of your Training Limit.', { level: 5 }), { max: 2, per: 'battle', how: 'half the Training Limit, rounded up' });
+  eq(C.abilityUses('a number of times equal to half of your TL.', { level: 3 }).max, 2, 'TL 3 halved rounds up');
+  eq(C.abilityUses('a number of Pokemon equal to your Level each session.', { level: 4 }), { max: 4, per: 'session', how: 'Trainer Level' });
+  eq(C.abilityUses('Once per session, you may reroll.'), { max: 1, per: 'session', how: 'once' });
+  eq(C.abilityUses('Twice per day.'), { max: 2, per: 'day', how: 'twice' });
+  eq(C.abilityUses('Thrice each battle.'), { max: 3, per: 'battle', how: 'thrice' });
+  eq(C.abilityUses('Your Pokemon gain +1 to Athletics.'), null);
+  eq(C.abilityUses(''), null);
+});
+
+t('🏠 trainer Health = 5 + Physique die; death at −(Physique ÷ 2)', () => {
+  eq(C.trainerMaxHealth({ stats: { PHY: 'd8' } }), 13);
+  eq(C.trainerDeathAt({ stats: { PHY: 'd8' } }), -4);
+  eq(C.trainerMaxHealth({ stats: { PHY: 'd6' } }), 11);
+  eq(C.trainerDeathAt({ stats: { PHY: 'd6' } }), -3);
+  eq(C.trainerMaxHealth({}), 5);
+});
+
+t('Training Limit and archetype slots by Trainer Level', () => {
+  eq([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(C.trainingLimit), [1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6]);
+  eq(C.trainingLimit(''), 1);
+  eq([0, 3, 4, 7, 8, 10].map(C.archetypeSlots), [1, 1, 2, 2, 3, 3]);
+});
+
+t('🏠 Fame Track tiers', () => {
+  eq(C.fameTier(0), { tier: 0, title: 'Unknown' });
+  eq(C.fameTier(10).tier, 0); eq(C.fameTier(11), { tier: 1, title: 'Local Trainer' });
+  eq(C.fameTier(50).tier, 2); eq(C.fameTier(51).tier, 3);
+  eq(C.fameTier(90).tier, 4); eq(C.fameTier(100), { tier: 5, title: 'Living Legend' });
+  eq(C.fameTier(150).tier, 5, 'clamped'); eq(C.fameTier(-5).tier, 0, 'clamped'); eq(C.fameTier('').tier, 0);
+});
+
+t('badge type: its own field, else "(Type)" at the end of the gym', () => {
+  eq(C.badgeType({ type: 'Fire', gym: 'X (Water)' }), 'Fire');
+  eq(C.badgeType({ gym: 'Cinder Gym (Fire)' }), 'Fire');
+  eq(C.badgeType({ gym: 'Cinder Gym (Banana)' }), '');
+  eq(C.badgeType({ gym: 'Cinder Gym' }), '');
+  eq(C.badgeType(null), '');
+});
+
+t('archetype prerequisites', () => {
+  eq(C.checkArchetype('None', {}), { ok: true, notes: [] });
+  eq(C.checkArchetype('', {}).ok, true);
+  eq(C.checkArchetype('3 Gym Badges', { badges: [{}, {}] }), { ok: false, notes: ['needs 3 Gym Badges (has 2)'] });
+  eq(C.checkArchetype('at least 3 Gym Badges', { badges: [{}, {}, {}] }).ok, true);
+  eq(C.checkArchetype('2 Contest Ribbons', { ribbons: [{}] }).ok, false);
+  eq(C.checkArchetype('Rank 4', { level: 3 }).ok, false, '⚠️ Rank read as Trainer Level');
+  eq(C.checkArchetype('Rank 4', { level: 4 }).ok, true);
+  const team = [{ types: ['Fire'] }, { types: ['Fire', 'Flying'] }, { types: ['Water'] }];
+  eq(C.checkArchetype('At least 3 Pokemon of one type in your active team', {}, team).ok, false);
+  eq(C.checkArchetype('At least 2 Pokemon of one type in your active team', {}, team).ok, true);
+  eq(C.checkArchetype('Tasmere only', { _setting: 'standard' }).ok, false);
+  eq(C.checkArchetype('Tasmere only', { _setting: 'tasmere' }).ok, true);
+  eq(C.checkArchetype('Must own a bike', {}), { ok: null, notes: ['check by hand: Must own a bike'] });
+  eq(C.checkArchetype('Rank 4, Must own a bike', { level: 2 }).ok, false, 'a failed part beats an unknown one');
+});
+
+t('natures: the 2d6 table, raised and lowered stats', () => {
+  eq(C.natureFromRoll(2, 4), 'Adamant');
+  eq(C.NATURES.Adamant, { up: 'atk', down: 'spa', roll: [2, 4] });
+  eq(C.NATURES.Hardy.up, C.NATURES.Hardy.down, 'neutral');
+  eq(Object.keys(C.NATURES).length, 36);
+  for (const [name, n] of Object.entries(C.NATURES)) eq(C.natureFromRoll(...n.roll), name);
+});
+
+const base = { hp: 'd6', atk: 'd6', def: 'd6', spa: 'd6', spd: 'd6', spe: 'd4' };
+t('Pokemon stat dice after nature and Vitamins (at most 5)', () => {
+  eq(C.pokemonDice({ base, nature: 'Adamant' }), { ...base, atk: 'd8', spa: 'd4' });
+  eq(C.pokemonDice({ base, nature: 'Hardy' }), base, 'neutral nature changes nothing');
+  eq(C.pokemonDice({ base, vitamins: ['hp', 'hp'] }).hp, 'd10');
+  eq(C.pokemonDice({ base, vitamins: Array(6).fill('spe') }).spe, 'd14', 'only 5 Vitamins count');
+  eq(C.pokemonDice({ base: {}, nature: 'Adamant' }).atk, '', 'no die stays blank');
+});
+
+t('🏠 Pokemon Health = 5 + HP die + Rank; death at −(HP die ÷ 2)', () => {
+  eq(C.pokemonMaxHealth({ base: { hp: 'd8' }, rank: 3 }), 16);
+  eq(C.pokemonMaxHealth({ base: { hp: 'd8' }, rank: 3, vitamins: ['hp'] }), 18, 'Vitamins raise the HP die');
+  eq(C.pokemonMaxHealth({ base: { hp: 'd8' } }), 14, 'no Rank counts as 1');
+  eq(C.pokemonDeathAt({ base: { hp: 'd8' } }), -4);
+  eq(C.pokemonDeathAt({ base: { hp: 'd10' }, nature: 'Playful' }), -5, 'Playful is neutral (HP up, HP down)');
+  eq(C.pokemonDeathAt({ base: { hp: 'd6' }, nature: 'Assertive' }), -2, 'Assertive lowers HP to d4');
+});
+
+t('🏠 damage bonus: STAB +1 and half Rank, rounded down', () => {
+  eq(C.damageBonus({ rank: 3 }, true), 2);
+  eq(C.damageBonus({ rank: 5 }, false), 2);
+  eq(C.damageBonus({ rank: 1 }, true), 1);
+  eq(C.damageBonus({}, false), 0);
+  eq(C.damageBonus({ rank: 10 }, true), 6);
+});
+
+t('growth rates and EXP', () => {
+  eq(C.growthFor('Slow'), 'Slow'); eq(C.growthFor('Fluctuating'), 'Slow');
+  eq(C.growthFor('Medium Slow'), 'Standard'); eq(C.growthFor('Medium Fast'), 'Standard');
+  eq(C.growthFor('Fast'), 'Fast'); eq(C.growthFor('Erratic'), 'Fast'); eq(C.growthFor(''), 'Standard');
+  eq(C.expInfo({ growth: 'Standard', rank: 2, exp: 21 }), { reached: 3, next: 21, canRankUp: true });
+  eq(C.expInfo({ growth: 'Standard', rank: 2, exp: 20 }), { reached: 2, next: 21, canRankUp: false });
+  eq(C.expInfo({ growth: 'Slow', rank: 1, exp: 8 }).canRankUp, true);
+  eq(C.expInfo({ growth: 'Fast', rank: 10, exp: 999 }), { reached: 10, next: null, canRankUp: false });
+  eq(C.expInfo({ growth: 'nonsense', rank: 1, exp: 7 }).canRankUp, true, 'unknown growth reads as Standard');
+});
+
+t('generation meanings: size, shiny, ability, gender, random skill', () => {
+  eq([1, 10, 11, 20, 21, 80, 81, 90, 99, 100].map(f => C.genMeaning('size', [f])),
+    ['Pygmy', 'Pygmy', 'Below Average', 'Below Average', 'Average', 'Average', 'Above Average', 'Above Average', 'Alpha', 'King']);
+  eq(C.genMeaning('shiny', [100]), 'Shiny!'); eq(C.genMeaning('shiny', [99]), 'Not shiny');
+  const abilities = ['Static', 'Lightning Rod', 'Surge'];
+  eq(C.genMeaning('ability', [4], { abilities }), 'Static');
+  eq(C.genMeaning('ability', [5], { abilities }), 'Lightning Rod');
+  eq(C.genMeaning('ability', [9], { abilities }), 'Surge (Hidden Ability)');
+  eq(C.genMeaning('ability', [6], { abilities: ['Static', '', 'Surge'] }), 'Static', 'no second ability');
+  eq(C.genMeaning('ability', [10], { abilities: ['Static'] }), 'Static', 'no hidden ability');
+  eq(C.genMeaning('gender', [50], { share: 50 }), 'Female'); eq(C.genMeaning('gender', [51], { share: 50 }), 'Male');
+  eq(C.genMeaning('skill', [6], { species: 'Observe' }), 'Observe (its species skill: roll again)');
+  eq(C.genMeaning('nature', [2, 4]), 'Adamant (+Atk, −SpA)');
+  eq(C.genMeaning('nature', [2, 2]), 'Hardy (neutral)');
+  eq(C.genMeaning('tera', [10]), 'an unusual type (roll d18)');
+});
+
+const ledger = [
+  { id: 'a', holder: 't1', item: 'Potion', qty: 3, money: -600, reason: 'bought' },
+  { id: 'b', holder: 't1', item: 'Potion', qty: -3, money: 0, reason: 'used' },
+  { id: 'c', holder: 't1', item: 'Antidote', qty: 1, money: 0, reason: 'found' },
+  { id: 'd', holder: 't2', item: 'Potion', qty: 5, money: 500 },
+  { id: 'e', holder: 't1', item: '', qty: 0, money: 1000, reason: 'reward' },
+];
+t('ledger holdings: money and items per holder, items at 0 left out', () => {
+  const h = C.holdings(ledger, 't1');
+  eq(h.money, 400);
+  eq([...h.items], [['Antidote', 1]]);
+  eq([...C.holdings(ledger, 't2').items], [['Potion', 5]]);
+  eq(C.holdings([], 't1').money, 0);
+});
+
+t('undo writes a reversing entry, and reversed entries are found', () => {
+  const e = { id: 'x', holder: 't1', item: 'Potion', qty: 2, money: -600, reason: 'bought', gameDate: '2026-01-01' };
+  eq(C.describeEntry(e), '+2 Potion, −P600 (bought)');
+  eq(C.describeEntry({ money: 1500 }), '+P1,500');
+  const r = C.reversal(e, 'me@x');
+  eq([r.holder, r.item, r.qty, r.money, r.reason, r.reverses, r.gameDate], ['t1', 'Potion', -2, 600, 'undo', 'x', '2026-01-01']);
+  eq(r.note, 'Undid: +2 Potion, −P600 (bought)');
+  const all = [e, { id: 'y', ...r }];
+  eq([...C.reversedIds(all)], ['x']);
+  eq([...C.holdings(all, 't1').items], [], 'the undo cancels it out');
+  eq(C.holdings(all, 't1').money, 0);
+});
+
+t('item price from Cost, Price or TM Price', () => {
+  eq(C.itemPrice({ Cost: 'P1,200' }), 1200);
+  eq(C.itemPrice({ Price: '300' }), 300);
+  eq(C.itemPrice({ 'TM Price': '₽2000' }), 2000);
+  eq(C.itemPrice({ Cost: '-' }), null);
+  eq(C.itemPrice(null), null);
+});
+
+t('🏠 Terastallization is off unless the campaign turns it on', () => {
+  eq(C.teraOn({ record: { config: { tera: true } } }), true);
+  eq(C.teraOn({ config: { tera: true } }), true);
+  eq(C.teraOn({ record: { config: {} } }), false);
+  eq(C.teraOn({ record: { config: { tera: 'yes' } } }), false);
+  eq(C.teraOn(null), false);
+});
+
+t('game date: the shared calendar, else the saved current date, else the start', () => {
+  eq(C.gameDate({ today: () => '2026-03-01', record: { config: {} } }), '2026-03-01');
+  eq(C.gameDate({ record: { config: { calendar: { current: '2026-02-01', start: '2026-01-01' } } } }), '2026-02-01');
+  eq(C.gameDate({ record: { config: { calendar: { start: '2026-01-01' } } } }), '2026-01-01');
+  eq(C.gameDate(null), '');
+});
+
+t('statuses: Fainted is not one of them (it comes from Health)', () => {
+  eq(C.STATUSES.includes('Fainted'), false);
+  eq(['Asleep', 'Burned', 'Frozen', 'Paralyzed', 'Poisoned', 'Poisoned (Badly)'].every(s => C.STATUSES.includes(s)), true);
+});
+
+document.getElementById('sum').textContent = `${pass} passed, ${fail} failed`;
+</script></body></html>

@@ -46,17 +46,33 @@ const appSignedIn = new Promise(resolve => (signedInApp = resolve));
 let passWritten;
 const passReady = new Promise(resolve => (passWritten = resolve));
 let storage;
-/** The sprite file at `path` in the sprite bucket (such as 'sprites/0ab86ddd.webp'), as a Blob. */
-export async function spriteBlob(path) {
+async function bucket() {
   await Promise.race([passReady, new Promise(resolve => setTimeout(resolve, 8000))]);
   storage ||= appSignedIn.then(async app => {
     const St = await import(CDN + 'firebase-storage.js');
     return { St, bucket: St.getStorage(app, `gs://${SPRITE_BUCKET}`) };
   });
-  const { St, bucket } = await storage;
+  return storage;
+}
+/** The sprite file at `path` in the sprite bucket (such as 'sprites/0ab86ddd.webp'), as a Blob. */
+export async function spriteBlob(path) {
+  const { St, bucket: b } = await bucket();
   // getBlob sends the player's sign-in with every request, so storage.rules apply. (getDownloadURL
   // would give a link with its own key that works for anyone, signed in or not.)
-  return St.getBlob(St.ref(bucket, path));
+  return St.getBlob(St.ref(b, path));
+}
+// Uploads (a trainer's sprite): into the same bucket, where storage.rules let a campaign's members
+// read them and only the trainer's player or the campaign owner write them.
+export const uploadsOn = spritesFromBucket;
+/** Puts a WebP image at `path` in the bucket. */
+export async function uploadFile(path, blob) {
+  const { St, bucket: b } = await bucket();
+  await St.uploadBytes(St.ref(b, path), blob, { contentType: 'image/webp', cacheControl: 'private, max-age=31536000' });
+}
+/** Deletes the file at `path` in the bucket; one already gone is fine. */
+export async function deleteFile(path) {
+  const { St, bucket: b } = await bucket();
+  try { await St.deleteObject(St.ref(b, path)); } catch (err) { if (err?.code !== 'storage/object-not-found') throw err; }
 }
 
 export const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);

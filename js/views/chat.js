@@ -4,13 +4,20 @@
 //
 // chat/{id} or private_<player email>/{id} (a whisper, marked _chat)
 //   { kind: 'ic'|'ooc', text, as: { kind: 'trainer'|'pokemon'|'npc'|'narrator'|'name', ref, name },
-//     emote (a /me action), to (whisper: the other person's email), by, byName, at, gameDate }
+//     emote (a /me action), to (whisper: the other person's email), sticker (a species name: the
+//     message is that Pokemon's sprite, and text is ''), by, byName, at, gameDate }
+//
+// The composer's ☺ button opens an emoji picker (emoji are plain text) and its Poke Ball button a
+// sticker picker: any species with a sprite, the speaker's own team first.
 //
 // Messages are append-only (firestore.rules): nobody edits one, and only the owner can delete one.
 import { esc, md, toast, confirmBox, when } from '../ui.js';
 import { parse, roll, formatExpr, DiceError } from '../dice.js';
 import { shortDate } from '../days.js';
 import { CHAT_LIMIT } from '../store.js';
+import { avatar, hasSprite } from '../sprites.js';
+import { EMOJI, recentEmoji, useEmoji } from '../emoji.js';
+import * as R from '../rules.js';
 
 const SEEN = cid => `utt:chat-seen:${cid}`;
 
@@ -29,7 +36,7 @@ export function mount(root, ctx) {
   const me = camp.me.email;
   const PREFS = `utt:chat-prefs:${camp.id}`;
   const saved = (() => { try { return JSON.parse(localStorage.getItem(PREFS) || '{}'); } catch { return {}; } })();
-  const state = { show: 'all', rolls: saved.rolls ?? true, kind: saved.kind || 'ic', as: saved.as || '', to: '', older: true, loading: false };
+  const state = { show: 'all', rolls: saved.rolls ?? true, kind: saved.kind || 'ic', as: saved.as || '', to: '', older: true, loading: false, picker: null, emojiTab: recentEmoji().length ? 'Recent' : EMOJI[0][0], find: '' };
   const savePrefs = () => localStorage.setItem(PREFS, JSON.stringify({ rolls: state.rolls, kind: state.kind, as: state.as }));
 
   // ---------------------------------------------------------------- who can speak, and to whom
@@ -79,31 +86,53 @@ export function mount(root, ctx) {
     if (m.kind !== 'ic') return esc(m.byName || playerName(m.by));
     return esc(m.as?.name || m.byName || 'Someone');
   }
-  function msgHtml(m) {
-    const ic = m.kind === 'ic';
-    const whisper = m._chat;
-    const cls = ['ch-msg', ic ? 'ic' : 'ooc', whisper ? 'whisper' : '', m.by === me ? 'mine' : '', m.emote ? 'emote' : '', m.as?.kind === 'narrator' ? 'narrator' : ''].join(' ');
-    const wh = whisper ? `<span class="ch-tag wh">${m.by === me ? `Whisper to ${esc(playerName(m.to))}` : 'Whisper to you'}</span>` : '';
-    const player = ic && m.as?.kind !== 'narrator' ? `<span class="ch-player">${esc(String(m.byName || m.by || '').split(' ')[0])}</span>` : '';
+  // A run of messages from one sender, speaking as one voice, a few minutes apart, reads as one
+  // group: the name over the first bubble, the face beside the last (as on a phone).
+  const GROUP_GAP = 5 * 60 * 1000;
+  const voiceKey = m => [m.by, m.kind, m.as?.kind, m.as?.ref, m.as?.name, m._chat ? m.to : '', m.emote ? 'e' : ''].join('|');
+  function face(m) {
+    const name = m.kind === 'ic' ? (m.as?.name || 'Someone') : (m.byName || playerName(m.by));
+    if (m.kind === 'ic' && m.as?.kind === 'trainer') return avatar({ label: name, bg: '#23262d', cls: 'ch-face', upload: camp.get('trainers', m.as.ref)?.sprite });
+    if (m.kind === 'ic' && m.as?.kind === 'pokemon') { const p = camp.get('pokemon', m.as.ref); return avatar({ species: p?.species, gender: p?.gender, label: name, bg: '#6b7380', cls: 'ch-face' }); }
+    return avatar({ label: name, bg: m.kind === 'ic' ? '#5b4a8c' : '#6b7380', cls: 'ch-face' });
+  }
+  function msgHtml(m, { first = true, last = true } = {}) {
+    const ic = m.kind === 'ic', mine = m.by === me, whisper = m._chat;
     const del = camp.isOwner ? `<button class="icon ch-del" data-id="${esc(m.id)}" data-coll="${esc(m.coll)}" aria-label="Delete this message" title="Delete">×</button>` : '';
-    const body = m.emote ? `<em>${speaker(m)} ${md(m.text)}</em>` : md(m.text);
-    if (m.as?.kind === 'narrator') return `<li class="${cls}">${wh}<div class="ch-text">${md(m.text)}</div><span class="ch-meta">${esc(when(m.at))}${del}</span></li>`;
-    return `<li class="${cls}">
-      <div class="ch-head">${m.emote ? '' : `<strong class="ch-who">${speaker(m)}</strong>`}${ic ? '' : '<span class="ch-tag">OOC</span>'}${wh}${player}<span class="spacer"></span><span class="ch-meta">${esc(when(m.at))}</span>${del}</div>
-      <div class="ch-text">${body}</div></li>`;
+    const time = `<span class="ch-time">${esc(when(m.at))}</span>`;
+    const wh = whisper ? `<span class="ch-tag wh">${mine ? `Whisper to ${esc(playerName(m.to))}` : 'Whisper to you'}</span>` : '';
+    // the Narrator: a line across the middle, like a phone's notices
+    if (m.as?.kind === 'narrator') return `<li class="ch-sys narrator">${wh}<div class="ch-text">${sticker(m) || md(m.text)}</div><span class="ch-meta">${esc(when(m.at))}${del}</span></li>`;
+    const st = sticker(m);
+    const cls = ['ch-msg', ic ? 'ic' : 'ooc', mine ? 'mine' : 'theirs', whisper ? 'whisper' : '', m.emote ? 'emote' : '', st ? 'has-sticker' : '', first ? 'first' : '', last ? 'last' : ''].join(' ');
+    const player = ic && !mine ? `<span class="ch-player">${esc(String(m.byName || m.by || '').split(' ')[0])}</span>` : '';
+    const showName = !m.emote && (!mine || ic);
+    const head = first && (showName || !ic || wh)
+      ? `<div class="ch-head">${showName ? `<strong class="ch-who">${speaker(m)}</strong>` : ''}${ic ? '' : '<span class="ch-tag">OOC</span>'}${wh}${player}</div>` : '';
+    const body = st || (m.emote ? `<em>${speaker(m)} ${md(m.text)}</em>` : md(m.text));
+    const faceBox = mine ? '' : `<span class="ch-face-box">${last ? face(m) : ''}</span>`;
+    return `<li class="${cls}">${faceBox}<div class="ch-col">${head}
+      <div class="ch-line"><div class="ch-bubble"><span class="ch-text">${body}</span>${time}</div>${del}</div></div></li>`;
+  }
+  function sticker(m) {
+    if (typeof m.sticker !== 'string' || !m.sticker) return '';
+    return `<span class="ch-sticker" title="${esc(m.sticker)}">${avatar({ species: m.sticker, label: m.sticker, bg: '#6b7380', cls: 'sticker' })}<span class="sr-only">Sticker: ${esc(m.sticker)}</span></span>`;
   }
   function rollHtml(r) {
-    return `<li class="ch-roll"><span class="ch-die" aria-hidden="true">⚄</span><span class="grow"><strong>${esc(String(r.byName || r.by || '').split(' ')[0])}</strong> rolled ${esc(r.expr || '')}${r.why ? ` · ${esc(r.why)}` : ''}</span><strong class="ch-total">${esc(r.result?.total ?? '')}</strong></li>`;
+    return `<li class="ch-roll"><span class="ch-roll-pill"><span class="ch-die" aria-hidden="true">⚄</span><span><strong>${esc(String(r.byName || r.by || '').split(' ')[0])}</strong> rolled ${esc(r.expr || '')}${r.why ? ` · ${esc(r.why)}` : ''}</span><strong class="ch-total">${esc(r.result?.total ?? '')}</strong></span></li>`;
   }
 
   function feedHtml() {
     const items = feedItems();
     let day = null;
     const out = [];
-    for (const it of items) {
+    items.forEach((it, i) => {
       if (it.gameDate && it.gameDate !== day) { day = it.gameDate; out.push(`<li class="ch-day"><span>${esc(shortDate(day))}</span></li>`); }
-      out.push(it.t === 'msg' ? msgHtml(it.m) : rollHtml(it.r));
-    }
+      if (it.t !== 'msg') { out.push(rollHtml(it.r)); return; }
+      const joins = (a, b) => a?.t === 'msg' && b?.t === 'msg' && voiceKey(a.m) === voiceKey(b.m) && a.m.as?.kind !== 'narrator'
+        && (a.gameDate || '') === (b.gameDate || '') && Math.abs(b.at - a.at) < GROUP_GAP;
+      out.push(msgHtml(it.m, { first: !joins(items[i - 1], it), last: !joins(it, items[i + 1]) }));
+    });
     const older = state.older && camp.all('chat').length >= CHAT_LIMIT
       ? `<li class="ch-older"><button class="small-key load-older" ${state.loading ? 'disabled' : ''}>${state.loading ? 'Loading…' : 'Load older messages'}</button></li>` : '';
     return older + (out.join('') || `<li class="ch-empty muted">${state.show === 'all' ? 'No messages yet. Set the scene, or say hello out of character.' : 'Nothing here yet.'}</li>`);
@@ -130,8 +159,13 @@ export function mount(root, ctx) {
         <input class="ch-name" placeholder="Name" maxlength="60" aria-label="Name to speak as" ${state.kind === 'ic' && state.as === 'name' ? '' : 'hidden'}>
         ${targets.length ? `<select class="ch-to ${state.to ? 'on' : ''}" aria-label="Send to"><option value="">To everyone</option>${targets.map(([e, n]) => `<option value="${esc(e)}" ${state.to === e ? 'selected' : ''}>Whisper to ${esc(n)}</option>`).join('')}</select>` : ''}
       </div>
-      <div class="ch-send"><textarea class="ch-input" rows="2" maxlength="2000" placeholder="${state.kind === 'ic' ? 'Say something in character… /me for an action' : 'Talk out of character… /roll d8! + 2 for a roll'}" aria-label="Message"></textarea>
-        <button class="primary ch-go">Send</button></div>
+      <div class="ch-send">
+        <div class="ch-pill">
+          <button type="button" class="icon ch-pick ${state.picker === 'emoji' ? 'on' : ''}" data-pick="emoji" aria-label="Emoji" aria-expanded="${state.picker === 'emoji'}" title="Emoji">☺</button>
+          <textarea class="ch-input" rows="1" maxlength="2000" placeholder="${state.kind === 'ic' ? 'In character…' : 'Out of character…'}" aria-label="Message"></textarea>
+          <button type="button" class="icon ch-pick ${state.picker === 'stickers' ? 'on' : ''}" data-pick="stickers" aria-label="Pokemon stickers" aria-expanded="${state.picker === 'stickers'}" title="Pokemon stickers"><span class="ch-ball" aria-hidden="true"></span></button>
+        </div>
+        <button class="primary ch-go" aria-label="Send" title="Send"><svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.4 20.4 21 12 3.4 3.6 3.4 10l12.6 2-12.6 2z" fill="currentColor"/></svg></button></div>
       <p class="small muted ch-help">Enter sends, Shift+Enter starts a new line. <code>/roll d8! + 2 for Ember</code> rolls · <code>/me ducks</code> acts · <code>/ooc</code> sends one OOC line.</p>
     </form>`;
   }
@@ -139,9 +173,10 @@ export function mount(root, ctx) {
   // ---------------------------------------------------------------- drawing
   root.innerHTML = `<div class="ch-pop">
     <div class="chips ch-filter" role="group" aria-label="Show">
-      ${[['all', 'All'], ['ic', 'In character'], ['ooc', 'Out of character'], ['whispers', 'Whispers']].map(([k, l]) => `<button class="chip ${state.show === k ? 'on' : ''}" data-show="${k}">${l}</button>`).join('')}
+      ${[['all', 'All', ''], ['ic', 'IC', 'In character'], ['ooc', 'OOC', 'Out of character'], ['whispers', 'Whispers', '']].map(([k, l, t]) => `<button class="chip ${state.show === k ? 'on' : ''}" data-show="${k}"${t ? ` title="${t}" aria-label="${t}"` : ''}>${l}</button>`).join('')}
       <span class="spacer"></span><label class="check small"><input type="checkbox" class="ch-rolls" ${state.rolls ? 'checked' : ''}> Rolls</label></div>
     <ol class="plain ch-feed" aria-live="polite"></ol>
+    <div class="ch-picker" hidden></div>
     <div class="ch-compose"></div></div>`;
   const $ = s => root.querySelector(s);
   const feed = $('.ch-feed');
@@ -163,9 +198,92 @@ export function mount(root, ctx) {
     box.querySelector('.ch-input').value = text;
     box.querySelector('.ch-name').value = name;
     if (focused) box.querySelector('.ch-input').focus();
+    grow();
   }
 
   // ---------------------------------------------------------------- sending
+  /** A message from the composer's settings (IC voice, whisper), or null (with a toast) if it can't be sent. */
+  function message(kind, extra) {
+    const msg = { kind, ...extra, to: state.to || null };
+    if (kind === 'ic') {
+      const v = voices().find(x => x.key === state.as);
+      if (!v) { toast('Make a trainer first, so you have someone to speak as.', { error: true }); return null; }
+      const name = v.kind === 'name' ? $('.ch-name').value.trim() : v.name;
+      if (!name) { toast('Type the name to speak as.', { error: true }); $('.ch-name').focus(); return null; }
+      msg.as = { kind: v.kind, ref: v.ref, name };
+    }
+    return msg;
+  }
+  async function sendSticker(species) {
+    const msg = message(state.kind, { text: '', emote: false, sticker: species });
+    if (!msg) return;
+    try { await camp.addChat(msg); }
+    catch (e) { console.error(e); toast(`The sticker wasn't sent: ${e.message || e}`, { error: true }); }
+  }
+
+  // ---------------------------------------------------------------- emoji and sticker pickers
+  let dex = null;   // species names with a sprite, from the rules data (loaded on first use)
+  async function loadDex() {
+    if (dex) return;
+    try {
+      const data = await R.load(camp);
+      dex = [...new Set(data.entries.filter(e => e.label === 'Pokemon').map(e => e.name))].filter(hasSprite).sort((a, b) => a.localeCompare(b));
+    } catch (e) {
+      if (!(e instanceof R.NoRulesError)) console.warn('stickers', e);
+      dex = [];
+    }
+  }
+  function teamSpecies() {
+    const mine = new Set(camp.all('trainers').filter(t => t.owner === me).map(t => t.id));
+    return [...new Set(camp.all('pokemon').filter(p => mine.has(p.trainerId) && p.place !== 'box').map(p => p.species))].filter(s => s && hasSprite(s));
+  }
+  const stickerBtn = s => `<button type="button" class="ch-stk" data-sticker="${esc(s)}" title="${esc(s)}" aria-label="Send ${esc(s)} sticker">${avatar({ species: s, label: s, bg: '#6b7380', cls: 'sm' })}</button>`;
+  function stickerGrid() {
+    const q = state.find.trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+    const team = teamSpecies();
+    const all = dex || [];
+    if (!q) {
+      const rest = all.filter(s => !team.includes(s));
+      return (team.length ? `<p class="ch-pk-h">Your team</p><div class="ch-grid stk">${team.map(stickerBtn).join('')}</div>` : '')
+        + (dex === null ? '<p class="small muted">Loading…</p>'
+          : rest.length ? `<p class="ch-pk-h">Every Pokemon</p><div class="ch-grid stk">${rest.map(stickerBtn).join('')}</div>`
+          : team.length ? '' : '<p class="small muted">No Pokemon with a sprite yet. Once the campaign has rules data, every species with art shows here.</p>');
+    }
+    const hits = [...new Set([...team, ...all])].filter(s => s.toLowerCase().replace(/[^a-z0-9]/g, '').includes(q));
+    return hits.length ? `<div class="ch-grid stk">${hits.slice(0, 120).map(stickerBtn).join('')}</div>` : '<p class="small muted">No Pokemon with a sprite matches that.</p>';
+  }
+  function emojiGrid() {
+    const list = state.emojiTab === 'Recent' ? recentEmoji() : (EMOJI.find(([n]) => n === state.emojiTab) || EMOJI[0])[1];
+    return `<div class="ch-grid emo">${list.map(e => `<button type="button" class="ch-emo" data-emoji="${esc(e)}" aria-label="${esc(e)}">${esc(e)}</button>`).join('')}</div>`;
+  }
+  function drawPicker() {
+    const box = $('.ch-picker');
+    root.querySelectorAll('.ch-pick').forEach(b => { const on = b.dataset.pick === state.picker; b.classList.toggle('on', on); b.setAttribute('aria-expanded', on); });
+    box.hidden = !state.picker;
+    if (!state.picker) { box.innerHTML = ''; return; }
+    if (state.picker === 'emoji') {
+      const tabs = [...(recentEmoji().length ? ['Recent'] : []), ...EMOJI.map(([n]) => n)];
+      if (!tabs.includes(state.emojiTab)) state.emojiTab = tabs[0];
+      box.innerHTML = `<div class="chips ch-pk-tabs" role="group" aria-label="Emoji groups">${tabs.map(t => `<button type="button" class="chip ${t === state.emojiTab ? 'on' : ''}" data-etab="${esc(t)}">${esc(t)}</button>`).join('')}</div>
+        <div class="ch-pk-body">${emojiGrid()}</div>`;
+    } else {
+      const focused = document.activeElement?.matches?.('.ch-find');
+      box.innerHTML = `<input type="search" class="ch-find" placeholder="Find a Pokemon…" aria-label="Find a Pokemon sticker" value="${esc(state.find)}">
+        <div class="ch-pk-body">${stickerGrid()}</div>`;
+      if (focused) { const f = box.querySelector('.ch-find'); f.focus(); f.setSelectionRange(f.value.length, f.value.length); }
+      if (dex === null) loadDex().then(() => { if (state.picker === 'stickers') box.querySelector('.ch-pk-body').innerHTML = stickerGrid(); });
+    }
+  }
+  function insertEmoji(e) {
+    const input = $('.ch-input');
+    const a = input.selectionStart ?? input.value.length, b = input.selectionEnd ?? a;
+    if (input.value.length - (b - a) + e.length > input.maxLength) return;
+    input.setRangeText(e, a, b, 'end');
+    input.focus();
+    grow();
+    useEmoji(e);
+  }
+
   async function send() {
     const input = $('.ch-input');
     let text = input.value.trim();
@@ -191,16 +309,10 @@ export function mount(root, ctx) {
       else { toast(`There's no /${c}. Try /roll, /me or /ooc.`, { error: true }); return; }
       if (!text) return;
     }
-    const msg = { kind, text, emote, to: state.to || null };
-    if (kind === 'ic') {
-      const v = voices().find(x => x.key === state.as);
-      if (!v) { toast('Make a trainer first, so you have someone to speak as.', { error: true }); return; }
-      const name = v.kind === 'name' ? $('.ch-name').value.trim() : v.name;
-      if (!name) { toast('Type the name to speak as.', { error: true }); $('.ch-name').focus(); return; }
-      msg.as = { kind: v.kind, ref: v.ref, name };
-      if (emote && v.kind === 'narrator') msg.emote = false;
-    }
-    input.value = '';
+    const msg = message(kind, { text, emote });
+    if (!msg) return;
+    if (emote && msg.as?.kind === 'narrator') msg.emote = false;
+    input.value = ''; grow();
     try { await camp.addChat(msg); }
     catch (e) { console.error(e); toast(`The message wasn't sent: ${e.message || e}`, { error: true }); input.value = text; }
   }
@@ -209,7 +321,19 @@ export function mount(root, ctx) {
   root.addEventListener('click', async e => {
     const b = e.target.closest('button');
     if (!b) return;
-    if (b.dataset.show) {
+    if (b.dataset.pick) {
+      state.picker = state.picker === b.dataset.pick ? null : b.dataset.pick;
+      drawPicker();
+      if (state.picker === 'stickers') root.querySelector('.ch-find')?.focus();
+    } else if (b.dataset.etab) {
+      state.emojiTab = b.dataset.etab; drawPicker();
+    } else if (b.dataset.emoji) {
+      insertEmoji(b.dataset.emoji);
+    } else if (b.dataset.sticker) {
+      state.picker = null; drawPicker();
+      await sendSticker(b.dataset.sticker);
+      $('.ch-input')?.focus();
+    } else if (b.dataset.show) {
       state.show = b.dataset.show;
       root.querySelectorAll('.ch-filter .chip').forEach(c => c.classList.toggle('on', c === b));
       feed.innerHTML = ''; drawFeed(); feed.scrollTop = feed.scrollHeight;
@@ -226,7 +350,20 @@ export function mount(root, ctx) {
     }
   });
   root.addEventListener('submit', e => { e.preventDefault(); send(); });
+  /** The message box grows with what's typed, like a phone's, up to a few lines. */
+  function grow() {
+    const t = $('.ch-input');
+    if (!t) return;
+    t.style.height = 'auto';
+    t.style.height = `${Math.min(t.scrollHeight + 2, 140)}px`;
+    t.style.overflowY = t.scrollHeight > 140 ? 'auto' : 'hidden';
+  }
+  root.addEventListener('input', e => {
+    if (e.target.matches('.ch-input')) grow();
+    if (e.target.matches('.ch-find')) { state.find = e.target.value; root.querySelector('.ch-pk-body').innerHTML = stickerGrid(); }
+  });
   root.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && state.picker) { e.preventDefault(); e.stopPropagation(); state.picker = null; drawPicker(); $('.ch-input')?.focus(); return; }
     if (e.target.matches('.ch-input') && e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
   });
   root.addEventListener('change', e => {
@@ -244,7 +381,8 @@ export function mount(root, ctx) {
   return {
     update(coll) {
       if (coll === 'chat' || coll === 'rolls' || coll.startsWith('private_')) drawFeed();
-      else if (['trainers', 'pokemon', 'npcs', 'gm_npcs', 'campaigns'].includes(coll)) drawComposer();
+      else if (['trainers', 'pokemon', 'npcs', 'gm_npcs', 'campaigns'].includes(coll)) { drawComposer(); if (state.picker === 'stickers') drawPicker(); }
+      else if (coll === 'rules') { dex = null; if (state.picker === 'stickers') drawPicker(); }
     },
   };
 }

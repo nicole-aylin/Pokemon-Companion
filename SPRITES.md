@@ -24,6 +24,10 @@ Players' browsers keep each sprite once downloaded. They fetch it again only whe
    ```powershell
    python app/tools/build_sprites.py
    ```
+   It only remakes sprites whose art is new or changed, so it usually takes seconds. It keeps track in `Art/.sprite-build.json` (outside the app, never uploaded). To remake every sprite, for example after changing how sprites are made in the script, add `--all` (this takes about ten minutes):
+   ```powershell
+   python app/tools/build_sprites.py --all
+   ```
    This needs Pillow. If it says Pillow isn't installed, install it and run the build again:
    ```powershell
    pip install pillow

@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Oracle tests</title>
+<style>body{font:14px system-ui;padding:1rem} .ok{color:#2f7a3d} .bad{color:#a3302a;font-weight:700}</style></head>
+<body><h1>Oracle tests</h1><ol id="out"></ol><p id="sum"></p>
+<script type="module">
+import * as O from '../js/oracle.js';
+const out = document.getElementById('out');
+let pass = 0, fail = 0;
+const t = (name, fn) => { try { fn(); pass++; out.insertAdjacentHTML('beforeend', `<li class="ok">${name}</li>`); }
+  catch (e) { fail++; out.insertAdjacentHTML('beforeend', `<li class="bad">${name}: ${e.message}</li>`); } };
+const eq = (a, b, m = '') => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${m} expected ${JSON.stringify(b)}, got ${JSON.stringify(a)}`); };
+/** A random source that rolls these d20 faces in order. */
+const d20s = (...faces) => () => (faces.shift() - 1) / 20 + 0.001;
+
+t('likelihoods and their modifiers; an unknown one is 50/50', () => {
+  eq(O.likelihood('likely'), ['likely', 'Likely', 3]);
+  eq(O.likelihood('impossible')[2], -6);
+  eq(O.likelihood('nonsense'), ['even', '50/50', 0]);
+});
+
+t('answers by total, at every boundary', () => {
+  const keys = n => O.answerFor(n)[0];
+  eq([-5, 3, 4, 8, 9, 10, 11, 12, 13, 17, 18, 26].map(keys),
+    ['no-and', 'no-and', 'no', 'no', 'no-but', 'no-but', 'yes-but', 'yes-but', 'yes', 'yes', 'yes-and', 'yes-and']);
+});
+
+t('asking: d20 + likelihood, no event on 2–19', () => {
+  const a = O.ask('likely', d20s(10));
+  eq([a.natural, a.mod, a.total, a.answerKey, a.likelihoodLabel], [10, 3, 13, 'yes', 'Likely']);
+  eq(a.event, undefined);
+  eq(O.ask('unlikely', d20s(19)).event, undefined);
+});
+
+t('a natural 20 or 1 also rolls a random event', () => {
+  const hi = O.ask('impossible', d20s(20, 5));
+  eq([hi.natural, hi.total, hi.answerKey], [20, 14, 'yes']);
+  eq([hi.event.roll, hi.event.text, hi.event.pick], [5, 'A new NPC appears', 'new-npc']);
+  const lo = O.ask('certain', d20s(1, 18));
+  eq([lo.total, lo.answerKey, lo.event.pick], [7, 'no', 'villain']);
+});
+
+t('the oracle d20 never explodes', () => {
+  const a = O.ask('even', d20s(20, 20, 20));
+  eq(a.natural, 20);
+  eq(a.die.terms[0].dice[0].chain, [20]);
+});
+
+t('random events cover 1–20 with the right table rows', () => {
+  for (let n = 1; n <= 20; n++) if (!O.eventFor(n)) throw new Error(`no event for ${n}`);
+  eq([1, 2, 3, 4, 11, 12, 15, 16, 17, 18, 19, 20].map(n => O.eventFor(n)[2]),
+    ['place', 'place', 'npc', 'npc', 'thread-close', 'trainer', 'trainer', '', 'encounter', 'villain', '', 'rumor']);
+});
+
+t('inspiration: an action and a subject, one d20 each', () => {
+  eq(O.ACTIONS.length, 20); eq(O.SUBJECTS.length, 20);
+  const i = O.inspire(d20s(1, 20));
+  eq([i.action, i.subject, i.actionRoll, i.subjectRoll], ['Attack', 'Nature', 1, 20]);
+});
+
+t('pickOne', () => {
+  eq(O.pickOne([]), null);
+  eq(O.pickOne(['a', 'b', 'c'], () => 0), 'a');
+  eq(O.pickOne(['a', 'b', 'c'], () => 0.99), 'c');
+});
+
+document.getElementById('sum').textContent = `${pass} passed, ${fail} failed`;
+</script></body></html>

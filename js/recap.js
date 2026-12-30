@@ -71,9 +71,9 @@ export function buildRecap(camp, iso, { weatherLine = w => w?.label || '' } = {}
   // only the chat that is loaded (the newest messages): a recap made long after the day may miss some
   const scene = camp.all('chat').filter(m => m.gameDate === iso && m.kind === 'ic').sort((a, b) => (a.at || 0) - (b.at || 0));
   if (scene.length) {
-    const flat = t => String(t || '').replace(/\s*\n\s*/g, ' ');
-    const lines = scene.slice(0, MAX_SCENE).map(m => m.as?.kind === 'narrator' ? `- *${flat(m.text)}*`
-      : m.emote ? `- *${m.as?.name || 'Someone'} ${flat(m.text)}*` : `- **${m.as?.name || 'Someone'}:** ${flat(m.text)}`);
+    const flat = (t, m) => m?.sticker ? `*(${String(m.sticker)} sticker)*` : String(t || '').replace(/\s*\n\s*/g, ' ');
+    const lines = scene.slice(0, MAX_SCENE).map(m => m.as?.kind === 'narrator' ? `- *${flat(m.text, m)}*`
+      : m.emote ? `- *${m.as?.name || 'Someone'} ${flat(m.text)}*` : `- **${m.as?.name || 'Someone'}:** ${flat(m.text, m)}`);
     if (scene.length > MAX_SCENE) lines.push(`- …and ${scene.length - MAX_SCENE} more (Chat)`);
     section('Scene', lines);
   }

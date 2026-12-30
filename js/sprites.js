@@ -10,6 +10,11 @@
 //   once per device and works offline after that. A new fingerprint (the art changed) replaces it.
 // - Otherwise: assets/sprites/ beside the app. That folder is on the GM's PC only (.gitignore), so
 //   on the published site without a bucket every Pokemon shows its initial.
+//
+// Uploaded sprites (a trainer's): the record holds sprite { path, v } for a file in the bucket
+// (trainers/<campaign>/<trainer>/sprite.webp), kept in Cache Storage like the others, or, in
+// this-browser-only mode, sprite { data, v } with the image itself. checkSprite() holds them to the
+// Pokemon sprites' format: WebP, 256 × 256 pixels.
 import { SPRITES } from './sprite-index.js';
 import { spritesFromBucket, spriteBlob } from './backend.js';
 import { esc } from './ui.js';
@@ -36,16 +41,24 @@ function spriteFile(species, gender) {
   return [g && `${c}-${g}`, c, `${c}-m`, `${c}-f`].find(k => k && SPRITES[k]) || '';
 }
 
+/** Whether a species has a sprite (of any gender). Chat stickers use it. */
+export const hasSprite = species => !!spriteFile(species, '');
+
 /**
  * The avatar square: <span class="mono {cls}">, holding the sprite or the initial.
  * gender ('Male', 'Female' or '') picks a species' male or female sprite. bg is the background
  * behind the initial (the type colour). A sprite has a plain light or dark square instead (app.css),
  * and one that fails to load shows the initial on bg.
  */
-export function avatar({ species, gender, label, bg, cls = '' }) {
+export function avatar({ species, gender, label, bg, cls = '', upload = null }) {
   const initial = esc(String(label || species || '?').charAt(0) || '?');
-  const f = spriteFile(species, gender);
   const style = `background:${bg}`;
+  const up = uploaded(upload);
+  if (up) {
+    const box = `<span class="mono has-sprite ${cls}" data-bg="${esc(bg)}" data-initial="${initial}">`;
+    return up.data ? `${box}<img src="${up.data}" alt="" decoding="async"></span>` : `${box}<img data-upload="${esc(up.path)}" data-v="${esc(up.v)}" alt="" decoding="async"></span>`;
+  }
+  const f = spriteFile(species, gender);
   if (!f) return `<span class="mono ${cls}" style="${style}">${initial}</span>`;
   const box = `<span class="mono has-sprite ${cls}" data-bg="${esc(bg)}" data-initial="${initial}">`;
   if (!spritesFromBucket) {
@@ -54,6 +67,41 @@ export function avatar({ species, gender, label, bg, cls = '' }) {
   // No src yet: the watcher below fills it in once the image is loaded from the bucket.
   return `${box}<img data-sprite="${f}" alt="" decoding="async"></span>`;
 }
+
+// ---------------------------------------------------------------- uploaded sprites
+export const UPLOAD_SIZE = 256, UPLOAD_MAX_KB = 100;
+export const UPLOAD_RULE = `a WebP image, ${UPLOAD_SIZE} × ${UPLOAD_SIZE} pixels (the size of the Pokemon sprites), at most ${UPLOAD_MAX_KB} KB`;
+const UPLOAD_PATH = /^trainers\/[A-Za-z0-9_-]{1,64}\/[A-Za-z0-9_-]{1,64}\/sprite\.webp$/;
+const UPLOAD_DATA = /^data:image\/webp;base64,[A-Za-z0-9+/=]+$/;
+/** A record's sprite, if it's one this app made: a bucket path, or (this browser only) the image. */
+function uploaded(s) {
+  if (!s || typeof s !== 'object') return null;
+  if (typeof s.data === 'string' && UPLOAD_DATA.test(s.data) && s.data.length < UPLOAD_MAX_KB * 1400) return { data: s.data };
+  if (typeof s.path === 'string' && UPLOAD_PATH.test(s.path) && spritesFromBucket) return { path: s.path, v: String(s.v || '').replace(/[^a-z0-9]/gi, '').slice(0, 20) };
+  return null;
+}
+/** Where a trainer's sprite goes in the bucket. */
+export const trainerSpritePath = (campaignId, trainerId) => `trainers/${campaignId}/${trainerId}/sprite.webp`;
+/**
+ * Checks a picked file is a sprite like the Pokemon ones: WebP (by its bytes, not only its name),
+ * exactly 256 × 256 pixels, and at most 100 KB. Resolves to { ok, error }.
+ */
+export async function checkSprite(file) {
+  const no = error => ({ ok: false, error });
+  if (!file) return no('Pick a file first.');
+  if (!/\.webp$/i.test(file.name || '') && file.type !== 'image/webp') return no(`That isn't a WebP file. A sprite must be ${UPLOAD_RULE}.`);
+  if (file.size > UPLOAD_MAX_KB * 1024) return no(`That's ${Math.round(file.size / 1024)} KB. A sprite must be at most ${UPLOAD_MAX_KB} KB.`);
+  const head = new Uint8Array(await file.slice(0, 12).arrayBuffer());
+  const tag = String.fromCharCode(...head);
+  if (tag.slice(0, 4) !== 'RIFF' || tag.slice(8, 12) !== 'WEBP') return no(`That file isn't really a WebP image. A sprite must be ${UPLOAD_RULE}.`);
+  let size;
+  try { const bmp = await createImageBitmap(file); size = [bmp.width, bmp.height]; bmp.close?.(); }
+  catch { return no("That WebP image can't be opened. It may be damaged."); }
+  if (size[0] !== UPLOAD_SIZE || size[1] !== UPLOAD_SIZE) return no(`That image is ${size[0]} × ${size[1]} pixels. A sprite must be exactly ${UPLOAD_SIZE} × ${UPLOAD_SIZE}, like the Pokemon sprites.`);
+  return { ok: true };
+}
+/** The file as a data: address, for this-browser-only mode. */
+export const asDataUrl = file => new Promise((resolve, reject) => { const r = new FileReader(); r.onload = () => resolve(r.result); r.onerror = reject; r.readAsDataURL(file); });
 
 // A sprite that can't load (offline before it was ever seen, deleted, or not signed in) falls back
 // to the initial.
@@ -108,16 +156,37 @@ function spriteObjectUrl(f) {
   return loaded.get(f);
 }
 
+/** An uploaded sprite, kept in Cache Storage under its path and version like the others. */
+function uploadObjectUrl(path, v) {
+  const id = `${path}@${v}`;
+  if (!loaded.has(id)) {
+    loaded.set(id, (async () => {
+      const k = new URL(`sprite-cache/${path}?v=${v}`, location.href).href;
+      const cache = 'caches' in self ? await caches.open(CACHE).catch(() => null) : null;
+      const hit = await cache?.match(k).catch(() => null);
+      if (hit) return URL.createObjectURL(await hit.blob());
+      const blob = await spriteBlob(path);
+      try {
+        await cache?.put(k, new Response(blob, { headers: { 'Content-Type': 'image/webp' } }));
+        for (const old of await cache?.keys() || []) if (old.url !== k && new URL(old.url).pathname === new URL(k).pathname) await cache.delete(old);
+      } catch { /* only costs a download next time */ }
+      return URL.createObjectURL(blob);
+    })().catch(err => { loaded.delete(id); throw err; }));
+  }
+  return loaded.get(id);
+}
+
 function fill(img) {
-  const f = img.dataset.sprite;
-  if (!f || img.dataset.filling) return;
+  if (img.dataset.filling) return;
+  const f = img.dataset.sprite, up = img.dataset.upload;
+  if (!f && !up) return;
   img.dataset.filling = '1';
-  spriteObjectUrl(f).then(url => { img.src = url; }, err => { console.warn('sprite', f, err?.code || err); toInitial(img); });
+  (f ? spriteObjectUrl(f) : uploadObjectUrl(up, img.dataset.v || '')).then(url => { img.src = url; }, err => { console.warn('sprite', f || up, err?.code || err); toInitial(img); });
 }
 
 function fillAll(root) {
-  if (root.matches?.('img[data-sprite]')) fill(root);
-  root.querySelectorAll?.('img[data-sprite]').forEach(fill);
+  if (root.matches?.('img[data-sprite], img[data-upload]')) fill(root);
+  root.querySelectorAll?.('img[data-sprite], img[data-upload]').forEach(fill);
 }
 
 // Views put avatars on the page as HTML text, so this watches the page for new ones.

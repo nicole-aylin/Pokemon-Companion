@@ -124,3 +124,27 @@ export function weatherPaths(key, colour = 'currentColor') {
   return `<path d="${d}" fill="none" stroke="${colour}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>${fd ? `<path d="${fd}" fill="${colour}"/>` : ''}`;
 }
 export const weatherSvg = (key, size = 22) => `<svg class="wx" width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true">${weatherPaths(key)}</svg>`;
+
+// Small line icons on a 24 box, drawn in the text colour: buttons and labels
+const UI_ICONS = {
+  pencil: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/>',
+  box: '<path d="M3 7.5 12 3l9 4.5v9L12 21l-9-4.5z"/><path d="M3 7.5 12 12l9-4.5M12 12v9"/>',
+  sword: '<path d="M14.5 3.5H20.5V9.5L10 20l-6-6z"/><path d="M6.5 13.5l4 4M3.5 20.5l3-3"/>',
+  hourglass: '<path d="M6 3h12M6 21h12"/><path d="M7 3c0 5 10 5 10 9s-10 4-10 9M17 3c0 5-10 5-10 9s10 4 10 9"/>',
+  heart: '<path d="M12 20s-7.5-4.6-7.5-10.2A4.2 4.2 0 0 1 12 7.2a4.2 4.2 0 0 1 7.5 2.6C19.5 15.4 12 20 12 20z"/>',
+};
+export const uiIcon = (name, size = 16) => `<svg class="ui-icon" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${UI_ICONS[name] || ''}</svg>`;
+
+// Move categories, coloured as in the games: Physical a burst, Special rings, Status a half-filled circle
+const CATEGORY = {
+  physical: ['Physical', '#e0582b', '<path fill="#e0582b" d="M12 1.5l2.4 5.6 5.9-1.7-2.9 5.4 5 3.4-6 .9.4 6.1L12 17l-4.8 3.7.4-6.1-6-.9 5-3.4-2.9-5.4 5.9 1.7z"/>'],
+  special: ['Special', '#4a74d0', '<circle cx="12" cy="12" r="9.5" fill="none" stroke="#4a74d0" stroke-width="2.2"/><circle cx="12" cy="12" r="5" fill="none" stroke="#4a74d0" stroke-width="2.2"/><circle cx="12" cy="12" r="1.6" fill="#4a74d0"/>'],
+  status: ['Status', '#8a8f99', '<circle cx="12" cy="12" r="9.5" fill="none" stroke="#8a8f99" stroke-width="2.2"/><path fill="#8a8f99" d="M12 2.5a9.5 9.5 0 0 0 0 19 4.75 4.75 0 0 0 0-9.5 4.75 4.75 0 0 1 0-9.5z"/>'],
+};
+/** A move category as a coloured icon, its name on hover; '' for an unknown category. */
+export function categoryIcon(cat, size = 14) {
+  const k = /phys/i.test(cat) ? 'physical' : /spec/i.test(cat) ? 'special' : /status/i.test(cat) ? 'status' : '';
+  if (!k) return '';
+  const [name, , paths] = CATEGORY[k];
+  return `<svg class="cat-icon" width="${size}" height="${size}" viewBox="0 0 24 24" role="img" aria-label="${name}"><title>${name}</title>${paths}</svg>`;
+}

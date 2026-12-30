@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Story tests</title>
+<style>body{font:14px system-ui;padding:1rem} .ok{color:#2f7a3d} .bad{color:#a3302a;font-weight:700}</style></head>
+<body><h1>Story tests</h1><p>Threads, NPC attitudes and faction countdowns (Rules/09).</p><ol id="out"></ol><p id="sum"></p>
+<script type="module">
+import * as S from '../js/story.js';
+const out = document.getElementById('out');
+let pass = 0, fail = 0;
+const t = async (name, fn) => { try { await fn(); pass++; out.insertAdjacentHTML('beforeend', `<li class="ok">${name}</li>`); }
+  catch (e) { fail++; out.insertAdjacentHTML('beforeend', `<li class="bad">${name}: ${e.message}</li>`); } };
+const eq = (a, b, m = '') => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${m} expected ${JSON.stringify(b)}, got ${JSON.stringify(a)}`); };
+/** A random source that rolls these faces on a die of this many sides. */
+const faces = (sides, ...fs) => () => (fs.shift() - 1) / sides + 0.001;
+
+function fakeCamp(records = {}, { owner = true } = {}) {
+  const store = {};
+  const coll = k => (store[k] ||= new Map());
+  for (const [k, list] of Object.entries(records)) for (const r of list) coll(k).set(r.id, structuredClone(r));
+  const camp = {
+    store, rolls: [], isOwner: owner,
+    me: { email: 'gm@x' },
+    today: () => '2026-12-31',
+    get: (k, id) => coll(k).get(id),
+    all: k => [...coll(k).values()],
+    put: async (k, rec) => { coll(k).set(rec.id, structuredClone(rec)); },
+    addRoll: async r => { camp.rolls.push(r); },
+  };
+  return camp;
+}
+const cd = (extra = {}) => ({ id: 'cd1', name: 'Plan', die: 20, startDie: 20, scale: 'daily', status: 'active', steps: { 20: 'They gather.' }, links: [], log: [], rolls: 0, successes: 0, ...extra });
+
+await t('thread kinds and statuses, with fallbacks', () => {
+  eq(S.threadKind('villain'), "Villain team's plan"); eq(S.threadKind('nonsense'), 'Other');
+  eq(S.threadStatus('paused'), 'On hold'); eq(S.threadStatus(undefined), 'Open');
+  eq(S.isOpen({}), true); eq(S.isOpen({ status: 'done' }), false);
+  const camp = fakeCamp();
+  eq([S.blankThread(camp).created, S.blankThread(camp, { kind: 'lead' }).kind], ['2026-12-31', 'lead']);
+});
+
+await t('NPC reactions and their badge tones', () => {
+  eq([0, 1, 5, 10, 11].map(S.reactionName), ['Not met', 'Severely hostile', 'Neutral', 'Offers help', 'Not met']);
+  eq([0, 1, 3, 4, 5, 6, 9, 10].map(S.reactionTone), ['muted', 'unsafe', 'unsafe', 'muted', 'muted', 'safe', 'warn', 'safe']);
+});
+
+await t('changing an attitude logs it and leaves the original alone', () => {
+  const camp = fakeCamp();
+  const npc = { name: 'Oak', attitudes: { t1: 5 }, log: [] };
+  const n = S.setAttitude(camp, npc, 't1', 7, 'helped');
+  eq(n.attitudes, { t1: 7 });
+  eq([n.log[0].from, n.log[0].to, n.log[0].reason, n.log[0].gameDate], [5, 7, 'helped', '2026-12-31']);
+  eq(npc.attitudes, { t1: 5 }, 'not changed in place');
+  eq(S.setAttitude(camp, n, 't1', 0).attitudes, {}, 'clearing it');
+});
+
+await t('players see shared records; the owner also sees hidden ones', () => {
+  const recs = { countdowns: [cd()], gm_countdowns: [cd({ id: 'cd2', name: 'Secret' })] };
+  eq(S.listOf(fakeCamp(recs, { owner: false }), 'countdowns').map(c => c.id), ['cd1']);
+  const mine = S.listOf(fakeCamp(recs), 'countdowns');
+  eq(mine.map(c => [c.id, c._hidden, c._coll]), [['cd1', false, 'countdowns'], ['cd2', true, 'gm_countdowns']]);
+  eq(S.find(fakeCamp(recs), 'countdowns', 'cd2').hidden, true);
+  eq(S.find(fakeCamp(recs), 'countdowns', 'none'), null);
+  eq(Object.keys(S.saveable(mine[1])).includes('_hidden'), false);
+});
+
+await t('Faction Dice step d20 → d12 → d10 → d8 → d6 → d4', () => {
+  eq([20, 12, 10, 8, 6, 4].map(S.smaller), [12, 10, 8, 6, 4, 4]);
+  eq([4, 6, 8, 10, 12, 20].map(S.larger), [6, 8, 10, 12, 20, 20]);
+});
+
+await t('🏠 reading a roll: natural max progresses, natural 1 sets back, a d4 progression is success', () => {
+  eq(S.readRoll(20, 20).result, 'progression');
+  eq(S.readRoll(8, 1).result, 'setback');
+  eq(S.readRoll(8, 5).result, 'none');
+  eq(S.readRoll(4, 4).result, 'success');
+  eq(S.rollFaction(cd({ die: 12 }), faces(12, 12)).result, 'progression');
+});
+
+await t('applying outcomes to a countdown', () => {
+  const a = cd({ mod: 2 });
+  eq(S.applyOutcome(a, 'progression'), { from: 20, to: 12, outcome: 'progression', text: 'They gather.' });
+  eq([a.die, 'mod' in a], [12, false], 'old modifiers are dropped');
+  eq(S.applyOutcome(a, 'setback').to, 20);
+  const b = cd({ die: 4, success: 'They win.' });
+  eq(S.applyOutcome(b, 'progression'), { from: 4, to: 4, outcome: 'success', text: 'They win.' });
+  eq([b.status, b.successes], ['done', 1]);
+  const c = cd({ die: 4, resetTo: 12 });
+  S.applyOutcome(c, 'success');
+  eq([c.status, c.die], ['active', 12], 'starts again');
+});
+
+await t('time scales: how many rolls each day owes', () => {
+  // 27 Dec 2026 is a Sunday, 30 Dec a Wednesday
+  eq(['hourly', 'twice', 'daily', 'nonsense'].map(s => S.rollsFor(s, '2026-12-28')), [0, 2, 1, 1]);
+  eq(['2026-12-27', '2026-12-28', '2026-12-30'].map(d => S.rollsFor('weekly', d)), [1, 0, 0]);
+  eq(['2026-12-27', '2026-12-28', '2026-12-30'].map(d => S.rollsFor('semiweekly', d)), [1, 0, 1]);
+  const sundays = ['2026-12-27', '2027-01-03', '2027-01-10', '2027-01-17'].map(d => S.rollsFor('biweekly', d));
+  eq(sundays[0] + sundays[1], 1, 'every other Sunday'); eq(sundays[0], sundays[2]); eq(sundays[1], sundays[3]);
+});
+
+await t('due rolls: one per owed roll since the last rolled day, capped', () => {
+  eq(S.dueRolls(cd({ rolledThrough: '2026-12-27' }), '2026-12-30'), ['2026-12-28', '2026-12-29', '2026-12-30']);
+  eq(S.dueRolls(cd({ scale: 'twice', rolledThrough: '2026-12-29' }), '2026-12-30'), ['2026-12-30', '2026-12-30']);
+  eq(S.dueRolls(cd({ rolledThrough: '2026-12-30' }), '2026-12-30'), []);
+  eq(S.dueRolls(cd({ status: 'done', rolledThrough: '2026-12-01' }), '2026-12-30'), []);
+  eq(S.dueRolls(cd({ rolledThrough: '2020-01-01' }), '2026-12-30').length, S.MAX_CATCHUP);
+});
+
+await t('advancing rolls the die, logs a shared roll, and saves', async () => {
+  const camp = fakeCamp({ countdowns: [cd()] });
+  const rep = await S.advance(camp, 'cd1', { rng: faces(20, 20), days: ['2026-12-31'] });
+  const saved = camp.get('countdowns', 'cd1');
+  eq([saved.die, saved.rolls, saved.rolledThrough, saved.log.length], [12, 1, '2026-12-31', 1]);
+  eq(camp.rolls.map(r => [r.expr, r.why]), [['d20', 'Faction die: Plan (Progression)']]);
+  eq(S.reportLine(rep[0]), 'Plan: rolled 20: Progression. d20 → d12. They gather.');
+});
+
+await t('a hidden countdown rolls without a shared roll; "no change" is not reported', async () => {
+  const camp = fakeCamp({ gm_countdowns: [cd()] });
+  const rep = await S.advance(camp, 'cd1', { rng: faces(20, 7) });
+  eq([rep, camp.rolls], [[], []]);
+  eq(camp.get('gm_countdowns', 'cd1').rolls, 1);
+});
+
+await t('links move other countdowns; a success starts the next act', async () => {
+  const camp = fakeCamp({ countdowns: [
+    cd({ die: 4, success: 'Done.', next: 'cd3', links: [{ on: 'success', target: 'cd2', effect: 'setback' }] }),
+    cd({ id: 'cd2', name: 'Rivals', die: 8 }),
+    cd({ id: 'cd3', name: 'Act two', status: 'waiting', startDie: 10, die: 20 }),
+  ] });
+  const rep = await S.advance(camp, 'cd1', { force: 'progression' });
+  eq(camp.get('countdowns', 'cd1').status, 'done');
+  eq(camp.get('countdowns', 'cd2').die, 10, 'set back');
+  eq([camp.get('countdowns', 'cd3').status, camp.get('countdowns', 'cd3').die], ['active', 10]);
+  eq(rep.map(S.reportLine), ['Plan: Success. Done.', 'Act two: started.', 'Rivals: Setback. d8 → d10. (Because Plan had a success)']);
+});
+
+await t('rolling due countdowns: the owner only', async () => {
+  const recs = { countdowns: [cd({ rolledThrough: '2026-12-29' }), cd({ id: 'cd2', scale: 'weekly', rolledThrough: '2026-12-29' })] };
+  eq(await S.rollDue(fakeCamp(recs, { owner: false }), '2026-12-31'), []);
+  const camp = fakeCamp(recs);
+  eq(S.owed(camp, '2026-12-31').map(x => [x.cd.id, x.days.length]), [['cd1', 2]]);
+  await S.rollDue(camp, '2026-12-31');
+  eq(camp.get('countdowns', 'cd1').rolls, 2);
+  eq(camp.get('countdowns', 'cd2').rolledThrough, '2026-12-31', 'nothing owed, but caught up');
+});
+
+await t('the villain queue: players queue, the owner rolls each villain countdown once per request', async () => {
+  const camp = fakeCamp({
+    npcs: [{ id: 'f1', kind: 'faction', name: 'Team Gloom', villain: true }, { id: 'f2', kind: 'faction', name: 'Guild' }],
+    countdowns: [cd({ factionId: 'f1' }), cd({ id: 'cd2', factionId: 'f2' })],
+  });
+  await S.queueVillainMove(camp, 'oracle 18');
+  await S.queueVillainMove(camp, 'oracle 18 again');
+  eq(camp.get('meta', S.QUEUE).requests.length, 2);
+  eq(S.villainCountdowns(camp).map(c => c.id), ['cd1']);
+  await S.runVillainQueue(camp);
+  eq([camp.get('countdowns', 'cd1').rolls, camp.get('countdowns', 'cd2').rolls], [2, 0]);
+  eq(camp.get('meta', S.QUEUE).requests, []);
+});
+
+document.getElementById('sum').textContent = `${pass} passed, ${fail} failed`;
+</script></body></html>

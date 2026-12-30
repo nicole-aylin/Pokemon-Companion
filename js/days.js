@@ -9,7 +9,7 @@
 //   Rules/08  day types, Training Day (1 EXP, x2 below Trainer Level), trainer battles, Travel,
 //             Care (7-day rule), Tracking, Fishing, Fossil Hunting, Crafting, Nights and Fatigue
 //   Rules/12  Food (rations by size), Swarms (weekly 1d4)
-//   Rules/13  Asleep and Frozen last until rest
+//   Rules/13  rest can't cure Asleep, Burned, Frozen, Paralyzed or Poisoned
 //   CLAUDE.md Training Days give 1 Companion Point to up to TL Pokemon
 //
 // Records:
@@ -243,20 +243,26 @@ export function planRations(need, first, own, stash, ownHolder, isFood = isFoodI
 }
 
 // ------------------------------------------------------------------ rest (Rules/06, 13)
-export const UNTIL_REST = ['Asleep', 'Frozen'];   // 🏠 Rules/13: these last until the Pokemon rests
+// 🏠 Rules/13: rest can't remove these; an item, move, ability, fainting or a Pokemon Center cures them
+export const REST_KEEPS = ['Asleep', 'Burned', 'Frozen', 'Paralyzed', 'Poisoned', 'Poisoned (Badly)'];
 /**
  * A creature after resting for `hours`: 1 Health an hour (a fainted one only every 2 hours), and
- * one status condition removed an hour. Asleep and Frozen end on any rest. At a Pokemon Center,
- * everything is healed. Returns { health, status }.
+ * one status condition removed an hour, but never one of REST_KEEPS. Each hour also restores
+ * all spent PP of one move, the most spent first (Rules/06). At a Pokemon Center, everything is
+ * healed. Returns { health, status, ppUsed }.
  */
-export function rested({ health, max, status = [] }, hours, center = false) {
-  if (center) return { health: max, status: [] };
+export function rested({ health, max, status = [], ppUsed = {} }, hours, center = false) {
+  if (center) return { health: max, status: [], ppUsed: {} };
+  const spent = Object.entries(ppUsed || {}).filter(([, n]) => +n > 0).sort((a, b) => b[1] - a[1]);
+  const pp = Object.fromEntries(spent.slice(Math.max(0, Math.floor(+hours || 0))));
   const h = Math.max(0, +hours || 0);
   let hp = health ?? max;
   hp = Math.min(max, hp + (hp <= 0 ? Math.floor(h / 2) : h));
-  let st = status.filter(s => !UNTIL_REST.includes(s));
+  const keep = status.filter(s => REST_KEEPS.includes(s));
+  let st = status.filter(s => !REST_KEEPS.includes(s));
   if (h > 0) st = st.slice(Math.min(st.length, h));
-  return { health: hp, status: st };
+  st = [...keep, ...st];
+  return { health: hp, status: st, ppUsed: pp };
 }
 
 // ------------------------------------------------------------------ day-end message (Discord)

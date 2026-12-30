@@ -12,21 +12,27 @@
 //             the Training Limit, Crowd Cheers, Earning Funds
 //   Rules/13  status conditions and how long they last (🏠 Asleep and Frozen: a cumulative 20% a round)
 //   Rules/14  weather, terrain and obscurement
+//   Rules/03  movement speed (the Speed die's Movement Bonus + Rank, moved by Speed stages); 🏠 Rules/07 a trainer moves
+//             their Physique die in squares
 //
 // Records:
 //   battles/{id}  { title, gameDate, encounterId, status 'active'|'done', round, phase, turn (cid),
 //                   acted [cid], weather { key, rounds, from 'day'|'move' }, dayWeather, terrain
-//                   { key, rounds }, obscure ''|'Light'|'Heavy'|'Full', crowd { on, points {tid: n} },
+//                   { key, rounds }, crowd { on, points {tid: n} },
 //                   teraBy [trainer cid], combatants [combatant], log [{ round, text }], result, by, at }
 //   a combatant   { cid, side 'party'|'enemy', kind 'trainer'|'pokemon'|'wild'|'foe', ref (the sheet:
 //                   { coll, id } or { enc, wid } for a wild Pokemon), trainerCid (a Pokemon's trainer),
 //                   name, species, types, teraType, rank, level, dice { hp, atk, def, spa, spd, spe },
 //                   phy, athletics, ability, heldItem, moves, maxHealth, health, deathAt, status [],
 //                   timers { condition: n }, stages { hp, atk, def, spa, spd, spe }, init, tie, inBattle,
-//                   joinNext, used (has been in this battle), priority, tera, dodge, dirty }
+//                   joinNext, used (has been in this battle), priority, tera, dodge, dirty,
+//                   pos { x, y } (its square on the battle map), moved (squares moved this turn),
+//                   sprint (Sprinted this turn) }
+//   battles/{id}.map  { w, h, theme, seed, terrain } the battle map, when it has one (battlemap.js)
 //   A combatant's Health and status live on the battle while it runs, and go back to its sheet as
 //   they change, wherever this person can change that sheet (dirty marks the ones still to write).
 import * as C from './characters.js';
+import { BLOCKS, distances, lineDist } from './battlemap.js';
 import * as D from './days.js';
 
 // ------------------------------------------------------------------ types
@@ -107,6 +113,7 @@ export function fromPokemon(p, trainerCid = null, side = 'party') {
     rank: +p.rank || 1, dice: C.pokemonDice(p), ability: p.ability || '', heldItem: p.heldItem || '',
     moves: (p.moves || []).filter(Boolean), maxHealth: max, health: p.health ?? max, deathAt: C.pokemonDeathAt(p),
     status: [...(p.status || [])], timers: {}, stages: emptyStages(), init: null, tie: 0, inBattle: false, used: false,
+    ppUsed: { ...(p.ppUsed || {}) },
   };
 }
 
@@ -119,6 +126,7 @@ export function fromWild(w, encId) {
     rank: +w.rank || 1, dice: C.pokemonDice(w), ability: w.ability || '', heldItem: w.heldItem || '',
     moves: (w.moves || []).filter(Boolean), maxHealth: max, health: w.health ?? max, deathAt: C.pokemonDeathAt(w),
     status: [...(w.status || [])], timers: {}, stages: emptyStages(), init: null, tie: 0, inBattle: true, used: true, boss: !!w.boss,
+    ppUsed: { ...(w.ppUsed || {}) },
   };
 }
 
@@ -193,7 +201,6 @@ export function cannotGain(c, status, battle = {}) {
   const types = defTypes(c);
   const t = (IMMUNE_TYPES[status] || []).find(x => types.includes(x));
   if (t && isPokemon(c)) return `${t}-type Pokemon can't be ${status}.`;
-  if (c.kind === 'trainer' && (c.status || []).length >= C.TRAINER_STATUS_MAX) return `A trainer has at most ${C.TRAINER_STATUS_MAX} conditions (Rules/13 ⚠️).`;
   const terrain = battle.terrain?.key;
   if (terrain === 'Misty Terrain' && MISTY.includes(status)) return 'Misty Terrain stops it.';
   if (terrain === 'Electric Terrain' && status === 'Asleep') return 'Electric Terrain stops sleep.';
@@ -339,10 +346,69 @@ export function fleeTarget(b, c) {
   return foes.length ? Math.max(...foes.map(x => C.dieMax(x.dice?.spe) + (+x.rank || 0))) : null;
 }
 
+// ------------------------------------------------------------------ the battle map
+export const MAP_MIN = 5, MAP_MAX = 30, MAP_SIZE = 12;
+/** Can't use its movement speed at all (Rules/13). */
+export const NO_MOVING = ['Asleep', 'Frozen', 'Flinched'];
+/** The Movement Bonus of a Speed die (Rules/03): its size in the dice ladder, 🏠 counting on past d12
+ *  (d4 1, d6 2 … d12 5, d14 6, d16 7, d18 8, d20 9). */
+export const MOVE_BONUS = { 4: 1, 6: 2, 8: 3, 10: 4, 12: 5, 14: 6, 16: 7, 18: 8, 20: 9 };
+/**
+ * Squares it can move on its turn: a Pokemon's movement speed (its Speed die's Movement Bonus + Rank
+ * + Speed stage, Rules/03), or a trainer's Physique die (🏠 Rules/07). Paralyzed halves it, rounding down; Asleep,
+ * Frozen, Flinched and fainting stop it (Rules/13). A Sprint moves it again.
+ */
+export function moveSpeed(c) {
+  if (!c || fainted(c) || (c.status || []).some(s => NO_MOVING.includes(s))) return 0;
+  let n = c.kind === 'trainer' ? C.dieMax(c.phy) : (MOVE_BONUS[C.dieMax(c.dice?.spe)] || 0) + (+c.rank || 0) + (+c.stages?.spe || 0);
+  if ((c.status || []).includes('Paralyzed')) n = Math.floor(n / 2);
+  return Math.max(0, n) * (c.sprint ? 2 : 1);
+}
+/** Squares left this turn. */
+export const moveLeft = c => Math.max(0, moveSpeed(c) - (+c.moved || 0));
+/** 🏠 Squares in a straight line, diagonals alternating 1, 2, 1, 2 (battlemap.js). */
+export const gridDist = lineDist;
+/** The cost from `from` to each square for a mover { swim, climb, fly } (index y * w + x; Infinity:
+ *  no way there). See battlemap.js for terrain and diagonals. */
+export const stepsFrom = (b, from, mv = {}) => distances(b.map.w, b.map.h, b.map.terrain || '', from, mv);
+/** On the map: in battle (or a trainer who hasn't fled), with a square. */
+export const onMap = c => !!c.pos && !c.fled && (c.inBattle || c.kind === 'trainer');
+export const occupant = (b, x, y) => (b.combatants || []).find(c => onMap(c) && c.pos.x === x && c.pos.y === y);
+/** Trees or rock on the square: nobody stands there (battlemap.js). */
+export const blockedAt = (b, x, y) => BLOCKS.has(b.map?.terrain?.[y * b.map.w + x]);
+/** A free square for c near its side's edge (party on the left, enemy on the right), nearest the
+ *  middle row: a trainer on the edge, a Pokemon one square in front. */
+export function freeSquare(b, c) {
+  const { w, h } = b.map;
+  let cols = c.side === 'enemy' ? [...Array(w).keys()].reverse() : [...Array(w).keys()];
+  if (c.kind !== 'trainer' && w > 1) cols = [...cols.slice(1), cols[0]];
+  const mid = Math.floor((h - 1) / 2);
+  const rows = [...Array(h).keys()].sort((p, q) => Math.abs(p - mid) - Math.abs(q - mid) || p - q);
+  for (const x of cols) for (const y of rows) if (!occupant(b, x, y) && !blockedAt(b, x, y)) return { x, y };
+  return null;
+}
+/** Puts everyone in battle who has no square near their side's edge, trainers behind their Pokemon. */
+export function placeAll(b) {
+  const want = (b.combatants || []).filter(c => !c.pos && !c.fled && (c.inBattle || c.kind === 'trainer'));
+  const placed = [];
+  for (const c of want) {
+    const sq = freeSquare(b, c);
+    if (sq) { c.pos = sq; placed.push(c); }
+  }
+  return placed;
+}
+/** Keeps squares inside the map and out of trees and rock, moving anyone pushed off to a free square. */
+export function fitMap(b) {
+  for (const c of b.combatants || []) if (c.pos && (c.pos.x >= b.map.w || c.pos.y >= b.map.h || blockedAt(b, c.pos.x, c.pos.y))) delete c.pos;
+  return placeAll(b);
+}
+
 // ------------------------------------------------------------------ weather and terrain (Rules/14)
 export const BATTLE_WEATHER = ['Harsh Sunlight', 'Rain', 'Sandstorm', 'Hail', 'Strong Winds', 'Extremely Harsh Sunlight', 'Heavy Rain'];
 export const TERRAINS = ['Electric Terrain', 'Grassy Terrain', 'Misty Terrain', 'Psychic Terrain'];
 export const OBSCURE = { '': 0, Light: 1, Heavy: 3, Full: 5 };
+/** The Obscurement a creature is in: each creature's own (Rules/14). Older battles kept one for the whole field. */
+export const obscureOf = (c, battle = {}) => c?.obscure ?? battle.obscure ?? '';
 
 /** Ticks a move's weather or terrain down at the end of the round. Returns the lines to log. */
 export function tickField(battle) {
@@ -368,11 +434,17 @@ export function moveInfo(name, row) {
   return {
     name, type: row.Type || '', category: /physical/i.test(row.Category) ? 'Physical' : /special/i.test(row.Category) ? 'Special' : 'Status',
     priority: /^(yes|conditional)/i.test(row.Priority || ''), autoHit: /^yes/i.test(row['Auto Hit'] || ''),
-    base: Number.isFinite(base) ? base : 0, target: row['Target Type'] || '', text: row['Desc. / Effects'] || '',
+    base: Number.isFinite(base) ? base : 0, target: row['Target Type'] || '', text: row['Desc. / Effects'] || '', pp: row.PP || '',
   };
 }
 const STATS_FOR = { Physical: ['atk', 'def'], Special: ['spa', 'spd'], Status: ['hp', 'hp'] };
 export const rollStats = m => STATS_FOR[m.category] || STATS_FOR.Status;
+/** A move's PP: { max, left }, or null when the move lists no PP. Using a move spends 1 (Rules/03). */
+export function ppOf(c, mv) {
+  const max = parseInt(mv?.pp, 10);
+  if (!Number.isFinite(max) || max <= 0) return null;
+  return { max, left: Math.max(0, max - (+c?.ppUsed?.[mv.name] || 0)) };
+}
 export const hasMay = m => /\bmay\b/i.test(m.text || '');
 export const hasRecoil = m => /recoil/i.test(m.text || '');
 export const recoilOf = dealt => Math.ceil((+dealt || 0) / 3);
@@ -386,8 +458,9 @@ export function noRollReason(m, battle = {}) {
   return '';
 }
 /** Why a move fails outright, or '' (Heavy Rain and Extremely Harsh Sunlight). */
-export function failsReason(m, battle = {}) {
+export function failsReason(m, battle = {}, a = null) {
   const w = battle.weather?.key || '';
+  if (a && m.autoHit && obscureOf(a, battle) === 'Full') return 'Moves that hit without fail can\'t be used in Full Obscurement (Rules/14)';
   if (w === 'Heavy Rain' && m.type === 'Fire' && m.category !== 'Status') return 'Fire moves fail in Heavy Rain';
   if (w === 'Extremely Harsh Sunlight' && m.type === 'Water' && m.category !== 'Status') return 'Water moves fail in Extremely Harsh Sunlight';
   return '';
@@ -429,8 +502,8 @@ export function attackExprs(a, t, m, battle = {}, opts = {}) {
   if (as) { aFlat += as; why.push(`stage ${as > 0 ? '+' : ''}${as}`); }
   if (ds) { dFlat += ds; defWhy.push(`stage ${ds > 0 ? '+' : ''}${ds}`); }
   const blind = (a.status || []).includes('Blinded');
-  const ob = blind ? 3 : OBSCURE[battle.obscure || ''] || 0;
-  if (ob) { aFlat -= ob; why.push(blind ? 'Blinded: −3' : `${battle.obscure} Obscurement: −${ob}`); }
+  const obk = obscureOf(a, battle), ob = blind ? 3 : OBSCURE[obk] || 0;
+  if (ob) { aFlat -= ob; why.push(blind ? 'Blinded: −3' : `${obk} Obscurement: −${ob}`); }
   if (/^(Thunder|Hurricane)$/i.test(m.name) && /Harsh Sunlight/.test(battle.weather?.key || '')) { dis++; why.push('Disadvantage in Harsh Sunlight'); }
   if (+opts.overTL) { dis += +opts.overTL; why.push(`Disadvantage ×${opts.overTL}: past the Training Limit`); }
   if (+opts.defOverTL) { dDis += +opts.defOverTL; defWhy.push(`Disadvantage ×${opts.defOverTL}: past the Training Limit`); }

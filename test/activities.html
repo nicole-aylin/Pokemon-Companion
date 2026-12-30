@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Activity tests</title>
+<style>body{font:14px system-ui;padding:1rem} .ok{color:#2f7a3d} .bad{color:#a3302a;font-weight:700} .toast{display:none}</style></head>
+<body><h1>Activity tests</h1>
+<p>Records days against a fake campaign, and checks what is written to the Pokemon sheets and the ledger.</p>
+<ol id="out"></ol><p id="sum"></p>
+<script type="module">
+import * as A from '../js/activities.js';
+const out = document.getElementById('out');
+let pass = 0, fail = 0;
+const t = async (name, fn) => { try { await fn(); pass++; out.insertAdjacentHTML('beforeend', `<li class="ok">${name}</li>`); }
+  catch (e) { fail++; out.insertAdjacentHTML('beforeend', `<li class="bad">${name}: ${e.message}</li>`); } };
+const eq = (a, b, m = '') => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${m} expected ${JSON.stringify(b)}, got ${JSON.stringify(a)}`); };
+
+const trainer = { id: 't1', owner: 'me@x', name: 'Ash', level: 3 };
+function fakeCamp(pokemon = [], activities = []) {
+  const store = { pokemon: new Map(pokemon.map(p => [p.id, structuredClone(p)])), activities: new Map(activities.map(a => [a.id, a])), ledger: new Map() };
+  const camp = {
+    store, rolls: [], labels: [],
+    me: { email: 'me@x' },
+    today: () => '2026-12-31',
+    get: (k, id) => store[k].get(id),
+    all: k => [...store[k].values()],
+    put: async (k, rec, label) => { store[k].set(rec.id, structuredClone(rec)); if (label) camp.labels.push(label); },
+    addRoll: async r => { camp.rolls.push(r); },
+  };
+  return camp;
+}
+const pip = { id: 'p1', trainerId: 't1', species: 'Pikachu', nickname: 'Pip', rank: 2, exp: 5, growth: 'Standard', companion: { kind: 'friendship', points: 3 } };
+
+await t('a Training Day adds EXP and Friendship, and records before and after', async () => {
+  const camp = fakeCamp([pip]);
+  const act = await A.applyActivity(camp, { trainer, type: 'training', gains: [{ pid: 'p1', exp: 2, friendship: 1 }] });
+  const p = camp.get('pokemon', 'p1');
+  eq([p.exp, p.companion], [7, { kind: 'friendship', points: 4 }]);
+  eq([act.date, act.trainerId, act.owner, act.type, act.night, act.funds], ['2026-12-31', 't1', 'me@x', 'training', false, 0]);
+  eq(act.applied, [{ pid: 'p1', name: 'Pip', exp: 2, friendship: 1,
+    before: { exp: 5, companion: { kind: 'friendship', points: 3 }, careDays: [] },
+    after: { exp: 7, companion: { kind: 'friendship', points: 4 }, careDays: [] } }]);
+  eq(camp.get('activities', act.id).type, 'training', 'saved');
+  eq(camp.labels, ['Training Day: Pip +2 EXP', 'Ash: Training Day']);
+});
+
+await t('reaching the next Rank says so', async () => {
+  const camp = fakeCamp([pip]);
+  await A.applyActivity(camp, { trainer, type: 'training', gains: [{ pid: 'p1', exp: 16 }] });   // 21 EXP: Rank 3
+  eq(document.querySelector('.toast')?.textContent, 'Pip can Rank up now. Open its sheet on the Team screen.');
+});
+
+await t('a Care Day adds the date to the care days once, in order', async () => {
+  const camp = fakeCamp([{ ...pip, careDays: ['2026-12-31', '2026-12-01'] }]);
+  await A.applyActivity(camp, { date: '2026-12-31', trainer, type: 'care', gains: [{ pid: 'p1', exp: 0, friendship: 1, care: true }] });
+  eq(camp.get('pokemon', 'p1').careDays, ['2026-12-01', '2026-12-31']);
+  await A.applyActivity(camp, { date: '2026-12-20', trainer, type: 'care', gains: [{ pid: 'p1', exp: 0, care: true }] });
+  eq(camp.get('pokemon', 'p1').careDays, ['2026-12-01', '2026-12-20', '2026-12-31']);
+});
+
+await t('a released Pokemon is skipped', async () => {
+  const camp = fakeCamp([]);
+  const act = await A.applyActivity(camp, { trainer, type: 'travel', gains: [{ pid: 'gone', exp: 0.5 }] });
+  eq(act.applied, []);
+});
+
+await t('trainer battles earn (2d4 + level) × 200 into the ledger', async () => {
+  const camp = fakeCamp([pip]);
+  const act = await A.applyActivity(camp, { trainer, type: 'battle', funds: true, gains: [{ pid: 'p1', exp: 1, friendship: 1 }] });
+  const r = camp.rolls[0];
+  eq(r.expr, '2d4');
+  eq(act.funds, (r.result.total + 3) * 200);
+  const [entry] = camp.all('ledger');
+  eq([entry.id, entry.holder, entry.money, entry.reason, entry.gameDate], [act.ledgerId, 't1', act.funds, 'reward', '2026-12-31']);
+});
+
+await t('labels: Battle EXP, and the breeding Downtime Day', async () => {
+  const camp = fakeCamp([pip]);
+  await A.applyActivity(camp, { trainer, type: 'battle-exp', gains: [{ pid: 'p1', exp: 2 }] });
+  await A.applyActivity(camp, { trainer, type: 'breeding', night: true, extra: { pairId: 'x' } });
+  eq(camp.labels, ['Battle EXP: Pip +2 EXP', 'Ash: Battle EXP', 'Ash: Downtime Day (breeding) at night']);
+  eq(camp.all('activities').find(a => a.type === 'breeding').pairId, 'x');
+});
+
+await t('a spent day ignores Battle EXP and night activities', () => {
+  const camp = fakeCamp([], [
+    { id: 'a', date: '2026-12-30', trainerId: 't1', type: 'battle-exp' },
+    { id: 'b', date: '2026-12-30', trainerId: 't1', type: 'crafting', night: true },
+    { id: 'c', date: '2026-12-29', trainerId: 't1', type: 'training' },
+    { id: 'd', date: '2026-12-30', trainerId: 't2', type: 'training' },
+  ]);
+  eq(A.spentDay(camp, 't1', '2026-12-30'), false);
+  eq(A.spentDay(camp, 't1', '2026-12-29'), true);
+  eq(A.spentDay(camp, 't2', '2026-12-30'), true);
+});
+
+await t('a Travel Day: 0.5 EXP for the first TL team Pokemon, in team order', () => {
+  const team = [
+    { id: 'a', trainerId: 't1', order: 3, rank: 1 }, { id: 'b', trainerId: 't1', order: 1, rank: 1 },
+    { id: 'c', trainerId: 't1', order: 2, rank: 5 }, { id: 'd', trainerId: 't1', order: 0, place: 'box' },
+    { id: 'e', trainerId: 't2', order: 0 }, { id: 'f', trainerId: 't1', order: 4 },
+  ];
+  const camp = fakeCamp(team);
+  eq(A.travelGains(camp, trainer, '2026-12-31'), [{ pid: 'b', exp: 0.5, friendship: 0 }, { pid: 'c', exp: 0.5, friendship: 0 }, { pid: 'a', exp: 0.5, friendship: 0 }]);
+  eq(A.travelGains(camp, { ...trainer, fatigue: 2 }, '2026-12-31').map(g => g.pid), ['b'], 'Fatigue lowers the TL');
+});
+
+document.getElementById('sum').textContent = `${pass} passed, ${fail} failed`;
+</script></body></html>

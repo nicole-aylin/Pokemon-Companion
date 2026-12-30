@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Day tests</title>
+<style>body{font:14px system-ui;padding:1rem} .ok{color:#2f7a3d} .bad{color:#a3302a;font-weight:700}</style></head>
+<body><h1>Day tests</h1><ol id="out"></ol><p id="sum"></p>
+<script type="module">
+import * as D from '../js/days.js';
+const out = document.getElementById('out');
+let pass = 0, fail = 0;
+const t = (name, fn) => { try { fn(); pass++; out.insertAdjacentHTML('beforeend', `<li class="ok">${name}</li>`); }
+  catch (e) { fail++; out.insertAdjacentHTML('beforeend', `<li class="bad">${name}: ${e.message}</li>`); } };
+const eq = (a, b, m = '') => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${m} expected ${JSON.stringify(b)}, got ${JSON.stringify(a)}`); };
+
+t('dates: add days across months, years and leap days', () => {
+  eq(D.addDays('2026-12-31', 1), '2027-01-01');
+  eq(D.addDays('2024-02-28', 1), '2024-02-29');
+  eq(D.addDays('2025-02-28', 1), '2025-03-01');
+  eq(D.addDays('2026-03-01', -1), '2026-02-28');
+  eq(D.daysBetween('2026-01-01', '2026-03-01'), 59);
+  eq(D.daysBetween('2026-03-01', '2026-01-01'), -59);
+  eq(D.weekday('2026-12-31'), 4, 'a Thursday');
+});
+
+t('long and short dates; a bad date shows as nothing', () => {
+  eq(D.longDate('2026-12-31'), 'Thursday 31 December 2026');
+  eq(D.shortDate('2026-12-31'), 'Thu 31 Dec');
+  eq(D.longDate(''), ''); eq(D.longDate('not a date'), ''); eq(D.shortDate(undefined), '');
+});
+
+t('Fatigue lowers the Training Limit; above it is Exhausted', () => {
+  eq(D.effectiveTL({ level: 3, fatigue: 1 }), 2);
+  eq(D.effectiveTL({ level: 3 }), 3);
+  eq(D.effectiveTL({ level: 3, fatigue: 5 }), 0, 'never below 0');
+  eq(D.exhausted({ level: 3, fatigue: 3 }), false);
+  eq(D.exhausted({ level: 3, fatigue: 4 }), true);
+});
+
+t('day EXP: doubled when the Pokemon is ranked below its trainer', () => {
+  eq(D.dayExp('training', { rank: 2 }, { level: 3 }), 2);
+  eq(D.dayExp('training', { rank: 3 }, { level: 3 }), 1);
+  eq(D.dayExp('battle', { rank: 1 }, { level: 2 }), 1);
+  eq(D.dayExp('battle', { rank: 4 }, { level: 2 }), 0.5);
+  eq(D.dayExp('travel', { rank: 1 }, { level: 5 }), 0.5, 'Travel does not double');
+  eq(D.dayExp('tracking', { rank: 1 }, { level: 1 }), 0.5);
+  eq(D.dayExp('tracking', { rank: 1 }, { level: 1 }, { optional: false }), 0, 'found and battled something');
+  eq(D.dayExp('adventure', { rank: 1 }, { level: 5 }), 0);
+  eq(D.dayExp('care', { rank: 1 }, { level: 5 }), 0);
+  eq(D.dayExp('nonsense', { rank: 1 }, { level: 5 }), 0);
+});
+
+t('Training Days give Companion Points; Care and Training both pick up to TL Pokemon', () => {
+  eq(D.DAY_TYPES.training.friendship, 1);
+  eq(D.DAY_TYPES.battle.friendship, 1);
+  eq(['training', 'battle', 'travel', 'care', 'tracking', 'fossil'].every(k => D.DAY_TYPES[k].pick), true);
+});
+
+t('Friendship goes up to 9; Rage or Fear goes down first', () => {
+  eq(D.gainFriendship({ kind: 'friendship', points: 8 }, 2), { kind: 'friendship', points: 9 });
+  eq(D.gainFriendship({ kind: 'rage', points: 2 }, 1), { kind: 'rage', points: 1 });
+  eq(D.gainFriendship({ kind: 'rage', points: 1 }, 2), { kind: 'friendship', points: 1 });
+  eq(D.gainFriendship({ kind: 'fear', points: 2 }, 2), { kind: 'friendship', points: 0 });
+  eq(D.gainFriendship(null), { kind: 'friendship', points: 1 });
+  eq(D.gainFriendship({ kind: 'friendship', points: 3 }, 0), { kind: 'friendship', points: 3 });
+});
+
+t('🏠 Care Days: one per 7 days, Friendship for the 7 days after', () => {
+  const p = { careDays: ['2026-02-01', '2026-01-01'] };
+  eq(D.lastCare(p), '2026-02-01', 'the latest, whatever the order');
+  eq(D.canCare(p, '2026-02-07'), false);
+  eq(D.canCare(p, '2026-02-08'), true);
+  eq(D.canCare({}, '2026-02-01'), true);
+  eq(D.friendshipUntil(p), '2026-02-08');
+  eq(D.friendshipUntil({}), '');
+  eq(p.careDays, ['2026-02-01', '2026-01-01'], 'not sorted in place');
+});
+
+t('Battle EXP: difficulty from Ranks, yield by result and extra enemies', () => {
+  eq(D.battleDifficulty(3, 5), 'easy');
+  eq(D.battleDifficulty(4, 5), 'standard');
+  eq(D.battleDifficulty(6, 5), 'standard');
+  eq(D.battleDifficulty(7, 5), 'difficult');
+  eq(D.battleYield('standard', true), 2);
+  eq(D.battleYield('standard', false, 2), 2);
+  eq(D.battleYield('easy', false), 0);
+  eq(D.battleYield('easy', true, 1), 1);
+  eq(D.battleYield('difficult', true, 1), 5);
+  eq(D.battleYield('difficult', false, -3), 2, 'negative extras are ignored');
+  eq(D.battleYield('nonsense', true), 2, 'unknown reads as standard');
+});
+
+t('evolution text is read into options', () => {
+  eq(D.evolutionOptions('Rank 3 - Ivysaur'), [{ rank: 3, needs: '', into: 'Ivysaur' }]);
+  eq(D.evolutionOptions('Rank 4 + Fire Stone - Ninetales'), [{ rank: 4, needs: 'Fire Stone', into: 'Ninetales' }]);
+  eq(D.evolutionOptions('Rank 4 + Water Stone - Vaporeon / Thunder Stone - Jolteon'),
+    [{ rank: 4, needs: 'Water Stone', into: 'Vaporeon' }, { rank: 4, needs: 'Thunder Stone', into: 'Jolteon' }], 'shares the Rank');
+  eq(D.evolutionOptions('Rank 5 + high Beauty, or Rank 5 + traded holding Prism Scale - Milotic').map(o => o.into),
+    ['Milotic', 'Milotic'], 'shares the result');
+  eq(D.evolutionOptions('Rank 3 + Rock/Machine - Tester')[0].needs, 'Rock/Machine', 'a slash with no spaces stays whole');
+  eq(D.evolutionOptions('-'), []); eq(D.evolutionOptions('None'), []); eq(D.evolutionOptions(''), []);
+});
+
+t('🏠 evolution needs a Rank up since the last evolution', () => {
+  const row = { 'Pokemon Name': 'Bulbasaur', 'Evolution Rank': 'Rank 3 - Ivysaur' };
+  eq(D.evolutionStatus({ rank: 2 }, row).ready, []);
+  eq(D.evolutionStatus({ rank: 3 }, row).ready.map(o => o.into), ['Ivysaur']);
+  const again = D.evolutionStatus({ rank: 3, evolvedAtRank: 3 }, row);
+  eq([again.ready, again.blocked], [[], 'It must Rank up once before it can evolve again.']);
+  eq(D.evolutionStatus({ rank: 4, evolvedAtRank: 3 }, row).ready.length, 1);
+  eq(D.evolutionStatus({ rank: 5 }, { 'Evolution Rank': '-' }).options, []);
+});
+
+t('size category from height, with the 🏠 size-roll multiplier', () => {
+  eq([0.75, 0.76, 1.5, 1.51, 3, 4.5, 4.6].map(D.sizeFromHeight), ['Small', 'Medium', 'Medium', 'Large', 'Large', 'Huge', 'Massive']);
+  eq(D.sizeClassOf({ sizeClass: 'Huge', size: 'Pygmy' }, { Height: '0.3' }), 'Huge', 'the sheet wins');
+  eq(D.sizeClassOf({ size: 'Alpha' }, { Height: '1.2' }), 'Large', '1.2 × 1.5 = 1.8');
+  eq(D.sizeClassOf({ size: 'Pygmy' }, { Height: '0.9' }), 'Small', '0.9 × 0.75 = 0.675');
+  eq(D.sizeClassOf({}, { Height: '0.9' }), 'Medium');
+  eq(D.sizeClassOf({}, { Size: 'Large (8 ft)' }), 'Large', 'Standard Pokedex category');
+  eq(D.sizeClassOf({}, { Size: 'Weird' }), 'Medium');
+  eq(D.sizeClassOf({}, null), 'Medium');
+  const s = D.sizeDetails({ size: 'King' }, { Height: '2', Weight: '10' });
+  eq([s.base, s.mult, s.height, s.weightBase, s.weight, s.dexClass, s.category, s.set, s.known],
+    [2, 1.75, 3.5, 10, 17.5, 'Huge', 'Huge', false, true]);
+  eq(D.sizeDetails({ sizeClass: 'Small' }, {}).category, 'Small');
+  eq(D.sizeDetails({}, {}).known, false);
+});
+
+t('🏠 rations: 1 for Medium or smaller, 2 Large, 3 Huge or bigger', () => {
+  eq(D.SIZE_CLASSES.map(D.rationsFor), [1, 1, 2, 3, 3]);
+  eq(D.TRAINER_RATIONS, 1);
+  eq(['Pokefood (Basic)', 'Pokémon Food (Fire)', 'Gourmet Pokemon Food'].every(D.isFoodItem), true);
+  eq(['Rations', 'Pokemon Snacks', '', null].some(D.isFoodItem), false);
+  eq(D.isTrainerFood('Rations'), true); eq(D.isTrainerFood(' ration '), true); eq(D.isTrainerFood('Pokefood'), false);
+});
+
+t('planning rations: chosen food, then own food (most first), then the stash', () => {
+  const own = new Map([['Gourmet Pokemon Food', 1], ['Pokefood', 1], ['Potion', 5]]);
+  const stash = new Map([['Pokefood', 4]]);
+  const p = D.planRations(3, 'Gourmet Pokemon Food', own, stash, 't1');
+  eq(p.takes, [{ holder: 't1', item: 'Gourmet Pokemon Food', qty: 1 }, { holder: 't1', item: 'Pokefood', qty: 1 }, { holder: 'stash', item: 'Pokefood', qty: 1 }]);
+  eq(p.short, 0);
+  eq(stash.get('Pokefood'), 3, 'the stash is shared, so it goes down');
+  eq(own.get('Pokefood'), 1, "the trainer's own map is left alone");
+  eq(D.planRations(5, '', new Map(), new Map(), 't1').short, 5);
+  eq(D.planRations(2, '', new Map([['Pokefood', 1], ['Pokemon Food (Water)', 3]]), new Map(), 't1').takes,
+    [{ holder: 't1', item: 'Pokemon Food (Water)', qty: 2 }], 'most first');
+  eq(D.planRations(1, '', new Map([['Rations', 2], ['Pokefood', 3]]), new Map(), 't1', D.isTrainerFood).takes,
+    [{ holder: 't1', item: 'Rations', qty: 1 }], 'trainer food');
+});
+
+t('🏠 rest: 1 Health and one condition an hour, but never Asleep/Burned/Frozen/Paralyzed/Poisoned', () => {
+  const r = D.rested({ health: 5, max: 20, status: ['Confused', 'Burned', 'Blinded'] }, 2);
+  eq([r.health, r.status], [7, ['Burned']]);
+  eq(D.rested({ health: 5, max: 20, status: ['Confused', 'Burned', 'Blinded'] }, 1).status, ['Burned', 'Blinded']);
+  eq(D.rested({ health: 19, max: 20 }, 5).health, 20, 'capped');
+  eq(D.rested({ health: 0, max: 20 }, 3).health, 1, 'fainted: 1 every 2 hours');
+  eq(D.rested({ health: undefined, max: 20 }, 1).health, 20);
+  eq(D.rested({ health: 5, max: 20, status: ['Asleep', 'Frozen', 'Paralyzed', 'Poisoned', 'Poisoned (Badly)'] }, 8).status.length, 5);
+  eq(D.rested({ health: 5, max: 20, status: ['Burned'], ppUsed: { Tackle: 2 } }, 1, true), { health: 20, status: [], ppUsed: {} }, 'Pokemon Center');
+  eq(D.rested({ health: 5, max: 20, ppUsed: { Tackle: 2, Ember: 5, Growl: 0 } }, 1).ppUsed, { Tackle: 2 }, 'most spent PP first');
+  eq(D.rested({ health: 5, max: 20 }, 0).health, 5);
+});
+
+t('day-end message: date, season, swarm on Mondays, Care reminders', () => {
+  const mon = D.dayEndMessage('2026-12-27');
+  eq(mon.startsWith('📅 **Monday, 28 December 2026** (Summer)'), true, mon.split('\n')[0]);
+  eq(mon.includes('roll 1d4 for a swarm'), true);
+  eq(D.dayEndMessage('2026-12-27', { swarm: 4 }).includes('A swarm occurs'), true);
+  eq(D.dayEndMessage('2026-12-27', { swarm: 2 }).includes('No swarm this week'), true);
+  const thu = D.dayEndMessage('2026-12-30', { weather: 'Rain', careDue: ['Pip', 'Mo'], hemisphere: 'northern' });
+  eq(thu.includes('(Winter)'), true);
+  eq(thu.includes('🐾'), false, 'no swarm roll except Mondays');
+  eq(thu.includes("Today's weather: Rain."), true);
+  eq(thu.includes('another: Pip, Mo.'), true);
+});
+
+document.getElementById('sum').textContent = `${pass} passed, ${fail} failed`;
+</script></body></html>

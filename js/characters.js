@@ -445,4 +445,3 @@ export const gameDate = camp => camp?.today?.() || camp?.record.config?.calendar
 // Status conditions (Rules/13). Fainted is shown from Health, not picked.
 export const STATUSES = ['Asleep', 'Blinded', 'Bound', 'Burned', 'Confused', 'Flinched', 'Frozen',
   'Infatuation', 'Paralyzed', 'Poisoned', 'Poisoned (Badly)'];
-export const TRAINER_STATUS_MAX = 3;   // 🏠 Rules/13: a trainer has up to three conditions at once

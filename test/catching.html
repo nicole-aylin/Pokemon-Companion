@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Catching tests</title>
+<style>body{font:14px system-ui;padding:1rem} .ok{color:#2f7a3d} .bad{color:#a3302a;font-weight:700} .modal-wrap{display:none}</style></head>
+<body><h1>Catching tests</h1>
+<p>Drives the real Throw a Ball dialog against a fake campaign, and checks what it saves.</p>
+<ol id="out"></ol><p id="sum"></p>
+<script type="module">
+import { throwDialog } from '../js/catching.js';
+const out = document.getElementById('out');
+let pass = 0, fail = 0;
+const t = async (name, fn) => {
+  try { await fn(); pass++; out.insertAdjacentHTML('beforeend', `<li class="ok">${name}</li>`); }
+  catch (e) { fail++; out.insertAdjacentHTML('beforeend', `<li class="bad">${name}: ${e.message}</li>`); }
+  document.querySelectorAll('.modal-wrap').forEach(m => m.remove());
+};
+const eq = (a, b, m = '') => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${m} expected ${JSON.stringify(b)}, got ${JSON.stringify(a)}`); };
+
+const ITEMS = new Map([
+  ['Poke Ball', { 'Ball Die 🏠': 'd4' }],
+  ['Great Ball', { 'Ball Die 🏠': 'd6' }],
+  ['Master Ball', { 'Ball Die 🏠': 'Automatic catch' }],
+  ['Test Friend Ball', { 'Ball Die 🏠': 'Automatic catch', Effect: 'The Pokemon gains an additional Friendship.' }],
+  ['Test Heal Ball', { 'Ball Die 🏠': 'Automatic catch', Effect: 'Fully restores the Pokemon.' }],
+  ['Potion', { Effect: 'Heals 2 Health.' }],
+]);
+
+/** A fake campaign: records by kind, and everything written. */
+function fakeCamp({ wild = {}, others = [], bag = {}, team = 0 } = {}) {
+  const store = { trainers: new Map(), pokemon: new Map(), encounters: new Map(), ledger: new Map() };
+  const rolls = [];
+  const trainer = { id: 't1', owner: 'me@x', name: 'Ash', level: 2, dex: { seen: [], caught: [] } };
+  store.trainers.set('t1', trainer);
+  const w = { wid: 'w1', species: 'Pikachu', rank: 3, health: 8, maxHealth: 16, catchDie: 'd10', status: [], growth: 'Standard',
+    types: ['Electric'], base: { hp: 'd6' }, ...wild };
+  store.encounters.set('e1', { id: 'e1', placeName: 'Route 1', wild: [w, ...others] });
+  let n = 0;
+  for (const [item, qty] of Object.entries(bag)) store.ledger.set(`l${n}`, { id: `l${n++}`, holder: 't1', item, qty, money: 0 });
+  for (let i = 0; i < team; i++) store.pokemon.set(`p${i}`, { id: `p${i}`, trainerId: 't1', place: 'team' });
+  return {
+    store, rolls, trainer,
+    me: { email: 'me@x' },
+    record: { config: {} },
+    today: () => '2026-12-31',
+    get: (kind, id) => store[kind].get(id),
+    all: kind => [...store[kind].values()],
+    put: async (kind, rec) => { store[kind].set(rec.id, structuredClone(rec)); },
+    addRoll: async r => { rolls.push(r); },
+  };
+}
+
+/** Opens the dialog; returns its form and a function that submits and waits for the result. */
+function open(camp, opts = {}) {
+  let done;
+  const finished = new Promise(r => { done = r; });
+  throwDialog(camp, 'e1', 'w1', { items: ITEMS, trainers: [camp.trainer], onDone: r => done(r), ...opts });
+  const f = document.querySelector('.throw-form');
+  const pick = name => { f.ball.value = name; f.ball.dispatchEvent(new Event('change', { bubbles: true })); };
+  const submit = async () => { f.requestSubmit(); return finished; };
+  return { f, pick, submit };
+}
+const used = camp => camp.all('ledger').filter(e => e.reason === 'used');
+
+await t('only balls in the bag are offered, with the Poke Ball picked first', () => {
+  const camp = fakeCamp({ bag: { 'Great Ball': 1, 'Poke Ball': 2, Potion: 3, 'Master Ball': 0 } });
+  const { f } = open(camp);
+  eq([...f.ball.options].map(o => o.textContent), ['Poke Ball ×2', 'Great Ball ×1']);
+  eq(f.ball.value, 'Poke Ball');
+});
+
+await t('an empty bag: no throw', () => {
+  const camp = fakeCamp();
+  const { f } = open(camp);
+  eq(f.ball.disabled, true);
+  eq(f.querySelector('.go').disabled, true);
+  eq(/no balls in the bag/i.test(f.querySelector('.odds').textContent), true);
+});
+
+await t('no trainer of your own: the dialog does not open', () => {
+  const camp = fakeCamp({ bag: { 'Poke Ball': 1 } });
+  throwDialog(camp, 'e1', 'w1', { items: ITEMS, trainers: [] });
+  eq(document.querySelector('.throw-form'), null);
+});
+
+await t('above 75% Health it cannot be caught (Rules/04)', async () => {
+  const camp = fakeCamp({ wild: { health: 13 }, bag: { 'Poke Ball': 1 } });
+  const { f } = open(camp);
+  eq(f.querySelector('.go').disabled, true);
+  eq(/above 75%/.test(f.querySelector('.odds').textContent), true);
+  f.requestSubmit();
+  await new Promise(r => setTimeout(r, 50));
+  eq(used(camp).length, 0, 'no ball used');
+});
+
+await t("in a battle, the combatant's live Health is used", () => {
+  const camp = fakeCamp({ bag: { 'Poke Ball': 1 } });
+  const { f } = open(camp, { live: { health: 16, maxHealth: 16 } });
+  eq(f.querySelector('.go').disabled, true);
+});
+
+await t('the odds show ball die + Trainer Level vs Catch Die + Rank + modifiers', () => {
+  // Rank 3, Health 8/16 (50%: +2), one other conscious wild Pokemon (+1)
+  const camp = fakeCamp({ others: [{ wid: 'w2', species: 'Rattata', health: 5 }, { wid: 'w3', species: 'Zubat', health: 0 }], bag: { 'Great Ball': 1 } });
+  const { f } = open(camp);
+  eq(f.extra.value, '1', 'only conscious, unresolved Pokemon count');
+  const odds = f.querySelector('.odds').textContent;
+  eq(odds.includes('d6 + 2') && odds.includes('d10 + 6'), true, odds);
+  f.other.value = '-8'; f.other.dispatchEvent(new Event('input', { bubbles: true }));
+  eq(f.querySelector('.odds').textContent.includes('d10 - 2'), true, 'a negative total');
+});
+
+await t('a rolled throw logs both rolls and uses one ball, caught or not', async () => {
+  const camp = fakeCamp({ bag: { 'Great Ball': 2 } });
+  const { f, submit } = open(camp);
+  const r = await submit();
+  eq(camp.rolls.map(x => x.expr), ['d6 + 2', 'd10 + 5']);
+  eq(used(camp).map(e => [e.holder, e.item, e.qty, e.gameDate]), [['t1', 'Great Ball', -1, '2026-12-31']]);
+  eq(camp.all('pokemon').length, r.caught ? 1 : 0, 'a Pokemon only if caught');
+  eq(camp.get('encounters', 'e1').wild[0].outcome, r.caught ? 'caught' : undefined);
+  if (!r.caught) eq(f.querySelector('.go').textContent, 'Throw again');
+});
+
+await t('an automatic catch joins the team, with Friendship, a note and a dex entry', async () => {
+  const camp = fakeCamp({ bag: { 'Master Ball': 1, 'Poke Ball': 1 } });
+  const { pick, submit } = open(camp);
+  pick('Master Ball');
+  const r = await submit();
+  eq(r.caught, true);
+  eq(camp.rolls.map(x => x.expr), ['—']);
+  eq(used(camp).map(e => e.item), ['Master Ball']);
+  const [pk] = camp.all('pokemon');
+  eq([pk.trainerId, pk.owner, pk.place, pk.species, pk.companion], ['t1', 'me@x', 'team', 'Pikachu', { kind: 'friendship', points: 2 }]);
+  eq(pk.notes, 'Caught in a Master Ball at Route 1, Thu 31 Dec.');
+  eq(pk.health, 8, 'not healed');
+  const w = camp.get('encounters', 'e1').wild[0];
+  eq([w.outcome, w.caughtBy, w.pokemonId], ['caught', 't1', pk.id]);
+  eq(camp.get('trainers', 't1').dex, { seen: ['Pikachu'], caught: ['Pikachu'] });
+});
+
+await t('caught aggressively: 0 Friendship, plus the ball\'s bonus', async () => {
+  const camp = fakeCamp({ bag: { 'Test Friend Ball': 1 } });
+  const { f, submit } = open(camp);
+  f.how.value = 'unfriendly';
+  await submit();
+  eq(camp.all('pokemon')[0].companion, { kind: 'friendship', points: 1 });
+});
+
+await t('a healing ball restores Health and clears conditions', async () => {
+  const camp = fakeCamp({ wild: { status: ['Paralyzed'] }, bag: { 'Test Heal Ball': 1 } });
+  const { submit } = open(camp);
+  await submit();
+  const [pk] = camp.all('pokemon');
+  eq([pk.health, pk.status], [16, []]);
+});
+
+await t('with six on the team, the catch goes to the box', async () => {
+  const camp = fakeCamp({ team: 6, bag: { 'Master Ball': 1 } });
+  const { submit } = open(camp);
+  await submit();
+  eq(camp.all('pokemon').find(p => p.species === 'Pikachu').place, 'box');
+});
+
+document.getElementById('sum').textContent = `${pass} passed, ${fail} failed`;
+</script></body></html>

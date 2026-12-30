@@ -1,6 +1,7 @@
 """Makes the app's sprites for every species with art in Art/Pokemon/.
 
     python app/tools/build_sprites.py          (from the PokemonTTRPG folder, or anywhere)
+    python app/tools/build_sprites.py --all    (remake every sprite, not just the changed ones)
 
 Needs Pillow (pip install pillow).
 
@@ -28,6 +29,12 @@ code), so the app's code doesn't list the species by name. The images themselves
 with the site (.gitignore): tools/upload_sprites.py puts them in the private sprite bucket, which
 only signed-in players can read.
 
+Only new and changed art is processed: Art/.sprite-build.json records, for each sprite, the
+image it came from (its name, size and time last changed) and how it was made (RECIPE). A sprite
+whose record still matches is kept as it is, so a run with no new art takes seconds. Changing
+SIZE, PAD or the WebP settings changes RECIPE, so every sprite is remade the next time. Use --all
+after changing how sprite() works.
+
 It also writes js/sprite-index.js, the list of codes with a fingerprint of each image, so the app
 knows which species have a sprite without asking for files that aren't there, and a changed
 image is fetched again at once. Sprites no longer needed are deleted.
@@ -38,6 +45,7 @@ js/sprite-index.js (never app/assets/sprites/).
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 import sys
 from pathlib import Path
@@ -58,6 +66,9 @@ INDEX = APP / "js" / "sprite-index.js"
 SIZE = 256          # pixels; the largest avatar is about 56px, so this is sharp on any screen
 PAD = 0.04          # space left round the trimmed image, as a share of its longer side
 EXTS = {".png", ".webp", ".jpg", ".jpeg"}
+QUALITY, METHOD = 86, 6     # WebP settings
+RECIPE = f"{SIZE}px pad {PAD} webp q{QUALITY} m{METHOD}"   # how a sprite is made; see the top
+RECORD = ROOT / "Art" / ".sprite-build.json"   # outside app/, so never uploaded or published
 
 
 def dex_names(path: Path) -> list[str]:
@@ -162,16 +173,33 @@ def main() -> None:
     unused = sorted(p.name for p in set(art.values()) - used)
 
     OUT.mkdir(parents=True, exist_ok=True)
-    made = {}
+    everything = "--all" in sys.argv[1:]
+    try:
+        before = {} if everything else json.loads(RECORD.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        before = {}
+    made, record, remade = {}, {}, 0
     for c, (n, srcs) in sorted(codes.items()):
         for f, src in srcs:
             dest = OUT / f"{f}.webp"
-            sprite(src).save(dest, "WEBP", quality=86, method=6)
-            made[f] = hashlib.sha1(dest.read_bytes()).hexdigest()[:10]
+            st = src.stat()
+            note = {"art": src.name, "size": st.st_size, "changed": st.st_mtime_ns, "recipe": RECIPE}
+            old = before.get(f)
+            if old and dest.exists() and {k: old.get(k) for k in note} == note and old.get("v"):
+                v = old["v"]                                  # unchanged: keep the sprite
+            else:
+                sprite(src).save(dest, "WEBP", quality=QUALITY, method=METHOD)
+                v = hashlib.sha1(dest.read_bytes()).hexdigest()[:10]
+                remade += 1
+            made[f] = v
+            record[f] = {**note, "v": v}
 
+    removed = 0
     for old in OUT.glob("*.webp"):
         if old.stem not in made:
             old.unlink()
+            removed += 1
+    RECORD.write_text(json.dumps(record, indent=1, sort_keys=True), encoding="utf-8")
 
     lines = ",\n".join(f"  '{c}': '{v}'" for c, v in sorted(made.items()))
     INDEX.write_text(
@@ -183,7 +211,8 @@ def main() -> None:
 
     kb = sum(p.stat().st_size for p in OUT.glob("*.webp")) // 1024
     have = sum(1 for _, srcs in codes.values() if srcs)
-    print(f"build_sprites: {len(made)} sprites for {have} of {len(codes)} species ({kb} KB).")
+    print(f"build_sprites: {len(made)} sprites for {have} of {len(codes)} species ({kb} KB): "
+          f"{remade} made, {len(made) - remade} unchanged, {removed} removed.")
     if missing:
         print(f"No art in Art/Pokemon/ for {len(missing)} Tasmere dex species: " + ", ".join(missing))
     if unused:

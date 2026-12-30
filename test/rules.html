@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Rules lookup tests</title>
+<style>body{font:14px system-ui;padding:1rem} .ok{color:#2f7a3d} .bad{color:#a3302a;font-weight:700}</style></head>
+<body><h1>Rules lookup tests</h1><ol id="out"></ol><p id="sum"></p>
+<script type="module">
+import * as R from '../js/rules.js';
+const out = document.getElementById('out');
+let pass = 0, fail = 0;
+const t = async (name, fn) => { try { await fn(); pass++; out.insertAdjacentHTML('beforeend', `<li class="ok">${name}</li>`); }
+  catch (e) { fail++; out.insertAdjacentHTML('beforeend', `<li class="bad">${name}: ${e.message}</li>`); } };
+const eq = (a, b, m = '') => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${m} expected ${JSON.stringify(b)}, got ${JSON.stringify(a)}`); };
+const throws = async (fn, re) => { try { await fn(); } catch (e) { if (re.test(e.message)) return e; throw new Error(`wrong error: ${e.message}`); } throw new Error('did not throw'); };
+
+const moves = { id: 'moves-1', file: 'Moves.md', part: 1, kind: 'move', source: 'Rules/Data/Moves.md',
+  tables: [{ section: 'Moves', columns: ['Name', 'Type', 'Effect'], rows: [
+    { Name: 'Thunderbolt', Type: 'Electric', Effect: 'May paralyze.' },
+    { Name: 'Spark', Type: 'Electric', Effect: 'A small thunder strike.' },
+    { Name: 'Wild Thunder', Type: 'Electric', Effect: '' },
+    { Name: 'Thunder', Type: 'Electric', Effect: '' },
+    { Name: 'Tackle', Type: 'Normal', Effect: '' },
+  ] }] };
+const dex = { id: 'dex-1', file: 'Pokedex.md', part: 1, kind: 'pokemon-tasmere', source: 'TM-Dex',
+  tables: [{ section: 'Dex', columns: ['Pokemon Name'], rows: [{ 'Pokemon Name': 'Pikachu' }] }] };
+const stdDex = { id: 'std-1', file: 'Std.md', part: 1, kind: 'pokemon-standard', source: 'Pokedex',
+  tables: [{ section: 'Dex', columns: ['Pokemon Name'], rows: [{ 'Pokemon Name': 'Pichu' }] }] };
+const manifest = (files) => ({ id: 'manifest', built: '2026-12-01', loaded: 1, files });
+
+let n = 0;
+function fakeCamp(parts = [], man = null) {
+  const rules = new Map(parts.map(p => [p.id, structuredClone(p)]));
+  if (man) rules.set('manifest', man);
+  const camp = {
+    id: `c${n++}`, rules, deleted: [], updated: null,
+    whenLoaded: async () => {},
+    get: (coll, id) => (coll === 'rules' ? rules.get(id) : undefined),
+    all: coll => (coll === 'rules' ? [...rules.values()] : []),
+    delMany: async (coll, ids) => { camp.deleted.push(...ids); ids.forEach(id => rules.delete(id)); },
+    putMany: async (coll, recs) => { recs.forEach(r => rules.set(r.id, structuredClone(r))); },
+    backend: { updateCampaign: async (id, fields) => { camp.updated = fields; } },
+  };
+  return camp;
+}
+const allFiles = [{ file: 'Moves.md', parts: 1, rows: 5 }, { file: 'Pokedex.md', parts: 1, rows: 1 }, { file: 'Std.md', parts: 1, rows: 1 }];
+
+await t('no campaign, or no rules data: NoRulesError', async () => {
+  const e = await throws(() => R.load(null), /no rules data/);
+  eq(e instanceof R.NoRulesError, true);
+  await throws(() => R.load(fakeCamp([moves])), /no rules data/);
+});
+
+await t('load: one entry per row, named by the first column', async () => {
+  const d = await R.load(fakeCamp([moves, dex, stdDex], manifest(allFiles)));
+  eq(d.built, '2026-12-01');
+  eq(d.incomplete, false);
+  eq(d.entries.length, 7);
+  const pika = d.entries.find(e => e.name === 'Pikachu');
+  eq([pika.label, pika.setting, pika.key, pika.kind], ['Pokemon', 'tasmere', 'pikachu', 'pokemon-tasmere']);
+  eq(d.entries.find(e => e.name === 'Spark').text.includes('thunder strike'), true);
+});
+
+await t('load is cached until the data changes', async () => {
+  const camp = fakeCamp([moves], manifest([allFiles[0]]));
+  const a = await R.load(camp), b = await R.load(camp);
+  eq(a === b, true, 'same object');
+  camp.rules.set('dex-1', structuredClone(dex));
+  const c = await R.load(camp);
+  eq(c === a, false); eq(c.entries.length, 6);
+});
+
+await t('a part missing from the manifest marks the data incomplete', async () => {
+  const d = await R.load(fakeCamp([moves], manifest([{ file: 'Moves.md', parts: 2, rows: 9 }])));
+  eq(d.incomplete, true);
+});
+
+await t('search: names starting with it, then names containing it, then other text', async () => {
+  const d = await R.load(fakeCamp([moves, dex, stdDex], manifest(allFiles)));
+  eq(R.search(d, '  THUNDER ').map(e => e.name), ['Thunder', 'Thunderbolt', 'Wild Thunder', 'Spark']);
+  eq(R.search(d, 'zzz'), []);
+  eq(R.search(d, '').length, 7);
+  eq(R.search(d, '', { limit: 2 }).length, 2);
+  eq(R.search(d, 'thunder', { limit: 1 }).map(e => e.name), ['Thunder']);
+});
+
+await t('search filters by label, and hides the other setting', async () => {
+  const d = await R.load(fakeCamp([moves, dex, stdDex], manifest(allFiles)));
+  eq(R.search(d, '', { label: 'Pokemon' }).map(e => e.name).sort(), ['Pichu', 'Pikachu']);
+  eq(R.search(d, 'pi', { setting: 'tasmere' }).map(e => e.name), ['Pikachu']);
+  eq(R.search(d, 'pi', { setting: 'standard' }).map(e => e.name), ['Pichu']);
+  eq(R.search(d, 'tackle', { setting: 'standard' }).length, 1, 'moves belong to both settings');
+});
+
+const file = { app: 'tasmere-companion', kind: 'rules-data', built: '2026-12-20', files: allFiles, parts: [moves, dex] };
+await t('checking a rules file', async () => {
+  eq(R.checkRulesFile(file), { built: '2026-12-20', files: 3, rows: 7 });
+  await throws(() => R.checkRulesFile({ app: 'other' }), /isn't rules data/);
+  await throws(() => R.checkRulesFile(null), /isn't rules data/);
+});
+
+await t('loading a rules file replaces stale parts and writes the manifest', async () => {
+  const old = { ...stdDex, id: 'old-part' };
+  const camp = fakeCamp([old, moves], manifest([allFiles[0]]));
+  const before = await R.load(camp);
+  await R.saveRulesFile(camp, file);
+  eq(camp.deleted, ['old-part']);
+  eq(camp.rules.get('manifest').built, '2026-12-20');
+  eq(camp.updated, { rulesBuilt: '2026-12-20' });
+  const after = await R.load(camp);
+  eq(after === before, false, 'the cache was cleared');
+  eq(after.entries.map(e => e.name).includes('Pikachu'), true);
+});
+
+document.getElementById('sum').textContent = `${pass} passed, ${fail} failed`;
+</script></body></html>

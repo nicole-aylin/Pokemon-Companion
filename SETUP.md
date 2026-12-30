@@ -76,7 +76,7 @@ In the app, the owner loads it on **Story → People → Import NPCs and rumors*
 python app/tools/build_sprites.py
 ```
 
-Needs Pillow (`pip install pillow`). This gives a sprite to **every species with art**, in either dex (`Rules/Data/TM-Dex.md` or `Rules/Data/Pokedex.md`): custom species, canon species and Tasmere's regional forms. It takes the image from `Art/Pokemon/`: the species' name for a species (`Albuff.png`, `Gyarados.png`), `<Species>_Regional` or `<Species>_<FormName>_Regional` for a regional form (`Gyarados_Regional.png`, `Chatot_Galah_Regional.png`), and `<Species>_<FormName>` for another form (`Oricorio_Baile.png`). A form never borrows its species' plain image: `Gyarados (Regional)` with no `Gyarados_Regional.png` shows its initial, not the canon Gyarados. The script lists the Tasmere dex species with no art, and any image that matches no species (often a misspelt file name). Then it makes a white background transparent, trims and squares it, and saves a 256px copy in `app/assets/sprites/`. The full-size art stays in `Art/`, outside the app. A species whose male and female look different can have `<name>_male` and `<name>_female` images (such as `Kakaplume_male.png`): each Pokemon then shows the one for its gender, and the male one until its gender is set. It also writes `js/sprite-index.js`, the list of species that have a sprite.
+Needs Pillow (`pip install pillow`). This gives a sprite to **every species with art**, in either dex (`Rules/Data/TM-Dex.md` or `Rules/Data/Pokedex.md`): custom species, canon species and Tasmere's regional forms. It takes the image from `Art/Pokemon/`: the species' name for a species (`Albuff.png`, `Gyarados.png`), `<Species>_Regional` or `<Species>_<FormName>_Regional` for a regional form (`Gyarados_Regional.png`, `Chatot_Galah_Regional.png`), and `<Species>_<FormName>` for another form (`Oricorio_Baile.png`). A form never borrows its species' plain image: `Gyarados (Regional)` with no `Gyarados_Regional.png` shows its initial, not the canon Gyarados. The script lists the Tasmere dex species with no art, and any image that matches no species (often a misspelt file name). Then it makes a white background transparent, trims and squares it, and saves a 256px copy in `app/assets/sprites/`. The full-size art stays in `Art/`, outside the app. A species whose male and female look different can have `<name>_male` and `<name>_female` images (such as `Kakaplume_male.png`): each Pokemon then shows the one for its gender, and the male one until its gender is set. It also writes `js/sprite-index.js`, the list of species that have a sprite. Only new and changed art is processed (it keeps track in `Art/.sprite-build.json`), so a rerun takes seconds; `--all` remakes every sprite.
 
 Sprite files are named by a code made from the species name, so the app's code doesn't list the species.
 
@@ -97,8 +97,14 @@ Setting up the bucket (once):
 3. **The rules.** Publish `app/firestore.rules` first (it allows the player pass), then **Storage → Rules**, paste `app/storage.rules`, and **Publish**. The first time, the console asks to let Storage read Firestore: allow it, or every sprite is refused.
 4. **The app.** Put the bucket's name in `SPRITE_BUCKET` in `js/firebase-config.js`, without `gs://`: `pokemon-companion-381bf.firebasestorage.app`.
 5. **The Google Cloud CLI.** Install it from https://cloud.google.com/sdk/docs/install (it doesn't need Node), then sign in as the account that owns the project: `gcloud auth login`.
-6. **Upload.** `python app/tools/upload_sprites.py`. It sets the bucket's CORS from `app/cors.json` (the addresses the app may read the bucket from) and copies the sprites up. If the app ever runs at another address, add it to `cors.json` and run this again.
+6. **Upload.** `python app/tools/upload_sprites.py`. It sets the bucket's CORS from `app/cors.json` (the addresses the app may read from and upload to the bucket from) and copies the sprites up. If the app ever runs at another address, add it to `cors.json` and run this again.
 7. Commit and push. Players see the sprites the next time they open the app.
+
+**Trainer sprites (uploads).** Players can upload a sprite for their own trainer from the Team screen (tap the square beside the trainer's name). It goes in the same bucket, as `trainers/<campaign>/<trainer>/sprite.webp`. `storage.rules` lets the campaign's members read it, and only the trainer's player or the campaign owner change it. An upload must be WebP and at most 100 KB; the app also insists on 256 × 256 pixels, like the Pokemon sprites. `upload_sprites.py` only touches `sprites/`, so it never removes these. After updating the app to this version:
+1. Paste `app/storage.rules` into **Storage → Rules** again and **Publish**.
+2. Run `python app/tools/upload_sprites.py` once, so the bucket's CORS (`app/cors.json`) allows uploads as well as downloads.
+
+In this-browser-only mode the sprite is kept in the trainer's record instead, so it stays in that browser.
 
 **The player pass.** Storage rules can't look through campaigns, so after sign-in the app writes a small Firestore document, `players/<your email>`, naming one campaign you're in. The Firestore rules only accept it if that campaign really lists you, and the Storage rules only hand out a sprite if your pass names a campaign that still lists you. It's rewritten on every visit, so someone who leaves every campaign loses access the next time they open the app (or straight away, if the campaign named on their pass drops them). Someone in no campaign sees initials instead of sprites.
 
@@ -191,6 +197,13 @@ GitHub Pages tells browsers to keep each file for 10 minutes, so after a push a 
 | `test/encounters.html` | Encounter, catch and loot tests: open http://127.0.0.1:8765/test/encounters.html |
 | `test/people.html` | NPC and rumor tests: open http://127.0.0.1:8765/test/people.html |
 | `test/breeding.html` | Breeding, price and recap tests: open http://127.0.0.1:8765/test/breeding.html |
+| `test/characters.html` | Trainer and Pokemon rules, ledger tests: open http://127.0.0.1:8765/test/characters.html |
+| `test/days.html` | Calendar, EXP, Care, evolution, rations and rest tests: open http://127.0.0.1:8765/test/days.html |
+| `test/catching.html` | Throw a Ball dialog tests: open http://127.0.0.1:8765/test/catching.html |
+| `test/oracle.html` | Oracle tests: open http://127.0.0.1:8765/test/oracle.html |
+| `test/rules.html` | Rules lookup (load, search, rules file) tests: open http://127.0.0.1:8765/test/rules.html |
+| `test/activities.html` | Recording days (EXP, Care, trainer battle funds, Travel Days) tests: open http://127.0.0.1:8765/test/activities.html |
+| `test/story.html` | Thread, NPC attitude and faction countdown tests: open http://127.0.0.1:8765/test/story.html |
 | `firestore.rules` | Firestore security rules to paste into the console |
 
 ## The calendar and ending a day

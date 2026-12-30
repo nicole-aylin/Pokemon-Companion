@@ -9,14 +9,14 @@
 // owns them and by the campaign owner. The ledger is append-only: anyone can add an entry, and
 // undoing one writes a reversing entry.
 import { esc, md, modal, confirmBox, toast } from '../ui.js';
-import { newId } from '../backend.js';
+import { newId, uploadsOn, uploadFile, deleteFile, firebaseEnabled } from '../backend.js';
 import { roll, formatResult } from '../dice.js';
 import { load as loadRules } from '../rules.js';
 import * as C from '../characters.js';
 import * as D from '../days.js';
 import * as breedingView from './breeding.js';
-import { typeLoz, typeFill, badgeSvg, ribbonSvg, RIBBON_KINDS } from '../icons.js';
-import { avatar } from '../sprites.js';
+import { typeLoz, typeFill, badgeSvg, ribbonSvg, RIBBON_KINDS, uiIcon, categoryIcon } from '../icons.js';
+import { avatar, checkSprite, asDataUrl, trainerSpritePath, UPLOAD_RULE } from '../sprites.js';
 
 // The trainer page's tabs. 'trainer' is the trainer panel on its own (phones: on wide screens it is always
 // beside the team); 'sheet' edits the whole trainer sheet.
@@ -119,6 +119,49 @@ export function mount(root, ctx, param) {
     return `<span class="hbar ${cur <= 0 ? 'out' : pct <= 33 ? 'low' : ''}" title="${esc(cur)} of ${esc(max)} Health"><span style="width:${pct}%"></span></span>`;
   }
 
+  /** A trainer's sprite (uploaded), else their initial. */
+  const trainerFace = (t, cls = '') => avatar({ label: t.name, bg: '#23262d', cls, upload: t.sprite });
+  /** Upload, change or remove a trainer's sprite: a WebP, 256 × 256, like the Pokemon sprites. */
+  function spriteDialog(t) {
+    const can = uploadsOn || !firebaseEnabled;
+    const m = modal(`${t.name}'s sprite`, `<form class="form sprite-form">
+      <div class="row">${trainerFace(t, 'big')}<p class="small grow">A sprite is ${esc(UPLOAD_RULE)}. It shows on the Team screen and in battles, for everyone in the campaign.</p></div>
+      ${can ? `<label>Sprite file <input type="file" name="file" accept=".webp,image/webp"></label>` : '<p class="neg small">Uploads need the sprite bucket, which isn\'t set up for this app yet (SETUP.md, "Where the sprites live").</p>'}
+      <p class="neg err" role="alert"></p>
+      <div class="row end">${t.sprite ? '<button type="button" class="danger rm-sprite">Remove the sprite</button>' : ''}<span class="spacer"></span><button type="button" class="cancel">Cancel</button>${can ? '<button class="primary">Upload</button>' : ''}</div></form>`);
+    const f = m.el.querySelector('form'), err = f.querySelector('.err');
+    m.el.querySelector('.cancel').onclick = m.close;
+    const busy = on => f.querySelectorAll('button').forEach(x => { x.disabled = on; });
+    f.querySelector('.rm-sprite')?.addEventListener('click', async () => {
+      busy(true);
+      try {
+        if (t.sprite?.path && uploadsOn) await deleteFile(t.sprite.path);
+        const cur = camp.get('trainers', t.id); const { sprite, ...rest } = cur;
+        await camp.put('trainers', rest, `${t.name}: sprite removed`);
+        m.close(); toast('Sprite removed.');
+      } catch (x) { console.warn(x); err.textContent = "The sprite couldn't be removed. Check the connection and try again."; busy(false); }
+    });
+    f.onsubmit = async ev => {
+      ev.preventDefault();
+      const file = f.file?.files?.[0];
+      const ok = await checkSprite(file);
+      if (!ok.ok) { err.textContent = ok.error; return; }
+      busy(true); err.textContent = '';
+      try {
+        const v = Date.now().toString(36);
+        let sprite;
+        if (uploadsOn) { const path = trainerSpritePath(camp.id, t.id); await uploadFile(path, file); sprite = { path, v }; }
+        else sprite = { data: await asDataUrl(file), v };
+        await camp.put('trainers', { ...camp.get('trainers', t.id), sprite }, `${t.name}: new sprite`);
+        m.close(); toast('Sprite uploaded.');
+      } catch (x) {
+        console.warn(x);
+        err.textContent = x?.code === 'storage/unauthorized' ? "The bucket refused it: only the trainer's player or the campaign owner can change it, and storage.rules must be published (SETUP.md)." : "The sprite couldn't be uploaded. Check the connection and try again.";
+        busy(false);
+      }
+    };
+  }
+
   function listPage() {
     const list = trainers();
     return `<section class="card">
@@ -130,7 +173,7 @@ export function mount(root, ctx, param) {
       const max = C.trainerMaxHealth(t);
       const money = C.holdings(ledger(), t.id).money;
       return `<li class="card"><button class="open-trainer row-btn" data-id="${esc(t.id)}">
-        <span class="name">${esc(t.name)}</span>
+        <span class="row tl-name">${trainerFace(t, 'sm')}<span class="name">${esc(t.name)}</span></span>
         <span class="muted small">${esc((t.archetypes || []).filter(Boolean).join(', ') || 'No Archetype')} · Level ${+t.level || 0}${t.owner === me ? ' · You' : ` · ${esc(t.owner)}`}</span>
         <span class="row small">${healthBar(t.health ?? max, max)} ${t.health ?? max}/${max} Health · P${money.toLocaleString()}</span>
         <span class="small mini-team">${team.map(p => `<span class="badge ${C.pokemonMaxHealth(p) && (p.health ?? 1) <= 0 ? 'unsafe' : ''}">${esc(p.nickname || p.species || '?')} R${+p.rank || 1}</span>`).join(' ') || '<span class="muted">No Pokemon yet</span>'}</span>
@@ -179,7 +222,7 @@ export function mount(root, ctx, param) {
     const pct = max ? Math.max(0, Math.min(100, hp / max * 100)) : 0;
     const fame = t.fame || {};
     return `<section class="scr tr-panel" data-rec="trainers:${esc(t.id)}">
-      <div class="tr-head"><div class="grow"><div class="lbl">Trainer${edit ? '' : ' · view only'}</div><h1>${esc(t.name)}</h1>
+      <div class="tr-head">${edit ? `<button class="tr-sprite" aria-label="${esc(t.name)}'s sprite: change it" title="Change the sprite">${trainerFace(t, 'big')}</button>` : trainerFace(t, 'big')}<div class="grow"><div class="lbl">Trainer${edit ? '' : ' · view only'}</div><h1>${esc(t.name)}</h1>
         <div class="muted">${esc(arch)} · Level ${level}</div></div>
         <div class="hp-num"><span class="stepper" data-step="health" data-min="${C.trainerDeathAt(t)}" data-max="${max}"><button class="minus" ${dis(edit)} aria-label="1 damage">−</button><strong>${hp} / ${max}</strong><button class="plus" ${dis(edit)} aria-label="Heal 1">+</button></span><div class="lbl">Health</div></div></div>
       <span class="bar ${pct <= 50 ? 'low' : ''}"><span style="width:${pct}%"></span></span>
@@ -197,7 +240,7 @@ export function mount(root, ctx, param) {
         ${specList(t).length ? `<div class="row wrap small">${specToggles(t)}</div>` : ''}</div>
       ${lcd(`trainers:${t.id}`, 'Tap a stat or a skill to roll.')}
       ${state.tab === 'sheet' ? `<label class="tr-notes"><span class="lbl">Notes</span><textarea data-f="notes" rows="5" ${dis(edit)}>${esc(t.notes || '')}</textarea></label>` : ''}
-      <div class="row tr-foot"><button class="back small">← Trainers</button><span class="small muted grow">Training Limit ${D.effectiveTL(t)}</span><button class="small go-sheet">${edit ? 'Edit sheet' : 'Full sheet'}</button></div>
+      <div class="row tr-foot"><button class="back small">← Trainers</button><span class="small muted grow">Training Limit ${D.effectiveTL(t)}</span>${edit ? `<button class="small rest-hour icon-btn" aria-label="Rest an hour" title="Rest an hour (Rules/06)">${uiIcon('hourglass', 14)}</button>` : ''}<button class="small go-sheet icon-btn" aria-label="${edit ? 'Edit sheet' : 'Full sheet'}">${edit ? `${uiIcon('pencil', 14)}<span class="btn-label">Edit sheet</span>` : 'Full sheet'}</button></div>
     </section>`;
   }
 
@@ -207,7 +250,7 @@ export function mount(root, ctx, param) {
       const max = C.pokemonMaxHealth(p), hp = p.health ?? max, pct = max ? Math.max(0, Math.min(100, hp / max * 100)) : 0;
       const name = p.nickname || p.species || 'Unnamed', kind = p.companion?.kind || 'friendship';
       const ei = C.expInfo(p);
-      return `<button class="scr pk-tile pick-pk ${p.id === state.selPk ? 'sel' : ''}" data-id="${esc(p.id)}" aria-pressed="${p.id === state.selPk}">
+      return `<button class="scr pk-tile pick-pk ${p.id === state.selPk ? 'sel' : ''} ${p.shiny ? 'shiny' : ''}" data-id="${esc(p.id)}" aria-pressed="${p.id === state.selPk}">
         ${avatar({ species: p.species, gender: p.gender, label: name, bg: typeFill(p.types) })}
         <span class="pk-tile-body"><span class="pk-tile-name"><strong>${esc(name)}</strong>${p.shiny ? ' ✦' : ''}<span class="muted small">${esc(p.species && p.species !== name ? `${p.species} · ` : '')}R${+p.rank || 1}</span></span>
           <span class="row wrap tight">${typeLoz(p.types || [])}${(p.status || []).map(x => `<span class="pill status">${esc(x)}</span>`).join('')}${hp <= 0 ? '<span class="pill status">Fainted</span>' : ''}${ei.canRankUp ? '<span class="pill ok">Can Rank up</span>' : ''}</span>
@@ -233,31 +276,66 @@ export function mount(root, ctx, param) {
     const g = p.gender === 'Male' ? '♂ ' : p.gender === 'Female' ? '♀ ' : '';
     const mark = k => !nat || nat.up === nat.down ? '' : nat.up === k ? ' ▲' : nat.down === k ? ' ▼' : '';
     const moves = (p.moves || []).filter(Boolean);
-    const skills = [p.speciesSkill, p.randomSkill].filter(Boolean);
-    return `<section class="scr pk-panel" data-rec="pokemon:${esc(p.id)}">
+    const t = camp.get('trainers', p.trainerId) || {};
+    const below = rank < (+t.level || 0);
+    const z = D.sizeDetails(p, R.dex.get(p.species));
+    const evo = D.evolutionStatus(p, R.dex.get(p.species));
+    const info = [
+      { l: 'Size', v: `${esc(z.category)}${z.height !== null || z.weight !== null ? ` <span class="hw">(${[z.height !== null && `${z.height} m`, z.weight !== null && `${z.weight} kg`].filter(Boolean).join(', ')})</span>` : ''}`,
+        sub: `${esc(p.size || 'Average')}<br>${D.rationsFor(z.category)} ration${D.rationsFor(z.category) > 1 ? 's' : ''} a day${['Large', 'Huge', 'Massive'].includes(z.category) ? ', ridable' : ''}`, raw: true, muted: true,
+        title: z.mult !== 1 && z.height !== null ? `Dex ${z.base} m${z.weightBase !== null ? `, ${z.weightBase} kg` : ''} × ${z.mult} for ${p.size}` : '' },
+      { l: 'Held item', v: esc(p.heldItem || '–'), ...itemSummary(R.items.get(p.heldItem)) },
+      ...(tera() ? [{ l: 'Tera Type', v: esc(p.teraType || '–'), title: p.teraUsed ? 'Terastallized this battle' : '' }] : []),
+    ];
+    const cpWarn = kind === 'friendship' && cp < 3;
+    const alerts = [
+      hp <= 0 && ['unsafe', 'Fainted'],
+      ei.canRankUp && ['safe', 'Can Rank up'],
+      evo.ready.length && ['safe', `Can evolve${evo.ready[0].into ? ` into ${evo.ready[0].into}` : ''}`],
+      p.movesPending && ['warn', 'New moves to pick'],
+      rank > (+t.level || 0) + 1 && ['unsafe', 'Won\'t obey: over Trainer Level + 1'],
+      p.readyOn && p.readyOn > camp.today() && ['warn', `Can battle from ${D.shortDate(p.readyOn)}`],
+    ].filter(Boolean);
+    const expPct = ei.next ? Math.max(0, Math.min(100, (+p.exp || 0) / ei.next * 100)) : 100;
+    return `<section class="scr pk-panel ${p.shiny ? 'shiny' : ''}" data-rec="pokemon:${esc(p.id)}">
       <div class="pk-head">${avatar({ species: p.species, gender: p.gender, label: name, bg: typeFill(p.types), cls: 'big' })}
         <div class="grow"><h2>${esc(name)} <span class="muted sub">${g}${esc(p.species && p.species !== name ? `${p.species} · ` : '')}Rank ${rank}</span></h2>
-          <div class="small">${esc([p.ability, p.heldItem && `holding ${p.heldItem}`].filter(Boolean).join(' · ') || 'No ability set')}</div></div>
+          <div class="small">${p.ability ? `<span title="${esc(R.abilities.get(p.ability)?.Description || '')}">${esc(p.ability)}</span>` : 'No ability set'}${p.nature ? ` <span class="sep">◆</span> <span title="${esc(nat && nat.up !== nat.down ? `▲ ${statName(nat.up)}, ▼ ${statName(nat.down)}` : 'No stat change')}">${esc(p.nature)}</span>` : ''}${p.shiny ? ' · ✦ Shiny' : ''}</div></div>
         ${typeLoz(p.types || [], { big: true })}</div>
+      <dl class="pk-facts${tera() ? ' tera' : ''}">${info.map(f => `<div${f.title ? ` title="${esc(f.title)}"` : ''}><dt class="lbl">${f.l}</dt><dd><strong>${f.v}</strong>${f.sub ? `<span class="small${f.raw && !f.muted ? '' : ' muted'}">${f.raw ? f.sub : esc(f.sub)}</span>` : ''}</dd></div>`).join('')}</dl>
+      ${alerts.length ? `<div class="row wrap tight">${alerts.map(([c, x]) => `<span class="badge ${c}">${esc(x)}</span>`).join('')}</div>` : ''}
       <div class="two-tiles">
-        <div class="tile"><div class="lbl">Nature</div><strong>${esc(p.nature || '–')}</strong> ${nat && nat.up !== nat.down ? `<span class="small"><span class="nat-up">▲ ${SHORT[nat.up]}</span> <span class="nat-down">▼ ${SHORT[nat.down]}</span></span>` : ''}</div>
-        <div class="tile"><div class="lbl-row"><span class="lbl">${kind === 'friendship' ? 'Friendship' : kind === 'rage' ? 'Rage' : 'Fear'}</span><strong class="small">${cp} / ${cpMax}</strong></div>
-          <div class="pips ${kind}" aria-label="${cp} of ${cpMax} Companion Points">${Array.from({ length: cpMax }, (_, i) => `<i class="${i < cp ? 'on' : ''}"></i>`).join('')}</div></div></div>
-      <div class="hp-line stepper" data-step="health" data-min="${C.pokemonDeathAt(p)}" data-max="${max}">
-        <button class="pm minus" ${dis(edit)} aria-label="1 damage">−</button>
-        <div class="grow"><div class="lbl-row"><span class="lbl">Health · dies at ${C.pokemonDeathAt(p)}</span><strong>${hp} / ${max}</strong></div><span class="bar ${pct <= 50 ? 'low' : ''}"><span style="width:${pct}%"></span></span></div>
-        <button class="pm plus" ${dis(edit)} aria-label="Heal 1">+</button></div>
-      ${(p.status || []).length ? `<div class="row wrap">${p.status.map(x => `<span class="pill status">${esc(x)}</span>`).join('')}</div>` : ''}
+        <div class="tile cp-tile" data-step="health" data-min="${C.pokemonDeathAt(p)}" data-max="${max}">
+          <div class="lbl-row"><span class="lbl">Health · dies at ${C.pokemonDeathAt(p)}</span><strong>${hp} / ${max}</strong></div>
+          <div class="cp-line"><button class="pm sm minus" ${dis(edit)} aria-label="1 damage">−</button>
+            <span class="bar ${pct <= 50 ? 'low' : ''}"><span style="width:${pct}%"></span></span>
+            <button class="pm sm plus" ${dis(edit && hp < max)} aria-label="Heal 1">+</button></div>
+          ${(p.status || []).length ? `<div class="row wrap tight">${p.status.map(x => `<span class="pill status">${esc(x)}</span>`).join('')}</div>` : ''}</div>
+        <div class="tile cp-tile" data-step="companion.points" data-min="0" data-max="${cpMax}">
+          <div class="lbl-row"><span class="lbl">${kind === 'friendship' ? 'Friendship' : kind === 'rage' ? 'Rage' : 'Fear'}</span><strong>${cp} / ${cpMax}</strong></div>
+          <div class="cp-line"><button class="pm sm minus" ${dis(edit && cp > 0)} aria-label="${kind} −1">−</button>
+            <div class="pips ${kind}" aria-label="${cp} of ${cpMax} Companion Points">${Array.from({ length: cpMax }, (_, i) => `<i class="${i < cp ? 'on' : ''}"></i>`).join('')}</div>
+            <button class="pm sm plus" ${dis(edit && cp < cpMax)} aria-label="${kind} +1">+</button></div>
+          ${cpWarn ? '<span class="badge warn">Friendship check to battle</span>' : ''}
+          ${kind === 'friendship' ? `<button class="key cp-roll friend-check" ${t.stats?.CHA ? '' : 'disabled'} title="${t.stats?.CHA ? `${esc(t.stats.CHA)} + ${cp} vs d10 + ${9 - cp}` : 'The trainer needs a Charm die'} · trainer Charm + Friendship vs ${esc(name)}'s d10 Charm + (9 − Friendship); the trainer wins ties"><strong>${uiIcon('heart')} Friendship check</strong></button>` : ''}</div></div>
       <div><div class="lbl" style="margin-bottom:6px">Roll a stat · die + Rank</div>
-        <div class="roll-keys">${C.POKE_STATS.map(([k, l]) => `<button class="key roll-btn ${mark(k) === ' ▲' ? 'up' : mark(k) === ' ▼' ? 'down' : ''}" data-roll="${dice[k] ? `${dice[k]}! + ${rank}` : ''}" data-why="${esc(name)}: ${l}" ${dice[k] ? '' : 'disabled'}><span class="lbl">${l}${mark(k)}</span><strong>${dice[k] ? `${esc(dice[k])} + ${rank}` : '–'}</strong></button>`).join('')}</div></div>
-      ${lcd(`pokemon:${p.id}`, 'Tap a stat or a move to roll. The roll goes to the roll log.')}
+        <div class="roll-keys pk-stats">${C.POKE_STATS.map(([k, l]) => `<button class="key roll-btn ${mark(k) === ' ▲' ? 'up' : mark(k) === ' ▼' ? 'down' : ''}" data-roll="${dice[k] ? `${dice[k]}! + ${rank}` : ''}" data-why="${esc(name)}: ${l}" ${dice[k] ? '' : 'disabled'}><span class="lbl">${l}${mark(k)}</span><strong>${dice[k] ? `${esc(dice[k])} + ${rank}` : '–'}</strong></button>`).join('')}
+          <button class="key roll-btn" data-roll="d10!" data-why="${esc(name)}: Charm" title="Every Pokemon has a d10 Charm (no Rank added)"><span class="lbl">Charm</span><strong>d10</strong></button></div></div>
+      ${(() => { const l = state.last[`pokemon:${p.id}`]; return `<div class="lcd" data-for="pokemon:${esc(p.id)}" aria-live="polite" ${l ? '' : 'hidden'}>${l ? `<span class="n">${esc(l.n)}</span><span>${esc(l.text)}</span>` : ''}</div>`; })()}
       ${moves.length ? `<div class="move-keys">${moves.map(m => { const mv = R.moves.get(m); const cat = mv?.Category || '';
         const atk = /physical/i.test(cat) ? dice.atk : /special/i.test(cat) ? dice.spa : '';
-        const base = +mv?.['Base Damage'];
-        return `<button class="key ${atk ? 'roll-btn' : 'open-pk'}" ${atk ? `data-roll="${atk}! + ${rank}" data-why="${esc(name)}: ${esc(m)}"` : `data-id="${esc(p.id)}"`} title="${esc(mv?.['Desc. / Effects'] || m)}"><strong>${esc(m)}</strong><span class="sub">${esc(mv ? [mv.Type, cat.replace('Physical', 'Phys').replace('Special', 'Spec'), base > 0 ? base : ''].filter(Boolean).join(' · ') : 'Not in the moves list')}</span></button>`; }).join('')}</div>` : '<p class="small muted">No moves yet: open the sheet to add them.</p>'}
-      <div class="pk-foot"><span>${skills.length ? `Skills: ${esc(skills.join(', '))}` : 'No skills set'}</span><span>EXP ${+p.exp || 0}${ei.next !== null ? ` / ${ei.next}` : ''}${ei.canRankUp ? ' · <strong>can Rank up</strong>' : ''}</span></div>
-      <div class="row wrap"><button class="primary open-pk" data-id="${esc(p.id)}">${edit ? 'Edit sheet' : 'Full sheet'}</button>
-        ${edit ? `<button class="move-place">${p.place === 'box' ? 'To the team' : 'To the box'}</button>` : ''}</div>
+        const base = moveDamage(p, mv);
+        return `<button class="key ${atk ? 'roll-btn' : 'open-pk'}" ${atk ? `data-roll="${atk}! + ${rank}" data-why="${esc(name)}: ${esc(m)}"` : `data-id="${esc(p.id)}"`} title="${esc(mv?.['Desc. / Effects'] || m)}"><strong>${esc(m)}</strong><span class="sub">${mv ? `${typeLoz([mv.Type])} ${categoryIcon(cat)} ${esc([cat, base !== null ? `${base} dmg` : '', mv.PP ? `PP ${p.ppUsed?.[m] ? `${Math.max(0, (parseInt(mv.PP, 10) || 0) - p.ppUsed[m])}/` : ''}${mv.PP}` : ''].filter(Boolean).join(' · '))}` : 'Not in the moves list'}</span></button>`; }).join('')}</div>` : '<p class="small muted">No moves yet: open the sheet to add them.</p>'}
+      <div class="two-tiles pk-lower">
+        <div class="tile"><div class="lbl">Skills · +1 when relevant</div>
+          <div class="pk-skills">${p.speciesSkill ? `<span class="chip-i" title="Species skill"><strong>${esc(p.speciesSkill)}</strong></span>` : ''}${p.randomSkill ? `<span class="chip-i" title="Random skill"><strong>${esc(p.randomSkill)}</strong></span>` : ''}${!p.speciesSkill && !p.randomSkill ? '<span class="muted">None set</span>' : ''}</div></div>
+        <div class="tile exp-tile"><div class="lbl-row"><span class="lbl">EXP${p.growth && p.growth !== 'Standard' ? ` · ${esc(p.growth)}` : ''}</span><strong>${+p.exp || 0}${ei.next !== null ? ` / ${ei.next}` : ''}</strong></div>
+          <span class="bar ${ei.canRankUp ? 'full' : ''}"><span style="width:${expPct}%"></span></span>
+          <div class="small muted exp-meta"><span>${below ? 'Gains doubled (below Trainer Level)' : ''}</span><span>${ei.next === null ? 'Rank 10: the highest Rank' : `Rank ${rank + 1}`}</span></div>
+          ${edit ? `<div class="exp-btns"><button class="add-exp small" data-n="-0.5" aria-label="EXP −0.5" ${(+p.exp || 0) > 0 ? '' : 'disabled'}>−½</button>${[0.5, 1, 2].map(n => `<button class="add-exp small" data-n="${n}" aria-label="EXP +${n * (below ? 2 : 1)}">+${n * (below ? 2 : 1)}</button>`).join('')}</div>
+          ${ei.canRankUp ? '<button class="primary rank-up">Rank up</button>' : ''}` : ''}</div></div>
+      <div class="row wrap"><button class="primary open-pk icon-btn" data-id="${esc(p.id)}" aria-label="${edit ? 'Edit sheet' : 'Full sheet'}">${edit ? `${uiIcon('pencil')}<span class="btn-label">Edit sheet</span>` : 'Full sheet'}</button>
+        ${edit ? `<button class="move-place icon-btn" aria-label="${p.place === 'box' ? 'To the team' : 'To the box'}">${uiIcon('box')}<span class="btn-label">${p.place === 'box' ? 'To the team' : 'To the box'}</span></button>` : ''}</div>
     </section>`;
   }
 
@@ -309,7 +387,7 @@ export function mount(root, ctx, param) {
         <button class="set-full" data-f="health" data-v="${max}" ${dis(edit)}>Full</button>
       </div>
       <p class="small ${hp <= 0 ? 'neg' : 'muted'}">Max Health = 5 + Physique die max (${C.dieMax(t.stats?.PHY) || '?'}). ${hp <= C.trainerDeathAt(t) ? '<strong>Dead</strong>: at or below' : 'Dies at'} ${C.trainerDeathAt(t)} Health.</p>
-      ${statusEditor(t, edit, C.TRAINER_STATUS_MAX)}
+      ${statusEditor(t, edit)}
     </section>
     <section class="card">
       <h2>Stats <span class="badge ${spent > C.POINT_BUY ? 'unsafe' : spent === C.POINT_BUY ? 'safe' : ''}">${spent}/${esc(C.POINT_BUY)} points</span></h2>
@@ -413,13 +491,12 @@ export function mount(root, ctx, param) {
   }
 
   /** Status conditions as removable chips, plus a dropdown to add one. `max` caps how many (trainers: 3). */
-  function statusEditor(rec, edit, max = Infinity) {
+  function statusEditor(rec, edit) {
     const list = rec.status || [];
     const left = C.STATUSES.filter(s => !list.includes(s));
-    const full = list.length >= max;
     return `<div class="status-row row wrap">${list.map((s, i) => `<span class="badge status">${esc(s)}${edit ? ` <button class="icon remove-status" data-i="${i}" aria-label="Remove ${esc(s)}">×</button>` : ''}</span>`).join('') || '<span class="muted small">No status conditions</span>'}
-      ${edit && !full ? `<select class="add-status" aria-label="Add a status condition"><option value="">Add a condition…</option>${left.map(s => `<option>${esc(s)}</option>`).join('')}</select>` : ''}
-      ${Number.isFinite(max) ? `<span class="muted small">${list.length}/${max}${full ? ': a trainer can have up to three at once' : ''}</span>` : ''}</div>`;
+      ${edit && left.length ? `<select class="add-status" aria-label="Add a status condition"><option value="">Add a condition…</option>${left.map(s => `<option>${esc(s)}</option>`).join('')}</select>` : ''}
+      </div>`;
   }
 
   function fameEditor(t, edit) {
@@ -534,6 +611,57 @@ export function mount(root, ctx, param) {
       }
       m.close();
       state.openPk = p.id; draw();
+    };
+  }
+
+  // ---------------------------------------------------------------- an hour of rest (Rules/06)
+  /** Rest for an hour: each creature regains 1 Health (a fainted one only every 2 hours), removes one
+   *  status condition (never Asleep, Burned, Frozen, Paralyzed or Poisoned, 🏠 Rules/13) and regains all spent PP of one move. */
+  function restDialog(t) {
+    const team = pokemonOf(t.id).filter(p => p.place !== 'box');
+    const tmax = C.trainerMaxHealth(t), thp = t.health ?? tmax;
+    const ppMax = name => parseInt(R.moves.get(name)?.PP, 10) || 0;
+    const spent = p => Object.entries(p.ppUsed || {}).filter(([, n]) => +n > 0).sort((a, b) => b[1] - a[1]);
+    const statusSel = (key, list) => {   // rest can't remove D.REST_KEEPS conditions; one other can be removed
+      const left = list.filter(s => !D.REST_KEEPS.includes(s));
+      const ends = list.filter(s => D.REST_KEEPS.includes(s));
+      return `${ends.length ? `<span class="small muted" title="Cured by an item, move, ability, fainting or a Pokemon Center (Rules/13)">${esc(ends.join(', '))} stay${ends.length > 1 ? '' : 's'}: rest can't cure ${ends.length > 1 ? 'them' : 'it'}.</span>` : ''}
+        ${left.length ? `<label class="small">Remove <select name="st-${key}"><option value="">Nothing</option>${left.map((s, i) => `<option ${i === 0 ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select></label>` : ''}
+        ${!list.length ? '<span class="small muted">No conditions</span>' : ''}`;
+    };
+    const hpLine = (hp, max) => { const to = Math.min(max, hp <= 0 ? hp : hp + 1); return `<span class="small">Health ${hp} → <strong>${to}</strong> / ${max}${hp <= 0 ? ' <span class="muted">(fainted: 1 Health per 2 hours)</span>' : ''}</span>`; };
+    const rows = team.map(p => {
+      const max = C.pokemonMaxHealth(p), hp = p.health ?? max, sp = spent(p);
+      return `<div class="rest-row"><div class="rest-who">${avatar({ species: p.species, gender: p.gender, label: p.nickname || p.species, bg: typeFill(p.types), cls: 'sm' })}<strong>${esc(p.nickname || p.species)}</strong></div>
+        ${hpLine(hp, max)}${statusSel(p.id, p.status || [])}
+        ${sp.length ? `<label class="small">Restore PP <select name="pp-${esc(p.id)}">${sp.map(([m, n], i) => `<option value="${esc(m)}" ${i === 0 ? 'selected' : ''}>${esc(m)} (PP ${Math.max(0, ppMax(m) - n)}/${ppMax(m) || '?'})</option>`).join('')}</select></label>` : '<span class="small muted">No PP spent</span>'}</div>`;
+    }).join('');
+    const m = modal(`${t.name}: rest an hour`, `<form class="form rest-form">
+      <p class="muted small">An uninterrupted hour of rest (Rules/06): 1 Health, one status condition removed and one move's PP restored for each. Asleep, Burned, Frozen, Paralyzed and Poisoned need a cure instead (🏠 Rules/13). Pokemon in their balls rest too.</p>
+      <div class="rest-row"><div class="rest-who"><strong>${esc(t.name)}</strong></div>${hpLine(thp, tmax)}${statusSel('trainer', t.status || [])}</div>
+      ${rows || '<p class="muted small">No Pokemon on the team.</p>'}
+      <div class="row end"><button type="button" class="cancel">Cancel</button><button class="primary">Rest</button></div></form>`);
+    m.el.querySelector('.modal').classList.add('wide');
+    const f = m.el.querySelector('form');
+    m.el.querySelector('.cancel').onclick = m.close;
+    const restOne = (rec, max, key) => {
+      const hp = rec.health ?? max;
+      const pick = f.elements[`st-${key}`]?.value || '';
+      return { health: Math.min(max, hp <= 0 ? hp : hp + 1), status: (rec.status || []).filter(s => s !== pick || D.REST_KEEPS.includes(s)) };
+    };
+    f.onsubmit = async ev => {
+      ev.preventDefault();
+      const done = [];
+      const tr = camp.get('trainers', t.id);
+      await camp.put('trainers', { ...tr, ...restOne(tr, tmax, 'trainer') }, `${t.name}: rested an hour`);
+      for (const p0 of team) {
+        const p = camp.get('pokemon', p0.id), upd = { ...p, ...restOne(p, C.pokemonMaxHealth(p), p.id) };
+        const mv = f.elements[`pp-${p.id}`]?.value;
+        if (mv) { upd.ppUsed = { ...(p.ppUsed || {}) }; delete upd.ppUsed[mv]; done.push(`${p.nickname || p.species}: ${mv}`); }
+        await camp.put('pokemon', upd, `${p.nickname || p.species}: rested an hour`);
+      }
+      m.close();
+      toast(`${t.name} and the team rest for an hour.${done.length ? ` PP restored: ${done.join(', ')}.` : ''}`);
     };
   }
 
@@ -685,6 +813,30 @@ export function mount(root, ctx, param) {
     return `<p class="small muted">Last Care Day ${esc(D.shortDate(last))}${today && today <= until ? `: can gain Friendship until ${esc(D.shortDate(until))}` : ''}. Next Care Day from ${esc(D.shortDate(D.addDays(last, 7)))}.</p>`;
   }
 
+  /** A held item's effect, cut to its first sentence for the card; the whole text goes in the tooltip. */
+  function itemSummary(row) {
+    if (!row) return {};
+    const effect = String(row.Effect || row.Description || '').replace(/[*_`]/g, '').trim();
+    const full = [row.Trigger, effect].filter(x => x && String(x).trim()).join(': ');
+    if (!full) return {};
+    // up to two sentences, about two lines of the wide box
+    let short = full.match(/^(?:.*?[.!?](?=\s|$)){1,2}/)?.[0] || full;
+    if (short.length > 200) short = full.match(/^.*?[.!?](?=\s|$)/)?.[0] || short;
+    if (short.length > 200) short = `${short.slice(0, 198).replace(/\s+\S*$/, '')}…`;
+    return { sub: short, title: full };
+  }
+
+  /** A move's damage before crits and weaknesses: Base Damage + STAB (+1 more if the Tera Type matches too) + half Rank. */
+  function moveDamage(p, mv) {
+    const base = +mv?.['Base Damage'];
+    if (!Number.isFinite(base) || base <= 0) return null;
+    const types = p.types || [];
+    const teraNow = tera() && p.teraUsed && p.teraType;
+    const stab = types.includes(mv.Type) || (teraNow && p.teraType === mv.Type);
+    const both = teraNow && types.includes(mv.Type) && p.teraType === mv.Type;
+    return base + (stab ? 1 : 0) + (both ? 1 : 0) + Math.floor((+p.rank || 1) / 2);
+  }
+
   function moveRow(p, i, dice, edit) {
     const name = p.moves?.[i] || '';
     const mv = R.moves.get(name);
@@ -698,7 +850,7 @@ export function mount(root, ctx, param) {
       const base = +mv['Base Damage'];
       const dmg = Number.isFinite(base) && base > 0 ? base + (stab ? 1 : 0) + (both ? 1 : 0) + Math.floor((+p.rank || 1) / 2) : null;
       const atk = /physical/i.test(cat) ? dice.atk : /special/i.test(cat) ? dice.spa : dice.hp;
-      info = `<p class="small move-info">${typeLoz([mv.Type])} ${esc(cat)} · ${esc(mv.Range || '')} · PP ${esc(mv.PP || '–')}${mv.Priority && mv.Priority !== 'No' ? ` · Priority ${esc(mv.Priority)}` : ''}
+      info = `<p class="small move-info">${typeLoz([mv.Type])} ${categoryIcon(cat)} ${esc(cat)} · ${esc(mv.Range || '')} · PP ${esc(mv.PP || '–')}${mv.Priority && mv.Priority !== 'No' ? ` · Priority ${esc(mv.Priority)}` : ''}
         ${dmg !== null ? ` · <strong>${dmg} damage</strong>${stab ? ' (STAB)' : ''}` : ''}
         ${atk ? ` <button class="roll-btn small" data-roll="${atk}!" data-why="${esc(p.nickname || p.species)}: ${esc(name)}">Roll ${esc(atk)}</button>` : ''}</p>
         <details><summary class="small">Effect</summary><p class="small">${md(mv['Desc. / Effects'] || '')}</p></details>`;
@@ -982,7 +1134,7 @@ export function mount(root, ctx, param) {
         <div><div class="small">No. ${esc(no(name) || '?')}${known && title ? ` · ${esc(title)}` : ''} · ${{ caught: 'caught', seen: 'seen', unknown: 'not seen yet' }[st]}</div>
           <h2>${known ? esc(name) : '???'}</h2>${known ? typeLoz(info?.types || []) : ''}</div></div>
       ${known && info ? `${has(entry) ? `<div class="tile"><div class="lbl">Pokedex entry</div><div class="small">${esc(entry)}</div></div>` : ''}
-      <div class="three-tiles">${cell('Catch die', info.catchDie)}${cell('Species skill', info.speciesSkill)}${cell('Rarity · size', [info.rarity, g('Size')].filter(Boolean).join(' · '))}</div>
+      <div class="three-tiles">${cell('Catch die', info.catchDie)}${cell('Species skill', info.speciesSkill)}${cell('Rarity', info.rarity)}</div>
       ${facts.length ? `<div class="three-tiles">${facts.map(([l, v]) => cell(l, v)).join('')}</div>` : ''}
       ${has(eggs) ? `<div class="tile"><div class="lbl">Egg groups</div><div class="small">${esc(eggs)}</div></div>` : ''}
       <div class="tile"><div class="lbl">Stat dice</div><div class="dex-dice">${C.POKE_STATS.map(([k]) => `<span><span class="lbl">${esc(SHORT[k])}</span><strong>${esc(info.base[k] || '–')}</strong></span>`).join('')}</div></div>
@@ -1096,7 +1248,7 @@ export function mount(root, ctx, param) {
       const text = `${why} · ${formatResult(r)}`;
       const shown = rec && root.querySelector(`.lcd[data-for="${CSS.escape(rec)}"]`);
       if (rec) state.last[rec] = { n: r.total, text };
-      if (shown) shown.innerHTML = `<span class="n">${esc(r.total)}</span><span>${esc(text)}</span>`;
+      if (shown) { shown.hidden = false; shown.innerHTML = `<span class="n">${esc(r.total)}</span><span>${esc(text)}</span>`; }
       else toast(`${why}: ${formatResult(r)}`);
     } catch (e) { toast(e.message, { error: true }); }
   }
@@ -1111,7 +1263,6 @@ export function mount(root, ctx, param) {
         if (!r || !v) return;
         const list = r.rec.status || [];
         if (list.includes(v)) return;
-        if (r.coll === 'trainers' && list.length >= C.TRAINER_STATUS_MAX) { toast('A trainer can have up to three conditions at once.', { error: true }); return; }
         r.rec.status = [...list, v];
         await save(r.coll, r.rec, `Status: ${v}`);
         return;
@@ -1165,7 +1316,7 @@ export function mount(root, ctx, param) {
       const b = e.target.closest('button');
       if (!b) return;
       if (b.matches('.roll-btn')) { if (b.dataset.roll) rollNow(b.dataset.roll, b.dataset.why, b.closest('[data-rec]')?.dataset.rec); return; }
-      const stepper = b.closest('[data-step]');
+      const stepper = b.matches('.plus, .minus') && b.closest('[data-step]');
       if (stepper) {
         const r = recOf(b); if (!r) return;
         const f = stepper.dataset.step, by = b.matches('.plus') ? 1 : -1;
@@ -1181,17 +1332,39 @@ export function mount(root, ctx, param) {
         const max = stepper.dataset.max === '' ? Infinity : +stepper.dataset.max;
         const cur = +(getPath(r.rec, f) ?? (f === 'health' ? (r.coll === 'pokemon' ? C.pokemonMaxHealth(r.rec) : C.trainerMaxHealth(r.rec)) : 0));
         setPath(r.rec, f, Math.max(min, Math.min(max, cur + by)));
+        if (f === 'health' && cur > 0 && r.rec.health <= 0) r.rec.status = [];   // fainting clears conditions (🏠 Rules/13)
         await save(r.coll, r.rec, f === 'health' ? 'Health' : f === 'honour' ? 'Honour' : f);
         return;
       }
       if (b.matches('.set-full')) { const r = recOf(b); if (r) { r.rec.health = +b.dataset.v; await save(r.coll, r.rec, 'Health'); } return; }
       if (b.matches('.remove-status')) { const r = recOf(b); if (r) { r.rec.status.splice(+b.dataset.i, 1); await save(r.coll, r.rec, 'Status'); } return; }
+      if (b.matches('.friend-check')) {
+        // 🏠 Rules/03: trainer Charm + Friendship vs the Pokemon's d10 Charm + (9 − Friendship); the trainer wins ties
+        const r = recOf(b); if (!r) return;
+        const p = r.rec, t = camp.get('trainers', p.trainerId), cp = +p.companion?.points || 0;
+        if (!t?.stats?.CHA) return;
+        const pn = p.nickname || p.species || 'Pokemon';
+        try {
+          const a = roll(`${t.stats.CHA}! + ${cp}`), d = roll(`d10! + ${9 - cp}`);
+          const why = `Friendship check: ${t.name} vs ${pn}`;
+          await camp.addRoll({ expr: `${t.stats.CHA}! + ${cp}`, result: a, why: `${why} (${t.name})` });
+          await camp.addRoll({ expr: `d10! + ${9 - cp}`, result: d, why: `${why} (${pn})` });
+          const ok = a.total >= d.total;
+          const rk = `pokemon:${p.id}`, text = `Friendship check: ${t.name} ${formatResult(a)} vs ${pn} ${formatResult(d)} · ${ok ? `${pn} listens` : `${pn} refuses`}`;
+          state.last[rk] = { n: ok ? '✓' : '✗', text };
+          const shown = root.querySelector(`.lcd[data-for="${CSS.escape(rk)}"]`);
+          if (shown) { shown.hidden = false; shown.innerHTML = `<span class="n">${esc(state.last[rk].n)}</span><span>${esc(text)}</span>`; }
+          toast(`${t.name} ${a.total} vs ${pn} ${d.total}: ${ok ? `${pn} listens` : `${pn} refuses and acts in its own interest`}`, ok ? {} : { error: true });
+        } catch (e) { toast(e.message, { error: true }); }
+        return;
+      }
       if (b.matches('.add-exp')) {
         const r = recOf(b); if (!r) return;
         const t = camp.get('trainers', r.rec.trainerId);
-        const n = +b.dataset.n * ((+r.rec.rank || 1) < (+t?.level || 0) ? 2 : 1);
-        r.rec.exp = (+r.rec.exp || 0) + n;
-        await save(r.coll, r.rec, `EXP +${n}`);
+        const raw = +b.dataset.n;
+        const n = raw < 0 ? raw : raw * ((+r.rec.rank || 1) < (+t?.level || 0) ? 2 : 1);
+        r.rec.exp = Math.max(0, (+r.rec.exp || 0) + n);
+        await save(r.coll, r.rec, `EXP ${n < 0 ? '' : '+'}${n}`);
         return;
       }
       if (b.matches('.rank-up')) {
@@ -1234,9 +1407,11 @@ export function mount(root, ctx, param) {
     if (b.matches('.new-trainer')) return newTrainerForm();
     if (b.matches('.open-trainer')) { state.tab = narrow() ? 'trainer' : 'pokemon'; state.selPk = null; return ctx.go(`team/${b.dataset.id}`); }
     if (b.matches('.back')) return ctx.go('team/@list');
+    if (b.matches('.tr-sprite') && t && canEdit(t)) return spriteDialog(t);
     if (b.matches('.tab') && b.dataset.tab) { state.tab = b.dataset.tab; return draw(); }
     if (b.matches('.pick-pk')) { state.selPk = b.dataset.id; if (narrow()) { draw(); root.querySelector('.pk-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; } return draw(); }
     if (b.matches('.go-sheet')) { state.tab = 'sheet'; return draw(); }
+    if (b.matches('.rest-hour') && t) return restDialog(t);
     if (b.matches('.go-box')) { state.tab = 'box'; return draw(); }
     if (b.matches('.bag-cat')) { state.bagCat = b.dataset.c || ''; return draw(); }
     if (b.matches('.lg-mode')) {

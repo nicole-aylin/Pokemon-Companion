@@ -8,8 +8,12 @@ rules_version = '2';
 //   still lists them as a member. The app writes the pass after sign-in (backend.js). Checking it
 //   costs two Firestore reads per sprite the first time a device loads it (it's kept after that).
 //   The first time you publish this, the console asks to let Storage read Firestore: allow it.
-// - Nobody can write through the app. tools/upload_sprites.py uploads them with your own Google
-//   Cloud sign-in, which these rules don't apply to.
+// - Nobody can write Pokemon sprites through the app. tools/upload_sprites.py uploads them with your
+//   own Google Cloud sign-in, which these rules don't apply to.
+// - Trainer sprites, trainers/<campaign>/<trainer>/sprite.webp: the campaign's members can read
+//   them. Only the trainer's player (the sheet's owner) or the campaign owner can upload or remove
+//   one, and an upload must be a WebP of at most 100 KB. (The app also checks it's 256 × 256
+//   pixels, which rules can't see.) Each check reads the campaign, and an upload reads the trainer.
 // - Everything else in the bucket is closed.
 service firebase.storage {
   match /b/{bucket}/o {
@@ -19,6 +23,20 @@ service firebase.storage {
       let campaign = /databases/(default)/documents/campaigns/$(firestore.get(pass).data.cid);
       return firestore.exists(pass) && firestore.exists(campaign)
         && me in firestore.get(campaign).data.get('members', []);
+    }
+    function verified() { return request.auth != null && request.auth.token.email_verified == true; }
+    function campaign(cid) { return firestore.get(/databases/(default)/documents/campaigns/$(cid)).data; }
+    function member(cid) { return request.auth.token.email.lower() in campaign(cid).get('members', []); }
+    function mayChange(cid, tid) {
+      let me = request.auth.token.email.lower();
+      return campaign(cid).ownerEmail == me
+        || firestore.get(/databases/(default)/documents/campaigns/$(cid)/trainers/$(tid)).data.get('owner', '') == me;
+    }
+    match /trainers/{cid}/{tid}/{file} {
+      allow read: if verified() && file == 'sprite.webp' && member(cid);
+      allow create, update: if verified() && file == 'sprite.webp' && member(cid) && mayChange(cid, tid)
+        && request.resource.size <= 100 * 1024 && request.resource.contentType == 'image/webp';
+      allow delete: if verified() && file == 'sprite.webp' && member(cid) && mayChange(cid, tid);
     }
     match /sprites/{file} {
       allow read: if request.auth != null && request.auth.token.email_verified == true && player();

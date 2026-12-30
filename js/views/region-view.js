@@ -269,7 +269,7 @@ export function mount(root, ctx, param = '') {
     add('Local type', esc(p.localType));
     if (p.services) {
       const s = p.services;
-      const list = [s.pokemart !== false && `<a href="#marts/${esc(p.id)}">Pokemart</a>`, s.pokemonCenter && 'Pokemon Center', s.gym && `${esc(s.gym.type)} Gym${s.gym.leader ? ` (Leader: ${esc(s.gym.leader)})` : ''}`, s.contestHall && esc(s.contestHall)].filter(Boolean);
+      const list = [s.pokemart !== false && `<a href="#marts/${esc(p.id)}">Pokemart</a>`, s.pokemonCenter && 'Pokemon Center', s.gym && `${esc(s.gym.name || `${s.gym.type} Gym`)}${s.gym.name ? ` (${esc(s.gym.type)})` : ''}${s.gym.badge ? `, ${esc(s.gym.badge)}` : ''}${s.gym.leader ? ` (Leader: ${esc(s.gym.leader)})` : ''}`, s.contestHall && esc(s.contestHall)].filter(Boolean);
       add('Services', list.join(', ') || 'None');
     }
     if (p.route) {
@@ -351,7 +351,7 @@ export function mount(root, ctx, param = '') {
       tiles.push(cell('Encounter DC', esc(p.route.dc ?? '–'), esc(p.route.terrain || '')));
     } else if (p.services) {
       tiles.push(cell('Mart', s.pokemart !== false ? `<a href="#marts/${esc(p.id)}">Pokemart</a>` : 'None', s.pokemonCenter ? 'and a Pokemon Center' : ''));
-      tiles.push(cell('Gym', s.gym ? `${esc(s.gym.type)} Gym` : 'None', s.gym?.leader ? `Leader: ${esc(s.gym.leader)}` : ''));
+      tiles.push(cell('Gym', s.gym ? esc(s.gym.name || `${s.gym.type} Gym`) : 'None', [s.gym?.badge && esc(s.gym.badge), s.gym?.leader && `Leader: ${esc(s.gym.leader)}`].filter(Boolean).join(' · ')));
       tiles.push(cell('Contest hall', s.contestHall ? esc(s.contestHall) : 'None'));
     }
     const w = here ? W.weatherOn(camp, camp.today()) : null;
@@ -441,6 +441,8 @@ export function mount(root, ctx, param = '') {
           <label class="check"><input type="checkbox" name="pokemonCenter" ${s.pokemonCenter !== false ? 'checked' : ''}> Pokemon Center</label></fieldset>
         <div class="two"><label>Gym type <input name="gymType" maxlength="20" value="${esc(s.gym?.type || '')}" placeholder="None"></label>
           <label>Gym leader <input name="gymLeader" maxlength="60" value="${esc(s.gym?.leader || '')}"></label></div>
+        <div class="two"><label>Gym name <input name="gymName" maxlength="60" value="${esc(s.gym?.name || '')}" placeholder="Optional, e.g. Tidewater Gym"></label>
+          <label>Badge name <input name="gymBadge" maxlength="60" value="${esc(s.gym?.badge || '')}" placeholder="Optional, e.g. Current Badge"></label></div>
         <label>Contest hall <input name="contestHall" maxlength="60" value="${esc(s.contestHall || '')}" placeholder="None, or e.g. Contest Hall"></label>
         <p class="muted small">This town's mart stock and its changes to the regional mart list are on the Marts screen${p ? ` (<a href="#marts/${esc(p.id)}">open this mart</a>)` : ''}.</p>` : ''}
       ${kind === 'route' || kind === 'ferry' ? `<div class="two"><label>From ${placeSelect('end0', p?.route?.ends?.[0])}</label><label>To ${placeSelect('end1', p?.route?.ends?.[1])}</label></div>
@@ -477,7 +479,7 @@ export function mount(root, ctx, param = '') {
     if (kind === 'city' || kind === 'town') {
       p.theme = v('theme'); p.localType = v('localType');
       p.services = { pokemart: f.has('pokemart'), pokemonCenter: f.has('pokemonCenter'),
-        gym: v('gymType') ? { type: v('gymType'), leader: v('gymLeader') } : null, contestHall: v('contestHall') };
+        gym: v('gymType') ? { type: v('gymType'), leader: v('gymLeader'), name: v('gymName'), badge: v('gymBadge') } : null, contestHall: v('contestHall') };
     }
     if (kind === 'route' || kind === 'ferry') {
       const ends = [v('end0'), v('end1')];

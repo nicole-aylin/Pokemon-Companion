@@ -346,8 +346,9 @@ export function mount(root, ctx, param) {
         <button class="remove-spec" data-k="typeSpecs" data-i="${i}" ${dis(edit)}>Remove</button></div>`).join('')}
       <button class="add-spec" data-k="typeSpecs" ${dis(edit)}>Add a Type Specialization</button>
       <h3>Other Specialization</h3>
-      ${(t.specs || []).map((s, i) => `<div class="row wrap">${txt(`specs.${i}.name`, s.name, edit, 'maxlength="40" placeholder="What it covers, e.g. Sailing" aria-label="Specialization"')}
+      ${(t.specs || []).map((s, i) => `<div class="row wrap">${txt(`specs.${i}.name`, s.name, edit, `maxlength="40" placeholder="${esc(s.free && C.FREE_SPEC_ARCHETYPES[s.from] ? C.FREE_SPEC_ARCHETYPES[s.from] : 'What it covers, e.g. Sailing')}" aria-label="Specialization"`)}
         <label class="inline">Points ${num(`specs.${i}.points`, s.points, edit, `min="0" max="${C.SKILL_MAX}" class="pts"`)}</label>
+        ${s.free ? `<span class="badge safe" title="This point doesn't come out of the Skill Points">+${+s.free} free (${esc(s.from || 'Archetype')})</span>` : ''}
         <button class="remove-spec" data-k="specs" data-i="${i}" ${dis(edit)}>Remove</button></div>`).join('')}
       <button class="add-spec" data-k="specs" ${dis(edit)}>Add an Other Specialization</button>
       <p class="muted small">Skill Check = Stat Die + Trainer Level + Skill Points. 6 points at the start, 3 more each level, at most ${C.SKILL_MAX} in one skill. A specialization's points are added to a roll it relates to, on top of the skill's points: switch it on above the skills before rolling.</p>
@@ -798,19 +799,36 @@ export function mount(root, ctx, param) {
   }
 
   // ---------------------------------------------------------------- progress (feature 20)
+  /** The town whose gym is of this type, from the region notes (a gym's type may list several, e.g. "Fairy / Water"). */
+  function gymOf(ty) {
+    const t = ty.toLowerCase();
+    return camp.all('locations').find(l => String(l.services?.gym?.type || '').split(/[\/,&]| and /i).some(x => x.trim().toLowerCase() === t));
+  }
+  /** A badge slot's name, first found of: the badge's name, its gym's name, its gym's type. A badge
+   *  already won uses what was saved with it, then the region notes' gym of that type. A gym with no
+   *  name of its own is "<town> Gym". */
+  function badgeLabel(ty, b) {
+    const g = gymOf(ty);
+    if (b?.name || g?.services.gym.badge) return b?.name || g.services.gym.badge;
+    const saved = b?.gym ? String(b.gym).replace(/\s*\([A-Za-z]+\)\s*$/, '').trim() : '';
+    const town = saved || (g && (g.services.gym.name || g.name));
+    return town ? (/\bgym\b/i.test(town) ? town : `${town} Gym`) : ty;
+  }
   /** One badge slot per type: lit when the trainer has a badge of that type. Tapping one adds it (with
-   *  today's in-game date and the gym of that type) or removes it. */
+   *  today's in-game date and the gym of that type) or removes it. Each slot is named after its badge or gym (badgeLabel). */
   function badgeCase(t, edit) {
     const have = new Map();
     for (const b of t.badges || []) { const ty = C.badgeType(b); if (ty && !have.has(ty)) have.set(ty, b); }
     const won = C.TYPES.filter(ty => have.has(ty));
     return `<div class="badge-case">${C.TYPES.map(ty => {
       const b = have.get(ty);
-      const tip = b ? `${ty}: ${b.name || `${ty} badge`}${b.gym ? `, ${b.gym}` : ''}${b.date ? `, ${D.shortDate(b.date)}` : ''}` : `${ty}: not yet`;
-      return `<button class="gym-badge ${b ? 'on' : ''}" data-type="${ty}" title="${esc(tip)}" aria-label="${esc(tip)}" aria-pressed="${!!b}" ${edit ? '' : 'disabled'}>${badgeSvg(ty, !!b, { label: tip })}<span class="badge-name">${esc(ty)}</span></button>`;
+      const label = badgeLabel(ty, b);
+      const what = label === ty ? `${ty} badge` : /\bbadge$/i.test(label) ? `${label} (${ty})` : `${label} badge (${ty})`;
+      const tip = b ? `${what}${b.date ? `, ${D.shortDate(b.date)}` : ''}` : `${what}: not yet`;
+      return `<button class="gym-badge ${b ? 'on' : ''}" data-type="${ty}" title="${esc(tip)}" aria-label="${esc(tip)}" aria-pressed="${!!b}" ${edit ? '' : 'disabled'}>${badgeSvg(ty, !!b, { label: tip })}<span class="badge-name">${esc(label)}</span></button>`;
     }).join('')}</div>
-    ${won.length ? `<p class="small prog-dates">${won.map(ty => `${esc(ty)} <span class="muted">${esc(have.get(ty).date ? D.shortDate(have.get(ty).date) : '')}</span>`).join(' · ')}</p>` : ''}
-    ${edit ? '<p class="muted small">Tap a type to add its badge, or again to remove it.</p>' : ''}`;
+    ${won.length ? `<p class="small prog-dates">${won.map(ty => `${esc(badgeLabel(ty, have.get(ty)))} <span class="muted">${esc(have.get(ty).date ? D.shortDate(have.get(ty).date) : '')}</span>`).join(' · ')}</p>` : ''}
+    ${edit ? '<p class="muted small">Tap a badge to add it, or again to remove it.</p>' : ''}`;
   }
 
   /** The campaign's contest halls, each with its ribbon's name (the hall's name, for now). */
@@ -996,17 +1014,22 @@ export function mount(root, ctx, param) {
       e.preventDefault();
       const n = tally();
       if (n > C.POINT_BUY) { f.querySelector('.msg').textContent = `That's ${n} points: the point buy is 15.`; f.querySelector('.msg').className = 'small neg'; return; }
+      const arch = f.archetype.value;
+      const freeSpec = C.FREE_SPEC_ARCHETYPES[arch];
       const t = {
         id: newId(), owner: camp.isOwner ? f.owner.value : me, name: f.name.value.trim(),
-        archetypes: [f.archetype.value],
+        archetypes: [arch],
+        specs: [],
         stats: stats(), level: 0, skills: {}, typeSpecs: [], honour: 0, fame: { league: 0, contest: 0, public: 0 },
         badges: [], ribbons: [], stickers: [], teraOrb: true, dex: { seen: [], caught: [] },
         status: [], notes: '', at: Date.now(),
       };
+      C.syncFreeSpecs(t);
       t.health = C.trainerMaxHealth(t);
       await camp.put('trainers', t, `Made trainer ${t.name}`);
       m.close();
       if (n < C.POINT_BUY) toast(`${t.name} has ${C.POINT_BUY - n} stat points left to spend.`);
+      if (freeSpec) toast(`${arch}: ${t.name} gets a free point in an Other Specialization. Name it on the Skills tab.`);
       ctx.go(`team/${t.id}`);
     };
   }
@@ -1113,7 +1136,15 @@ export function mount(root, ctx, param) {
       if (f === 'level') v = Math.max(0, Math.min(10, +v || 0));
       if (f === 'rank') v = Math.max(1, Math.min(10, +v || 1));
       setPath(r.rec, f, v);
-      if (f.startsWith('archetypes.')) r.rec.archetypes = r.rec.archetypes.map(a => a || '');
+      if (f.startsWith('archetypes.')) {
+        r.rec.archetypes = r.rec.archetypes.map(a => a || '');
+        const before = (r.rec.specs || []).filter(s => s.free).map(s => s.from).join();
+        if (C.syncFreeSpecs(r.rec)) {
+          const now = (r.rec.specs || []).filter(s => s.free).map(s => s.from);
+          const added = now.filter(a => !before.split(',').includes(a));
+          if (added.length) toast(`${added.join(' and ')}: ${r.rec.name} gets a free point in an Other Specialization. Name it on the Skills tab.`);
+        }
+      }
       await save(r.coll, r.rec, el.closest('label')?.firstChild?.textContent?.trim() || f);
     });
 
@@ -1272,8 +1303,8 @@ export function mount(root, ctx, param) {
         t.badges = t.badges.filter(x => C.badgeType(x) !== ty);
         return save('trainers', t, `Removed the ${ty} badge`);
       }
-      const gym = camp.all('locations').find(l => l.services?.gym?.type === ty);
-      t.badges = [...(t.badges || []), { type: ty, name: '', gym: gym ? `${gym.name} (${ty})` : '', date: C.gameDate(camp) }];
+      const gym = gymOf(ty);
+      t.badges = [...(t.badges || []), { type: ty, name: gym?.services.gym.badge || '', gym: gym ? `${gym.services.gym.name || gym.name} (${ty})` : '', date: C.gameDate(camp) }];
       await save('trainers', t, `Added the ${ty} badge`);
       return toast(`${ty} badge added. Raise ${t.name}'s Trainer Level on the Trainer tab if this gym gives one.`);
     }

@@ -10,7 +10,7 @@
 //
 // Records:
 //   trainers/{id}  { owner (email), name, archetypes [], stats {FORT,PHY,EDU,AWR,CHA}, level,
-//                    skills {skill: points}, typeSpecs [{type, points}], specs [{name, points}]
+//                    skills {skill: points}, typeSpecs [{type, points}], specs [{name, points, free?, from?}]
 //                    (🏠 non-type specializations), health, honour, fame {league, contest, public},
 //                    badges [{type, name, gym, date}], ribbons [{name, hall, hallId, category, date}]
 //                    (category: Cool, Beauty, Cute, Clever, Tough or ''), grandFestival, stickers [],
@@ -54,9 +54,57 @@ export const SKILLS = [
 export const SKILL_MAX = 10;
 /** Skill Points to spend: 6 at creation, plus 3 per Trainer Level. */
 export const skillPointsAvailable = level => 6 + 3 * (+level || 0);
+/** A free specialization point doesn't come out of the Skill Points (Scholar's Studious, Traveller's
+ *  Foreign Knowledge: see FREE_SPEC_ARCHETYPES). */
 export const skillPointsSpent = t =>
   Object.values(t.skills || {}).reduce((n, v) => n + (+v || 0), 0)
-  + [...(t.typeSpecs || []), ...(t.specs || [])].reduce((n, s) => n + (+s.points || 0), 0);
+  + [...(t.typeSpecs || []), ...(t.specs || [])].reduce((n, s) => n + Math.max(0, (+s.points || 0) - (+s.free || 0)), 0);
+/** Archetypes that start with a free point in an Other Specialization, and what it covers. */
+export const FREE_SPEC_ARCHETYPES = {
+  Scholar: 'Studious: an academic area (not a Pokemon type)',
+  Traveller: 'Foreign Knowledge: your home region\'s Pokemon',
+};
+
+/** Gives a trainer the free Other Specialization point of each Scholar or Traveller Archetype they
+ *  have, and takes it back from one they no longer have (a blank 1-point row is removed; a named one
+ *  stays, its points now coming out of the Skill Points). Changes t in place; true if it changed. */
+export function syncFreeSpecs(t) {
+  const arch = new Set((t.archetypes || []).filter(a => FREE_SPEC_ARCHETYPES[a]));
+  let specs = [...(t.specs || [])], changed = false;
+  for (const a of arch) if (!specs.some(s => s.free && s.from === a)) { specs.push({ name: '', points: 1, free: 1, from: a }); changed = true; }
+  specs = specs.flatMap(s => {
+    if (!s.free || arch.has(s.from)) return [s];
+    changed = true;
+    const points = Math.max(0, (+s.points || 0) - (+s.free || 0));
+    if (!String(s.name || '').trim() && !points) return [];
+    const { free, from, ...rest } = s;
+    return [{ ...rest, points }];
+  });
+  if (changed) t.specs = specs;
+  return changed;
+}
+
+/**
+ * How many times an archetype ability can be used, read from its text: { max, per, how } or null when
+ * it gives no limit. per is 'battle', 'day' or 'session' (a limit with no period is read as per battle,
+ * as the battle abilities mean). how says where max came from, e.g. "Training Limit".
+ */
+export function abilityUses(text, t = {}) {
+  const s = String(text || '');
+  const tl = trainingLimit(t.level), lvl = +t.level || 0;
+  const perOf = rest => /\b(session)\b/i.test(rest) ? 'session' : /\b(day)\b/i.test(rest) ? 'day' : 'battle';
+  // "a number of times (or of Pokemon) equal to …"
+  let m = s.match(/a number of (?:times|pokemon)([^.]*)/i);
+  if (m) {
+    const r = m[1];
+    if (/half of (?:your|their) (?:Training Limit|TL)/i.test(r)) return { max: Math.ceil(tl / 2), per: perOf(r), how: 'half the Training Limit, rounded up' };
+    if (/(?:Training Limit|\bTL\b)/i.test(r)) return { max: tl, per: perOf(r), how: 'Training Limit' };
+    if (/\bLevel\b/i.test(r)) return { max: lvl, per: perOf(r), how: 'Trainer Level' };
+  }
+  m = s.match(/\b(once|twice|thrice)\s+(?:per|each)\s+([^.,;]+)/i);
+  if (m) return { max: { once: 1, twice: 2, thrice: 3 }[m[1].toLowerCase()], per: perOf(m[2]), how: m[1].toLowerCase() };
+  return null;
+}
 
 export const trainerMaxHealth = t => 5 + dieMax(t.stats?.PHY);
 export const trainerDeathAt = t => -Math.floor(dieMax(t.stats?.PHY) / 2);

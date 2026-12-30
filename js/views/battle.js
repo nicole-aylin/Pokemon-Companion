@@ -30,7 +30,7 @@ export function mount(root, ctx, param = '') {
   const me = camp.me.email;
   const setting = camp.record.config?.dex || (camp.record.setting === 'standard' ? 'standard' : 'tasmere');
   const itemSetting = camp.record.config?.items || setting;
-  const R = { moves: new Map(), dex: new Map(), items: new Map() };
+  const R = { moves: new Map(), dex: new Map(), items: new Map(), archetypes: new Map() };
   const [head, encParam] = String(param || '').split('/');
   const id = head && head !== 'new' ? head : '';
   let pending = false;
@@ -127,6 +127,7 @@ export function mount(root, ctx, param = '') {
         if (e.kind === 'move') R.moves.set(e.name, e.row);
         else if (e.kind === `pokemon-${setting}`) R.dex.set(e.name, e.row);
         else if (e.kind === `item-${itemSetting}` && !/Pricing|Travel Costs|Other Tables/i.test(e.section)) R.items.set(e.name, e.row);
+        else if (e.kind === 'archetype' && (setting === 'tasmere' || !/Tasmere/i.test(e.section)) && !R.archetypes.has(e.name)) R.archetypes.set(e.name, e.row);
       }
     } catch (err) { console.warn('battle: no rules data', err); }
     draw();
@@ -281,6 +282,7 @@ export function mount(root, ctx, param = '') {
           return `<div class="stage-cell ${v ? 'set' : ''}"><button class="st stage-btn" data-k="${k}" data-d="-1" aria-label="Lower ${l}">−</button>
             <span><span class="lbl">${SH[k]}</span><strong class="${v > 0 ? 'pos' : v < 0 ? 'neg' : ''}">${v > 0 ? '+' : ''}${v}</strong></span>
             <button class="st stage-btn" data-k="${k}" data-d="1" aria-label="Raise ${l}">+</button></div>`; }).join('')}</div></div>` : ''}
+      ${c.kind === 'trainer' ? archetypeBlock(b, c) : ''}
       ${!pk && !done && c.inBattle && !c.fled ? trainerBlock(b, c) : ''}
       ${pk && !B.fainted(c) ? `<div><div class="lbl" style="margin-bottom:6px">Roll a stat · die + Rank + stage</div>
         <div class="roll-keys six">${B.ROLL_STATS.map(([k, l]) => { const ex = B.statExpr(c, k, b);
@@ -307,6 +309,54 @@ export function mount(root, ctx, param = '') {
     const t = tSheet(c), die = t?.stats?.[k] || (k === 'PHY' ? c.phy : '');
     return die ? `${die}! + ${+(t?.level ?? c.level) || 0}` : '';
   }
+  // ---------------------------------------------------------------- the trainer's Archetypes
+  /** Uses of an archetype's Battle Ability: per battle on the combatant (a new battle starts fresh);
+   *  per day on the sheet, for that in-game day; per session on the sheet, until reset by hand. */
+  function archUsed(c, name, per) {
+    if (per === 'battle') return +c.archUses?.[name] || 0;
+    const u = tSheet(c)?.archUses?.[name];
+    if (!u) return 0;
+    return per === 'day' ? (u.day === C.gameDate(camp) ? +u.used || 0 : 0) : +u.used || 0;
+  }
+  function archetypeBlock(b, c) {
+    const t = tSheet(c);
+    const names = (t?.archetypes || []).filter(Boolean);
+    if (!names.length) return '';
+    const done = b.status === 'done';
+    return `<div class="bt-arch"><div class="lbl" style="margin-bottom:6px">Archetype${names.length > 1 ? 's' : ''}</div>${names.map(n => {
+      const row = R.archetypes.get(n);
+      if (!row) return `<div class="arch-card"><strong>${esc(n)}</strong> <span class="muted small">(not in the rules data)</span></div>`;
+      const u = C.abilityUses(row['Battle Ability'], t);
+      const used = u ? archUsed(c, n, u.per) : 0, left = u ? Math.max(0, u.max - used) : 0;
+      const canUse = !done && (u?.per === 'battle' || canEdit(t));
+      const per = u ? { battle: 'this battle', day: 'today', session: 'this session' }[u.per] : '';
+      return `<div class="arch-card"><strong>${esc(n)}</strong>
+        ${row.Description ? `<p class="small muted">${md(row.Description)}</p>` : ''}
+        <p class="small"><strong>Battle:</strong> ${md(row['Battle Ability'] || '')}</p>
+        ${u ? `<div class="row wrap arch-uses" data-arch="${esc(n)}" data-per="${u.per}">
+          <span class="badge ${left ? 'safe' : 'unsafe'}">${left}/${u.max} uses left ${per}</span>
+          <button class="arch-use small" ${canUse && left ? '' : 'disabled'}>Use it</button>
+          <button class="link small arch-undo" ${canUse && used ? '' : 'disabled'}>Undo a use</button>
+          ${u.per === 'session' ? `<button class="link small arch-reset" ${canUse && used ? '' : 'disabled'}>New session</button>` : ''}
+          <span class="muted small">Max: ${esc(u.how)}</span></div>` : ''}</div>`;
+    }).join('')}</div>`;
+  }
+  /** Adds by (1 or −1) to the uses of a trainer's archetype ability; by 0 resets a per-session count. */
+  async function useArch(cid, name, per, by) {
+    const c = byCid(battle(), cid), t = tSheet(c);
+    if (!c || !t) return;
+    const u = C.abilityUses(R.archetypes.get(name)?.['Battle Ability'], t);
+    if (!u) return;
+    const used = archUsed(c, name, per);
+    const next = by === 0 ? 0 : Math.max(0, Math.min(u.max, used + by));
+    if (next === used) return;
+    const line = by > 0 ? `${c.name} uses ${name}'s Battle Ability (${u.max - next}/${u.max} left).` : by < 0 ? `${c.name}: one use of ${name}'s Battle Ability undone.` : `${c.name}: ${name}'s uses are reset for a new session.`;
+    if (per === 'battle') return change(b => { const y = byCid(b, cid); y.archUses = { ...(y.archUses || {}), [name]: next }; addLog(b, line); }, `Battle: ${name}`);
+    if (!canEdit(t)) return;
+    await camp.put('trainers', { ...t, archUses: { ...(t.archUses || {}), [name]: { used: next, day: C.gameDate(camp) } } }, `${t.name}: ${name} uses`);
+    return change(b => { addLog(b, line); }, `Battle: ${name}`);
+  }
+
   const wildTargets = b => b.combatants.filter(x => x.kind === 'wild' && x.ref?.enc && !x.fled && !x.outcome && !wildOutcome(x) && (x.inBattle || B.fainted(x)));
   const otherTrainers = (b, c) => b.combatants.filter(x => x.kind === 'trainer' && x.cid !== c.cid && x.inBattle && !x.fled);
   function trainerBlock(b, c) {
@@ -946,6 +996,10 @@ export function mount(root, ctx, param = '') {
     if (btn.matches('.t-hide') && cid) return change(b => { const c = byCid(b, cid); c.hiding = !c.hiding; addLog(b, c.hiding ? `${c.name} Hides: behind cover, or Advantage on staying unseen.` : `${c.name} stops hiding.`); }, 'Battle: Hide');
     if (btn.matches('.t-sprint') && cid) return change(b => addLog(b, `${byCid(b, cid).name} Sprints: moves their speed again (an Athletics check if the way is hard).`), 'Battle: Sprint');
     if (btn.matches('.t-throw') && cid) return throwAt(cid);
+    if (btn.matches('.arch-use, .arch-undo, .arch-reset') && cid) {
+      const box = btn.closest('.arch-uses');
+      return useArch(cid, box.dataset.arch, box.dataset.per, btn.matches('.arch-use') ? 1 : btn.matches('.arch-undo') ? -1 : 0);
+    }
     if (btn.matches('.t-item') && cid) return itemDialog(cid);
     if (btn.matches('.t-attack') && cid) return trainerAttackDialog(cid);
     if (btn.matches('.t-flee') && cid) {

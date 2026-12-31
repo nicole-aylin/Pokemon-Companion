@@ -32,13 +32,17 @@
 // string (Firestore can't hold arrays of arrays), with `by` and `updated` beside it.
 import { FIREBASE_CONFIG, GOOGLE_CLIENT_ID, SPRITE_BUCKET } from './firebase-config.js';
 
-// On this computer (localhost), adding ?local to the address runs this-browser-only mode even when
-// Firebase is set up: for testing without signing in. It does nothing on the hosted app.
-const forceLocal = ['localhost', '127.0.0.1'].includes(location.hostname) && new URLSearchParams(location.search).has('local');
+// On this computer (localhost) the app runs in this-browser-only mode unless the address has ?live,
+// even when Firebase is set up. A copy opened here to try out a change (by a person or by Claude's
+// own browser, which stays signed in) used to read the live campaign each time, and on 30 Dec 2026
+// that used up the day's free reads. ?local still works, and ?live uses the real campaigns.
+// None of this applies to the hosted app.
+const params = new URLSearchParams(location.search);
+const forceLocal = ['localhost', '127.0.0.1'].includes(location.hostname) && !params.has('live');
 export const firebaseEnabled = !!FIREBASE_CONFIG.apiKey && !forceLocal;
 // ?local&player also shows every campaign as a player sees it: someone else is the GM. It only changes
 // what's read; nothing saved changes (testing the player view without a second account).
-const asPlayer = forceLocal && new URLSearchParams(location.search).has('player');
+const asPlayer = forceLocal && params.has('player');
 const GM_STAND_IN = 'gm@this-browser';
 
 // Sprites (sprites.js) come from the private bucket when one is set and Firebase is on. Reading

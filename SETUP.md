@@ -11,7 +11,7 @@ The app is plain HTML and JavaScript, with no build step. It runs in two modes:
 python app/tools/serve.py
 ```
 
-Then open http://127.0.0.1:8765. Once Firebase is set up, the app asks you to sign in. To test without signing in, open http://localhost:8765/?local instead: on this computer only, `?local` runs the app in this-browser-only mode. Use this script, not `python -m http.server`: on many Windows PCs Python's built-in server sends `.js` files as plain text, and the browser won't run them.
+Then open http://127.0.0.1:8765. On this computer the app runs in this-browser-only mode, with no sign-in and nothing read from Firebase, so trying out a change never uses the daily read limit. To use the real campaigns here, add `?live` (http://127.0.0.1:8765/?live), and the app asks you to sign in. (`?local` still works, and the hosted app always uses Firebase.) Use this script, not `python -m http.server`: on many Windows PCs Python's built-in server sends `.js` files as plain text, and the browser won't run them.
 
 ## The rules data
 

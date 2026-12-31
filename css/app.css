@@ -2107,18 +2107,18 @@ button.primary.ch-go:hover { background: var(--dex-deep); }
 }
 /* wider screens: a phone in its frame, with a camera island and a home bar */
 @media (min-width: 601px) {
-  .chat-modal .modal { position: relative; width: 392px; height: min(92vh, 840px); max-height: none; border: 11px solid #0d0f12; border-radius: 46px;
-    box-shadow: 0 0 0 2px #4a505a, 0 24px 60px rgba(0,0,0,.45); }
-  .chat-modal .modal header { position: relative; border-radius: 0; padding-top: 34px; }
-  .chat-modal .modal header::before { content: ''; position: absolute; top: 9px; left: 50%; width: 92px; height: 24px; transform: translateX(-50%); border-radius: 99px; background: #0d0f12; }
-  .chat-modal .modal::after { content: ''; position: absolute; bottom: 5px; left: 50%; width: 120px; height: 4px; transform: translateX(-50%); border-radius: 99px; background: var(--ink); opacity: .3; pointer-events: none; }
-  .ch-compose { padding-bottom: 16px; }
+  .chat-modal .modal { position: relative; width: 360px; height: min(92vh, 840px); max-height: none; border: 7px solid #0d0f12; border-radius: 34px;
+    box-shadow: 0 0 0 1.5px #4a505a, 0 16px 40px rgba(0,0,0,.4); }
+  .chat-modal .modal header { position: relative; border-radius: 0; padding-top: 24px; }
+  .chat-modal .modal header::before { content: ''; position: absolute; top: 6px; left: 50%; width: 64px; height: 16px; transform: translateX(-50%); border-radius: 99px; background: #0d0f12; }
+  .chat-modal .modal::after { content: ''; position: absolute; bottom: 4px; left: 50%; width: 90px; height: 3px; transform: translateX(-50%); border-radius: 99px; background: var(--ink); opacity: .3; pointer-events: none; }
+  .ch-compose { padding-bottom: 12px; }
 }
 /* from 1280px: the phone stands down the right and leaves the screen usable beside it */
 @media (min-width: 1280px) {
   .chat-modal.modal-wrap { z-index: 40; background: none; pointer-events: none; justify-content: flex-end; align-items: stretch; padding: 76px 16px 12px; }
   .chat-modal .modal { pointer-events: auto; height: auto; }
-  body:has(.chat-modal) main, body:has(.chat-modal) #legal { margin-right: 432px; }
+  body:has(.chat-modal) main, body:has(.chat-modal) #legal { margin-right: 400px; }
 }
 
 /* icons: move categories, buttons with an icon (icon only on phones), the shiny inner border */

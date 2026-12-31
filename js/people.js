@@ -16,11 +16,25 @@
 //                    rumor: { source: [20], subject, detail } } the campaign's own tables
 import { newId } from './backend.js';
 import * as E from './encounters.js';
+import * as C from './characters.js';
+import { evolutionOptions } from './days.js';
 
 // ------------------------------------------------------------------ NPC fields
 export const ROLE_KINDS = [['gym-leader', 'Gym leader'], ['townsperson', 'Townsperson'], ['villain', 'Villain team'], ['rival', 'Rival'],
   ['league', 'League or Ranger'], ['professor', 'Professor'], ['trainer', 'Trainer'], ['other', 'Other']];
 export const roleKindName = k => (ROLE_KINDS.find(x => x[0] === k) || [null, ''])[1];
+
+/**
+ * The letter on an NPC's icon: the first letter of their nickname, the part of the name in quotes
+ * ('Tilly "Tink" McKenna' → T of Tink, '"Bramble"' → B), else of the name. Quotes and other marks
+ * are skipped, so a name never shows as a speech mark.
+ */
+export function npcInitial(name) {
+  const s = String(name || '');
+  const nick = s.match(/["“”«»]\s*([^"“”«»]*?)\s*["“”«»]/);
+  const first = t => (String(t).match(/[\p{L}\p{N}]/u) || [''])[0].toUpperCase();
+  return (nick && first(nick[1])) || first(s) || '?';
+}
 
 // ------------------------------------------------------------------ the generator tables
 // ⚠️ A first draft (feature 6 and 8). Each campaign can change them (meta/storyTables).
@@ -99,40 +113,126 @@ export function dexGroups(dex) {
   return g;
 }
 
+// The types a trainer's role draws from (settled 31 Dec 2026, To-Revisit.md): a Fisher's team is
+// Water types, a Hiker's Rock, Ground and Fighting. Matched on the role's words, so a role typed
+// by hand ("Bird Keeper", "Black Belt") works too. A role with no match draws from any type.
+export const ROLE_TYPES = [
+  [/fisher|fisherman|angler|swimmer|sailor|diver|surfer|ferry|beach/i, ['Water']],
+  [/hiker|miner|ruin maniac|backpacker/i, ['Rock', 'Ground', 'Fighting']],
+  [/ranger|camper|picnicker|bushwalker|station hand|farmer/i, ['Grass', 'Bug', 'Normal', 'Flying']],
+  [/bug catcher|bug maniac/i, ['Bug']],
+  [/bird keeper|pilot/i, ['Flying']],
+  [/black ?belt|battle girl|athlete|boxer|martial/i, ['Fighting']],
+  [/researcher|scientist|scholar|engineer|professor/i, ['Electric', 'Steel', 'Psychic']],
+  [/busker|musician|performer|artist|dancer|idol|beauty|contest/i, ['Normal', 'Fairy', 'Psychic']],
+  [/breeder|nurse|kindergarten|carer/i, ['Normal', 'Fairy']],
+  [/psychic|medium|mystic|channeler|hex maniac/i, ['Psychic', 'Ghost']],
+  [/kid trainer|youngster|lass|schoolkid/i, ['Normal', 'Bug', 'Flying']],
+  [/chef|cook/i, ['Fire', 'Normal']],
+  [/firebreather|kindler|volcano/i, ['Fire']],
+  [/skier|snowboarder|boarder/i, ['Ice']],
+  [/guitarist|rocker|electrician/i, ['Electric']],
+  [/dragon tamer|ace trainer|veteran|retired champion/i, ['Dragon', 'Fighting', 'Steel', 'Water', 'Fire', 'Grass']],
+  [/grunt|villain|thug|punk|biker|delinquent/i, ['Dark', 'Poison']],
+];
+/** The types a role draws from, or [] for any type. `gymType` (a gym leader's) wins. */
+export function roleTypes(role, { roleKind = '', gymType = '' } = {}) {
+  if (gymType) return [gymType];
+  if (roleKind === 'villain') return ['Dark', 'Poison'];
+  const hit = ROLE_TYPES.find(([re]) => re.test(String(role || '')));
+  return hit ? hit[1] : [];
+}
+
 /**
  * Picks a species for a trainer's team: the Tasmere rarity d6 (1–3 Common, 4–5 Uncommon, 6 Rare),
- * then a die the size of that group. ⚠️ The app's own method: the spec says only "from the
- * setting's dex". An empty group falls back to Common.
+ * then a die the size of that group. With `types`, only species of one of those types are in the
+ * groups; a group with none of them uses its whole list, and an empty group falls back to Common.
  */
-export function pickSpecies(groups, d) {
+export function pickSpecies(groups, d, { types = [], dex = null } = {}) {
   const n = d(6, 'team rarity');
   let rarity = E.rarityFor(n);
-  if (!groups[rarity]?.length) rarity = 'common';
-  const list = groups[rarity] || [];
+  const fits = name => !types.length || !dex || (C.speciesInfo(dex.get(name))?.types || []).some(t => types.includes(t));
+  const listOf = r => { const all = groups[r] || []; const typed = all.filter(fits); return typed.length ? typed : all; };
+  if (!listOf(rarity).length || (types.length && dex && !listOf(rarity).some(fits) && listOf('common').some(fits))) rarity = 'common';
+  const list = listOf(rarity);
   if (!list.length) return { species: null, rarity, rolls: [n] };
   const i = pickIndex(list.length, d, `which ${rarity} species`);
   return { species: list[i - 1], rarity, rolls: [n, i] };
 }
 
+/** What each species evolves from, by Rank: Map species → { from, rank }. */
+export function preEvolutions(dex) {
+  const out = new Map();
+  for (const [name, row] of dex) {
+    for (const o of evolutionOptions(C.speciesInfo(row)?.evolution)) {
+      if (o.into && dex.has(o.into) && !out.has(o.into)) out.set(o.into, { from: name, rank: o.rank });
+    }
+  }
+  return out;
+}
+
+/**
+ * Fits a species to a Rank (settled 31 Dec 2026): steps back to its pre-evolution while it
+ * couldn't have evolved by that Rank yet, then evolves while an evolution's Rank is reached (a
+ * die picks between branches). Returns { species, steps: [text] }.
+ */
+export function fitToRank(dex, species, rank, d, pre = preEvolutions(dex)) {
+  let cur = species;
+  const steps = [];
+  for (let guard = 0; guard < 4; guard++) {
+    const back = pre.get(cur);
+    if (!back || back.rank === null || back.rank <= rank) break;
+    steps.push(`${cur} → ${back.from} (it evolves at Rank ${back.rank})`);
+    cur = back.from;
+  }
+  for (let guard = 0; guard < 4; guard++) {
+    const opts = evolutionOptions(C.speciesInfo(dex.get(cur))?.evolution).filter(o => o.rank !== null && o.rank <= rank && o.into && dex.has(o.into));
+    const into = [...new Set(opts.map(o => o.into))];
+    if (!into.length) break;
+    const next = into[pickIndex(into.length, d, `which evolution of ${cur}`) - 1];
+    steps.push(`${cur} → ${next} (Rank ${rank})`);
+    cur = next;
+  }
+  return { species: cur, steps };
+}
+
 /**
  * A trainer NPC's team: the Tasmere 2d6 difficulty sets how many (Easy 1 … Very Hard 4) and the
- * Rank (the encounter generator's Rank option, from the party's average Rank).
- * Returns { total, band, size, rank, members: [wild Pokemon from encounters.js generate] }.
+ * Rank (the encounter generator's Rank option, from the party's average Rank). The role picks the
+ * types (roleTypes), and each Pokemon evolves to fit the Rank (fitToRank).
+ * Returns { total, band, size, rank, types, members: [wild Pokemon from encounters.js generate] }.
  */
-export function rollTeam({ dex, settings = E.DEFAULTS, avg, d, tera = false }) {
+export function rollTeam({ dex, settings = E.DEFAULTS, avg, d, tera = false, role = '', roleKind = '', gymType = '' }) {
   const a = d(6, 'team difficulty'), b = d(6, 'team difficulty');
   const band = E.bandFor(a + b, settings);
   const size = TEAM_SIZE[band.key] || 1;
   const { rank } = E.plan(band, 'rank', avg);
   const groups = dexGroups(dex);
+  const types = roleTypes(role, { roleKind, gymType });
+  const pre = preEvolutions(dex);
   const members = [];
   for (let i = 0; i < size; i++) {
-    const pick = pickSpecies(groups, d);
+    const pick = pickSpecies(groups, d, { types, dex });
     if (!pick.species) break;
-    const { wild } = E.generate(dex.get(pick.species), rank, d, { tera });
+    const { species } = fitToRank(dex, pick.species, rank, d, pre);
+    const { wild } = E.generate(dex.get(species), rank, d, { tera });
     members.push(teamMember(wild));
   }
-  return { total: a + b, band: band.label, size, rank, members };
+  return { total: a + b, band: band.label, size, rank, types, members };
+}
+
+/**
+ * An NPC's team as Pokemon sheets for the combat tracker: each member's own rolls (nature,
+ * ability, gender …) on a sheet with its dice and Health. No dice are rolled.
+ */
+export function teamSheets(team, dex) {
+  return (team || []).filter(m => dex.has(m.species)).map(m => {
+    const { wild } = E.generate(dex.get(m.species), +m.rank || 1, () => 1);
+    const sheet = { ...wild, ...m, rank: +m.rank || 1 };
+    sheet.maxHealth = C.pokemonMaxHealth(sheet);
+    sheet.health = sheet.maxHealth;
+    return sheet;
+  });
 }
 
 /** The parts of a rolled Pokemon an NPC keeps on its record. */

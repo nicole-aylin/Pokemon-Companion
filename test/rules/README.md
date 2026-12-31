@@ -30,7 +30,8 @@ emulator for the `demo-tasmere` test project.
   changes, joining by invite link, leaving, deleting), and inside a campaign: `gm_` and `private_`
   collections, `rules` and `marts`, the `by` check, the append-only collections, character
   sheets and trades, shared notes, owner-only deletes from the world and story, and the fully
-  shared collections.
+  shared collections. Nobody can create a document in a collection the app doesn't use, and the
+  rules' list of known collections (`known()`) must match `SHARED` in `js/store.js`.
 - `firestore.test.js` also covers the campaign makers list (`settings/creators`: who can create
   campaigns, and that nobody can read or change the list through the app) and the sprite pass
   (`players/<email>`: only your own, only naming a campaign that lists you, only `cid` and `at`).

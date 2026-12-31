@@ -38,6 +38,7 @@ export function mount(root, ctx, param = '') {
     setting: source?.setting ?? 'tasmere',
     dex: source?.config?.dex ?? 'tasmere', items: source?.config?.items ?? 'tasmere',
     tera: source?.config?.tera === true,   // Terastallization: off unless turned on
+    crafting: source?.config?.crafting === true,   // 🏠 cooking and crafting ingredients: off unless turned on
     calendar: { type: 'gregorian', hemisphere: 'southern', start: '1996-08-31', ...(source?.config?.calendar || {}) },
     sync: {
       legendkeeper: { on: false, world: '', calendar: '', ...(source?.config?.sync?.legendkeeper || {}) },
@@ -67,6 +68,8 @@ export function mount(root, ctx, param = '') {
         <h3>Options</h3>
         <label class="check"><input type="checkbox" name="tera" ${s.tera ? 'checked' : ''}> Terastallization</label>
         <p class="muted small">Off by default. When it's on, trainers have Tera Orbs and Pokemon have Tera Types (Rules/07). You can change it later from the campaign's Options button.</p>
+        <label class="check"><input type="checkbox" name="crafting" ${s.crafting ? 'checked' : ''}> Crafting</label>
+        <p class="muted small">Off by default. When it's on, loot can turn up cooking and crafting ingredients (berries for cooking, Apricorns and the like). You can change it later from the campaign's Options button.</p>
         <h3>Rules data</h3>
         ${source ? `<p class="muted small">Comes from ${esc(source.name)}${source.rulesBuilt ? ` (built ${esc(source.rulesBuilt)})` : ''}, unless you pick a newer file.</p>` : ''}
         <label>Rules data file <input type="file" name="rulesfile" accept=".json,application/json"></label>
@@ -128,6 +131,7 @@ export function mount(root, ctx, param = '') {
           <dt>Region</dt><dd>${esc(s.region || '—')}</dd>
           <dt>Setting</dt><dd>${esc(SETTINGS[s.setting][0])}</dd>
           <dt>Terastallization</dt><dd>${s.tera ? 'On' : 'Off'}</dd>
+          <dt>Crafting</dt><dd>${s.crafting ? 'On' : 'Off'}</dd>
           <dt>Rules data</dt><dd>${s.rulesInfo ? `Built ${esc(s.rulesInfo.built)}` : source?.rulesBuilt && s.regionMode === 'copy' ? `From ${esc(source.name)} (built ${esc(source.rulesBuilt)})` : '<span class="warn-text">None yet: the lookup and the dex checks won\'t work until you load it</span>'}</dd>
           <dt>Calendar</dt><dd>Gregorian, ${esc(s.calendar.hemisphere)} seasons, from ${esc(startDay())}</dd>
           <dt>Sync</dt><dd>${[s.sync.legendkeeper.on && 'LegendKeeper', s.sync.discord.on && 'Discord'].filter(Boolean).join(' and ') || 'Off'}</dd>
@@ -186,7 +190,7 @@ export function mount(root, ctx, param = '') {
     const v = k => (f.get(k) ?? '').toString();
     switch (STEPS[s.step]) {
       case 'Basics': s.name = v('name').trim(); s.region = v('region').trim(); s.game = v('game').trim(); break;
-      case 'Setting': s.setting = v('setting') || s.setting; s.tera = f.has('tera'); if (f.has('dex')) { s.dex = v('dex'); s.items = v('items'); } break;
+      case 'Setting': s.setting = v('setting') || s.setting; s.tera = f.has('tera'); s.crafting = f.has('crafting'); if (f.has('dex')) { s.dex = v('dex'); s.items = v('items'); } break;
       case 'Calendar': s.calendar.hemisphere = v('hemi') || 'southern'; s.calendar.start = v('start'); break;
       case 'Sync':
         s.sync.legendkeeper.on = f.has('lk'); s.sync.discord.on = f.has('dc');
@@ -243,7 +247,7 @@ export function mount(root, ctx, param = '') {
       inviteCode: s.invite ? newCode() : '',
       config: {
         dex: s.setting === 'custom' ? s.dex : effSetting, items: s.setting === 'custom' ? s.items : effSetting,
-        calendar: s.calendar, sync: s.sync, tera: s.tera,
+        calendar: s.calendar, sync: s.sync, tera: s.tera, crafting: s.crafting,
       },
     };
     try {

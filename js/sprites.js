@@ -11,8 +11,8 @@
 // - Otherwise: assets/sprites/ beside the app. That folder is on the GM's PC only (.gitignore), so
 //   on the published site without a bucket every Pokemon shows its initial.
 //
-// Uploaded sprites (a trainer's): the record holds sprite { path, v } for a file in the bucket
-// (trainers/<campaign>/<trainer>/sprite.webp), kept in Cache Storage like the others, or, in
+// Uploaded sprites (a trainer's or an NPC's): the record holds sprite { path, v } for a file in the
+// bucket (trainers/<campaign>/<trainer>/sprite.webp or npcs/<campaign>/<npc>/sprite.webp), kept in Cache Storage like the others, or, in
 // this-browser-only mode, sprite { data, v } with the image itself. checkSprite() holds them to the
 // Pokemon sprites' format: WebP, 256 × 256 pixels.
 import { SPRITES } from './sprite-index.js';
@@ -71,7 +71,7 @@ export function avatar({ species, gender, label, bg, cls = '', upload = null }) 
 // ---------------------------------------------------------------- uploaded sprites
 export const UPLOAD_SIZE = 256, UPLOAD_MAX_KB = 100;
 export const UPLOAD_RULE = `a WebP image, ${UPLOAD_SIZE} × ${UPLOAD_SIZE} pixels (the size of the Pokemon sprites), at most ${UPLOAD_MAX_KB} KB`;
-const UPLOAD_PATH = /^trainers\/[A-Za-z0-9_-]{1,64}\/[A-Za-z0-9_-]{1,64}\/sprite\.webp$/;
+const UPLOAD_PATH = /^(trainers|npcs)\/[A-Za-z0-9_-]{1,64}\/[A-Za-z0-9_-]{1,64}\/sprite\.webp$/;
 const UPLOAD_DATA = /^data:image\/webp;base64,[A-Za-z0-9+/=]+$/;
 /** A record's sprite, if it's one this app made: a bucket path, or (this browser only) the image. */
 function uploaded(s) {
@@ -81,7 +81,7 @@ function uploaded(s) {
   return null;
 }
 /** Where a trainer's sprite goes in the bucket. */
-export { trainerSpritePath } from './store.js';
+export { trainerSpritePath, npcSpritePath } from './store.js';
 /**
  * Checks a picked file is a sprite like the Pokemon ones: WebP (by its bytes, not only its name),
  * exactly 256 × 256 pixels, and at most 100 KB. Resolves to { ok, error }.

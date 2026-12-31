@@ -68,7 +68,7 @@ export function mount(root, ctx, param = '') {
     const g = state.draft;
     const r = await logged(x => `New NPC, ${col} rerolled: ${x.text}`, d => P.rollColumn(tables(), col, d));
     g[col] = r.text; g.rolls[col] = r.n;
-    if (col === 'role') { if (P.isTrainerRole(g.role) && !g.team) await rollTeam(); if (!P.isTrainerRole(g.role)) delete g.team; }
+    if (col === 'role') { if (P.isTrainerRole(g.role)) await rollTeam(); if (!P.isTrainerRole(g.role)) delete g.team; }
     draw();
   }
   async function rerollName() {
@@ -86,7 +86,7 @@ export function mount(root, ctx, param = '') {
     if (!R.dex.size) { g.team = null; g.teamError = 'No dex in this campaign yet: load the rules data to roll a team.'; return; }
     g.teamError = '';
     g.team = await logged(x => `New NPC team: ${x.band} (2d6 ${x.total}), ${x.members.map(m => `${m.species} Rank ${m.rank}`).join(', ')}`,
-      d => P.rollTeam({ dex: R.dex, settings: E.settingsOf(camp), avg: partyAvg(), d, tera: C.teraOn(camp) }));
+      d => P.rollTeam({ dex: R.dex, settings: E.settingsOf(camp), avg: partyAvg(), d, tera: C.teraOn(camp), role: P.roleName(g.role) }));
   }
 
   async function keep() {
@@ -147,7 +147,7 @@ export function mount(root, ctx, param = '') {
         <div class="tile npc-cell"><div class="grow"><div class="lbl">Name <span class="muted">· d20 ${g.rolls.first ?? '—'}, ${g.rolls.surname ?? '—'}</span></div><strong>${esc(g.first)} ${esc(g.surname)}</strong></div><button class="key icon-key reroll-name" title="Reroll the name" aria-label="Reroll the name">↻</button></div>
         ${cellOf('role', 'Role', g.role)}${cellOf('personality', 'Personality', g.personality)}${cellOf('wants', 'Wants to…', g.wants)}${cellOf('quirk', 'Quirk', g.quirk)}
       </div>
-      ${trainer ? `<div class="tile npc-team"><div class="st-row"><span class="lbl grow">${g.team ? `Team · ${esc(g.team.band)} (2d6 ${g.team.total}): ${g.team.size} Pokemon at Rank ${g.team.rank}` : 'Team'}</span><button class="key icon-key reroll-team" title="Reroll the team" aria-label="Reroll the team">↻</button></div>
+      ${trainer ? `<div class="tile npc-team"><div class="st-row"><span class="lbl grow">${g.team ? `Team · ${esc(g.team.band)} (2d6 ${g.team.total}): ${g.team.size} Pokemon at Rank ${g.team.rank}${g.team.types?.length ? ` · ${esc(g.team.types.join(', '))}` : ''}` : 'Team'}</span><button class="key icon-key reroll-team" title="Reroll the team" aria-label="Reroll the team">↻</button></div>
         ${g.teamError ? `<span class="neg small">${esc(g.teamError)}</span>` : g.team ? `<div class="npc-mons">${g.team.members.map(m => `<span class="npc-mon small">${esc(P.memberLine(m))}</span>`).join('')}</div>` : ''}
         <details class="small muted"><summary>⚠️ About the team</summary>It's rolled from the Common, Uncommon and Rare Pokemon in the dex (the rarity d6, then which one), at the Rank the difficulty sets from the party's average. It isn't evolved to fit its Rank: change it on the NPC once saved if it should be.</details></div>` : ''}
       <form class="form keep-form">

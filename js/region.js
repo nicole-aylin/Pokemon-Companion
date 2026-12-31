@@ -208,6 +208,7 @@ export function fromImport(file, what = 'all') {
         theme: l.theme || '', description: l.description || '', localType: l.localType || '',
         services: l.services || null, nearby: l.nearby || { towns: [], places: [] }, notes: '',
       };
+      if (l.mart) rec.mart = { tweaks: [], coastal: !!l.mart.coastal, surrounds: l.mart.surrounds || [] };
       if (l.route) rec.route = { ...l.route, ends: l.route.ends.map(k => locId.get(k) || '') };
       if (l.rail) rec.rail = { stops: l.rail.stops.map(k => locId.get(k) || '') };
       (l.hidden ? out.gmLocations : out.locations).push(rec);

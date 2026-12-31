@@ -27,6 +27,7 @@ import { partyPlaceId, publicName, weatherOn } from '../weather.js';
 import { weatherLine } from '../travel.js';
 import * as X from '../chat-extras.js';
 import * as R from '../rules.js';
+import { npcInitial } from '../people.js';
 
 const SEEN = cid => `utt:chat-seen:${cid}`;
 
@@ -140,6 +141,7 @@ export function mount(root, ctx) {
   function face(m) {
     const name = m.kind === 'ic' ? (m.as?.name || 'Someone') : (m.byName || playerName(m.by));
     if (m.kind === 'ic' && m.as?.kind === 'trainer') return avatar({ label: name, bg: '#23262d', cls: 'ch-face', upload: camp.get('trainers', m.as.ref)?.sprite });
+    if (m.kind === 'ic' && m.as?.kind === 'npc') { const n = camp.get('npcs', m.as.ref) || camp.get('gm_npcs', m.as.ref); return avatar({ label: npcInitial(name), bg: '#5b4a8c', cls: 'ch-face', upload: n?.sprite }); }
     if (m.kind === 'ic' && m.as?.kind === 'pokemon') { const p = camp.get('pokemon', m.as.ref); return avatar({ species: p?.species, gender: p?.gender, label: name, bg: '#6b7380', cls: 'ch-face' }); }
     return avatar({ label: name, bg: m.kind === 'ic' ? '#5b4a8c' : '#6b7380', cls: 'ch-face' });
   }

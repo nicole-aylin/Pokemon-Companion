@@ -141,10 +141,17 @@ t('planning rations: chosen food, then own food (most first), then the stash', (
   eq(stash.get('Pokefood'), 3, 'the stash is shared, so it goes down');
   eq(own.get('Pokefood'), 1, "the trainer's own map is left alone");
   eq(D.planRations(5, '', new Map(), new Map(), 't1').short, 5);
-  eq(D.planRations(2, '', new Map([['Pokefood', 1], ['Pokemon Food (Water)', 3]]), new Map(), 't1').takes,
-    [{ holder: 't1', item: 'Pokemon Food (Water)', qty: 2 }], 'most first');
+  eq(D.planRations(2, '', new Map([['Pokefood', 1], ['Gourmet Pokemon Food (Water/Ice)', 3]]), new Map(), 't1').takes,
+    [{ holder: 't1', item: 'Pokefood', qty: 1 }, { holder: 't1', item: 'Gourmet Pokemon Food (Water/Ice)', qty: 1 }], 'Pokefood before Gourmet, even with less of it');
   eq(D.planRations(1, '', new Map([['Rations', 2], ['Pokefood', 3]]), new Map(), 't1', D.isTrainerFood).takes,
     [{ holder: 't1', item: 'Rations', qty: 1 }], 'trainer food');
+});
+
+t('🏠 Pokemon food order: Pokefood, then Gourmet Pokemon Food, most first within each', () => {
+  eq([D.foodTier('Pokefood (Basic)'), D.foodTier('Gourmet Pokemon Food (Steel)'), D.foodTier('Pokemon Food (Grass)')], [0, 1, 1]);
+  const pool = new Map([['Gourmet Pokemon Food (Bug)', 1], ['Gourmet Pokemon Food (Steel)', 4], ['Pokefood (Basic)', 2], ['Pokemon Snacks (Bug)', 9]]);
+  eq(D.foodOrder([...pool.keys()].filter(D.isFoodItem), pool), ['Pokefood (Basic)', 'Gourmet Pokemon Food (Steel)', 'Gourmet Pokemon Food (Bug)']);
+  eq(D.planRations(4, '', pool, new Map(), 't1').takes.map(t => [t.item, t.qty]), [['Pokefood (Basic)', 2], ['Gourmet Pokemon Food (Steel)', 2]]);
 });
 
 t('🏠 rest: 1 Health and one condition an hour, but never Asleep/Burned/Frozen/Paralyzed/Poisoned', () => {

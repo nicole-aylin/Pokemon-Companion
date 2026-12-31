@@ -72,7 +72,7 @@ export function mount(root, ctx) {
         <h1 class="g">${esc(c.name)}</h1>
         <div class="small">${esc([`${SETTINGS[c.setting] || c.setting} setting`, c.region, c.game, inGameDate(c) && `in game ${inGameDate(c)}`, `made ${when(c.created)}`].filter(Boolean).join(' · '))}</div></div>
         <span class="cp-sync">● ${status}</span></div>
-      <div class="cp-cells">${cell('Items', esc(SETTINGS[c.config?.items || c.setting] || c.setting))}${cell('Terastallization', c.config?.tera === true ? 'On' : 'Off')}
+      <div class="cp-cells">${cell('Items', esc(SETTINGS[c.config?.items || c.setting] || c.setting))}${cell('Options', `Tera ${c.config?.tera === true ? 'on' : 'off'} · Crafting ${c.config?.crafting === true ? 'on' : 'off'}`)}
         ${cell('Rules data', c.rulesBuilt ? esc(c.rulesBuilt) : '<span class="neg">None yet</span>')}${cell('Last backup', c.lastBackup ? esc(shortDay(c.lastBackup)) : 'Never')}</div>
       <div class="st-row"><span class="lbl grow">Members · ${(c.members || []).length}</span>${owner ? '<button class="key members">People and invite link…</button>' : ''}</div>
       <div class="cp-members">${members}</div>
@@ -247,6 +247,8 @@ export function mount(root, ctx) {
         const m = modal('Campaign options', `<form class="form">
           <label class="check"><input type="checkbox" name="tera" ${c.config?.tera === true ? 'checked' : ''}> Terastallization</label>
           <p class="muted small">Off by default. When it's on, trainers have Tera Orbs and Pokemon have Tera Types (Rules/07). Turning it off hides them; nothing is deleted.</p>
+          <label class="check"><input type="checkbox" name="crafting" ${c.config?.crafting === true ? 'checked' : ''}> Crafting</label>
+          <p class="muted small">Off by default. When it's on, loot can turn up cooking and crafting ingredients. Turning it off only stops new ones; ingredients already in a Bag stay.</p>
           <h3>Sync</h3>
           <label class="check"><input type="checkbox" name="lk" ${lk.on ? 'checked' : ''}> Sync days to LegendKeeper</label>
           <div class="indent two"><label>World or folder <input name="lkworld" value="${esc(lk.world || '')}" placeholder="e.g. Pokemon (Wed)"></label>
@@ -261,7 +263,7 @@ export function mount(root, ctx) {
           const sync = { ...(c.config?.sync || {}),
             legendkeeper: { ...lk, on: f.has('lk'), world: v('lkworld'), calendar: v('lkcal') },
             discord: { ...dc, on: f.has('dc'), channel: v('dcchan') } };
-          await ctx.backend.updateCampaign(c.id, { config: { ...(c.config || {}), tera: f.has('tera'), sync } });
+          await ctx.backend.updateCampaign(c.id, { config: { ...(c.config || {}), tera: f.has('tera'), crafting: f.has('crafting'), sync } });
           m.close();
         };
       }

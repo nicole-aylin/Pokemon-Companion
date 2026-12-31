@@ -39,6 +39,8 @@ rules_version = '2';
 //   touches: the app keeps players to their own trainer and Pokemon.) marts (the regional mart list)
 //   can only be changed by the owner.
 //   The hidden threads, npcs, countdowns and rumors (features 15, 16, 30, 8) are in gm_ collections.
+// - Only the collections the app uses can be written to: those in SHARED in js/store.js, plus gm_,
+//   private_ and whispers_ ones. A document in any other collection can't be created, even by the owner.
 // - Everything else is fully shared: any member can create, change and delete. That is stock and
 //   trades (features 5 and 36), encounters (features 7 and 13), journeys (feature 17), contests
 //   (feature 33), and days and activities (features 4 and 31). These need no rule
@@ -118,6 +120,10 @@ service cloud.firestore {
         function rightId() { return coll != 'seen' || id == myEmail(); }
         function honestSender() { return request.resource.data.get('by', '') == myEmail(); }
         // ownerWrites and ownerDeletes: the same lists as OWNER_WRITES and OWNER_DELETES in js/store.js
+        // known: the shared collections in SHARED in js/store.js, plus gm_, private_ and whispers_ ones.
+        // Nobody creates a document anywhere else, so no one can fill the project with collections the
+        // app never reads.
+        function known() { return gmOnly() || isPrivate() || coll in ['chat', 'rolls', 'reactions', 'seen', 'handouts', 'history', 'notes', 'rules', 'regions', 'biomes', 'locations', 'swarms', 'meta', 'trainers', 'pokemon', 'ledger', 'days', 'activities', 'marts', 'stock', 'trades', 'threads', 'npcs', 'countdowns', 'encounters', 'rumors', 'journeys', 'battles', 'contests', 'eggs', 'breeding']; }
         function ownerWrites() { return coll in ['rules', 'marts']; }
         function ownerDeletes() { return coll in ['regions', 'biomes', 'locations', 'swarms', 'meta', 'threads', 'npcs', 'countdowns', 'rumors', 'battles']; }
         function playerWrite() { return playerMay() && !ownerWrites(); }
@@ -127,7 +133,7 @@ service cloud.firestore {
         function ownsOld() { return resource.data.get('owner', '') == myEmail(); }
 
         allow read: if isOwner() || playerMay();
-        allow create: if honestSender() && rightId() && (isOwner() || (playerWrite() && (!sheets() || ownsNew())));
+        allow create: if known() && honestSender() && rightId() && (isOwner() || (playerWrite() && (!sheets() || ownsNew())));
         allow update: if !appendOnly() && honestSender() && rightId() && (!mineOnly() || sentByMe()) && (isOwner() || (playerWrite() && (!sheets() || ((ownsOld() || oldNote()) && (ownsNew() || coll == 'pokemon')))));
         allow delete: if (appendOnly() && isOwner())
           || (mineOnly() && (isOwner() || (isMember() && sentByMe())))

@@ -374,7 +374,7 @@ await t('deleting a campaign: trainer sprites first, only in its own folder, the
     { id: 't3', sprite: { path: 'trainers/other/t3/sprite.webp' } },   // not this campaign's: the rules would refuse it
   ]);
   await St.deleteCampaignData(be, C1, { deleteFile });
-  eq(log, [['fetch', 'trainers'], ['fetch', 'handouts'], ['fetch', 'private_gm@x'], ['file', 'trainers/c1/t1/sprite.webp'], ['file', 'trainers/c1/t2/sprite.webp'], ['file', 'trainers/c1/t3/sprite.webp'],
+  eq(log, [['fetch', 'trainers'], ['fetch', 'npcs'], ['fetch', 'gm_npcs'], ['fetch', 'handouts'], ['fetch', 'private_gm@x'], ['file', 'trainers/c1/t1/sprite.webp'], ['file', 'trainers/c1/t2/sprite.webp'], ['file', 'trainers/c1/t3/sprite.webp'],
     ['data', 'c1', St.COLLECTIONS.length + 2]]);
   eq(St.trainerSpritePath('c1', 't1'), 'trainers/c1/t1/sprite.webp');
 });
@@ -384,7 +384,7 @@ await t("deleting a campaign: a sprite that can't be removed stops it before any
   let err;
   try { await St.deleteCampaignData(be, C1, { deleteFile }); } catch (e) { err = e; }
   eq([err?.sprite, err?.code], [true, 'storage/unauthorized']);
-  eq(log, [['fetch', 'trainers'], ['fetch', 'handouts'], ['fetch', 'private_gm@x']], 'no data deleted, and no later sprites tried');
+  eq(log, [['fetch', 'trainers'], ['fetch', 'npcs'], ['fetch', 'gm_npcs'], ['fetch', 'handouts'], ['fetch', 'private_gm@x']], 'no data deleted, and no later sprites tried');
 });
 
 await t("deleting a campaign: its handouts' pictures go too, the table's and whispered ones, only in its own folder", async () => {
@@ -395,6 +395,16 @@ await t("deleting a campaign: its handouts' pictures go too, the table's and whi
   });
   await St.deleteCampaignData(be, C2, { deleteFile });
   eq(log.filter(l => l[0] === 'file').map(l => l[1]), ['handouts/c1/all/h1.webp', 'handouts/c1/pat@x/h4.webp']);
+});
+
+await t("deleting a campaign: NPC sprites go too, shown and hidden ones, only in its own folder", async () => {
+  const { be, deleteFile, log } = deleting([], { priv: {
+    npcs: [{ id: 'n1', sprite: { path: 'npcs/c1/n1/sprite.webp', v: 'a' } }, { id: 'n2' }, { id: 'n3', sprite: { path: 'npcs/other/n3/sprite.webp' } }, { id: 'n4', sprite: { data: 'data:image/webp;base64,AA==' } }],
+    gm_npcs: [{ id: 'n5', sprite: { path: 'npcs/c1/n5/sprite.webp' } }],
+  } });
+  await St.deleteCampaignData(be, C1, { deleteFile });
+  eq(log.filter(l => l[0] === 'file').map(l => l[1]), ['npcs/c1/n1/sprite.webp', 'npcs/c1/n5/sprite.webp']);
+  eq(St.npcSpritePath('c1', 'n1'), 'npcs/c1/n1/sprite.webp');
 });
 
 await t('deleting a campaign without the bucket (this browser only): just the data', async () => {

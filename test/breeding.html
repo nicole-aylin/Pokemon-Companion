@@ -50,6 +50,26 @@ t('a male is in one pair only; Pokemon in the box don\'t breed', () => {
   eq(pairs.map(p => [p.mother.id, p.father.id]), [['f1', 'm']]);
   eq(notes.map(n => [n.p.id, n.why]), [['f2', 'her eligible mates are all in other pairs']]);
 });
+t('Ditto breeds with any egg group; a genderless Pokemon only with Ditto', () => {
+  const D2 = { ...DEX, Ditto: { 'Pokemon Name': 'Ditto', 'Evolution Rank': '-', 'Egg Group(s)': 'Ditto', 'Egg Cycle': '20 Days' },
+    Magnemite: { 'Pokemon Name': 'Magnemite', 'Evolution Rank': '-', 'Egg Group(s)': 'Mineral', 'Egg Cycle': '20 Days' },
+    Unown: { 'Pokemon Name': 'Unown', 'Evolution Rank': '-', 'Egg Group(s)': 'No Eggs Discovered', 'Egg Cycle': '-' } };
+  const dx = s => D2[s] || null;
+  let r = B.breedingPairs([pk('f', 'Raichu', 'Female', 7), pk('d', 'Ditto', 'Genderless', 8)], dx);
+  eq(r.pairs.map(p => [p.mother.id, p.father.id]), [['f', 'd']]);
+  r = B.breedingPairs([pk('g', 'Magnemite', 'Genderless', 7), pk('d', 'Ditto', 'Genderless', 8)], dx);
+  eq(r.pairs.map(p => [p.mother.id, p.father.id]), [['g', 'd']]);
+  r = B.breedingPairs([pk('m', 'Eevee', 'Male', 7), pk('d', 'Ditto', 'Genderless', 8)], dx);
+  eq(r.pairs.map(p => [p.mother.id, p.father.id]), [['m', 'd']], 'a male with Ditto');
+  r = B.breedingPairs([pk('g', 'Magnemite', 'Genderless', 7), pk('m', 'Eevee', 'Male', 9)], dx);
+  eq([r.pairs.length, r.notes[0].why.startsWith('a genderless')], [0, true]);
+  r = B.breedingPairs([pk('u', 'Unown', 'Genderless', 9), pk('d', 'Ditto', 'Genderless', 9)], dx);
+  eq([r.pairs.length, r.notes[0].why], [0, 'its species is in No Eggs Discovered']);
+  r = B.breedingPairs([pk('d1', 'Ditto', 'Genderless', 9), pk('d2', 'Ditto', 'Genderless', 9)], dx);
+  eq(r.pairs.length, 0, 'two Ditto');
+  r = B.breedingPairs([pk('f', 'Raichu', 'Female', 7), pk('m', 'Eevee', 'Male', 7), pk('d', 'Ditto', 'Genderless', 9)], dx);
+  eq(r.pairs.map(p => [p.mother.id, p.father.id]), [['f', 'd']], 'the female takes the higher-Friendship Ditto; the male waits');
+});
 t('the weekly check: DC 20, or DC 15 with the Downtime Day partner', () => {
   const team = [pk('f', 'Raichu', 'Female', 6), pk('m1', 'Azumarill', 'Male', 7), pk('m2', 'Eevee', 'Male', 9)];
   const [pair] = B.breedingPairs(team, dex).pairs;

@@ -98,6 +98,33 @@ t('stock: weight 0 and no price never roll; more picks than items is fine', () =
     { item: 'C', weight: 1, min: 1, max: 1, always: false, price: 10 }];
   eq(M.rollStock(list, 10).items.map(i => i.item), ['C']);
 });
+t('the default always list: basics on every shelf; Honey, Bait and berries left to the town', () => {
+  const m = new Map([...items, ['Antidote', { Cost: '100', _section: 'Medicine' }], ['Pokedoll', { Cost: '500', _section: 'Gear and Travel Items' }],
+    ['Honey', { Cost: '100', _section: 'Gear and Travel Items' }], ['Bait', { Cost: '100', _section: 'Gear and Travel Items' }],
+    ['Oran Berry', { Price: '100', _section: 'Berries' }]]);
+  const by = Object.fromEntries(M.defaultList(m).map(r => [r.item, r]));
+  eq(by.Antidote.always, true); eq(by.Pokedoll.always, true);
+  eq(by.Honey, undefined); eq(by.Bait, undefined); eq(by['Oran Berry'], undefined);
+  eq(M.DEFAULT_PICKS, 20);
+});
+t('a town adds Bait on the coast, Honey inland, and its surrounds\' gear', () => {
+  const m = new Map([['Honey', { Cost: '100' }], ['Bait', { Cost: '100' }], ['Mosquito Netting', { Cost: '15' }], ['Insect repellent', { Cost: '200' }]]);
+  eq(M.localRows({ mart: { coastal: true, surrounds: [] } }, m).map(r => r.item), ['Bait']);
+  eq(M.localRows({ mart: { coastal: false, surrounds: ['tropical'] } }, m).map(r => r.item), ['Honey', 'Mosquito Netting', 'Insect repellent']);
+  eq(M.localRows({ mart: { coastal: false, surrounds: ['tropical'] } }, m).every(r => r.always && r.local), true);
+  eq(M.isCoastal({ name: 'Kelpcove', description: 'A small harbour town' }), true, 'guessed');
+  eq(M.surroundsOf({ description: 'A frontier city where the wet season rules' }), ['tropical']);
+  eq(M.berriesOf({ mart: { surrounds: ['farmland'] } }), 5);
+  eq(M.berriesOf({ mart: { surrounds: [], berries: 0 } }), 0);
+});
+t('stock: berries on top of the picks, and a Pokedoll gets a shape', () => {
+  const list = [{ item: 'Pokedoll', always: true, price: 500 }, { item: 'A', weight: 1, min: 1, max: 1, always: false, price: 10 }];
+  const berryList = [{ item: 'Oran Berry', weight: 1, min: 2, max: 2, price: 100 }, { item: 'Sitrus Berry', weight: 1, min: 1, max: 1, price: 200 }];
+  const { items: shelf } = M.rollStock(list, 1, seq([0]), { berries: 2, berryList, shapes: ['Vulpix', 'Eevee'] });
+  eq(shelf.map(i => i.item), ['Pokedoll', 'A', 'Oran Berry', 'Sitrus Berry']);
+  eq(shelf[0].note, 'Shaped like a Vulpix');
+  eq(shelf.filter(i => i.local).map(i => i.item), ['Oran Berry', 'Sitrus Berry']);
+});
 t('untouched: nothing bought yet', () => {
   eq(M.untouched({ items: [{ qty: null, left: null }, { qty: 3, left: 3 }] }), true);
   eq(M.untouched({ items: [{ qty: 3, left: 2 }] }), false);

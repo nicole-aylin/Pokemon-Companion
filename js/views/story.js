@@ -11,7 +11,8 @@
 // gm_ collections. Revealing one moves it to the shared collection. An NPC's GM-only notes (the real
 // basis, hooks) are in gm_notes/{npc id} (people.js).
 import { esc, md, mdBlock, modal, confirmBox, toast } from '../ui.js';
-import { newId } from '../backend.js';
+import { newId, uploadsOn, uploadFile, deleteFile, firebaseEnabled } from '../backend.js';
+import { avatar, checkSprite, asDataUrl, npcSpritePath, UPLOAD_RULE } from '../sprites.js';
 import { roll } from '../dice.js';
 import { shortDate, addDays } from '../days.js';
 import * as S from '../story.js';
@@ -95,7 +96,8 @@ export function mount(root, ctx, param = '') {
   function attitudeBadges(n) {
     return trainers().filter(t => n.attitudes?.[t.id]).map(t => `<span class="att-pill ${S.reactionTone(n.attitudes[t.id])}" title="${esc(t.name)}: ${esc(S.reactionName(n.attitudes[t.id]))}">${esc(t.name)}: ${esc(S.reactionName(n.attitudes[t.id]))}</span>`).join('');
   }
-  const initial = name => esc(String(name || '?').trim().charAt(0).toUpperCase() || '?');
+  /** An NPC's icon: their uploaded sprite, else the first letter of their nickname or name. */
+  const npcFace = (n, cls = '') => avatar({ label: P.npcInitial(n.name), bg: tintOf(n.id), cls, upload: n.sprite });
   const MONO_TINTS = ['#c8102e', '#3a9be0', '#2e9a5a', '#8a5ad0', '#d9822b', '#4a5560'];
   const tintOf = id => MONO_TINTS[[...String(id)].reduce((a, c) => a + c.charCodeAt(0), 0) % MONO_TINTS.length];
 
@@ -106,7 +108,7 @@ export function mount(root, ctx, param = '') {
       .sort((a, b) => String(a.name).localeCompare(String(b.name)));
     const filtered = state.town || state.roleKind || state.faction || state.q.trim();
     return `<div class="st-cards">${list.map(n => `<a class="st-card st-npc" href="#story/npc/${esc(n.id)}">
-      <span class="mono" style="background:${tintOf(n.id)}">${initial(n.name)}</span>
+      ${npcFace(n)}
       <span class="st-npc-main"><span class="st-row"><strong class="grow">${esc(n.name || 'Unnamed')}</strong>${n._hidden ? '<span class="st-pill gm">🔒</span>' : ''}</span>
         <span class="small muted">${esc([n.role || (n.roleKind ? P.roleKindName(n.roleKind) : ''), n.faction ? npcName(n.faction) : '', placeName(n.place)].filter(Boolean).join(' · '))}</span>
         ${attitudeBadges(n) ? `<span class="att-row">${attitudeBadges(n)}</span>` : ''}</span></a>`).join('')
@@ -252,7 +254,7 @@ export function mount(root, ctx, param = '') {
     const cds = isFaction ? S.countdowns(camp).filter(c => c.factionId === n.id) : [];
     const threads = S.listOf(camp, 'threads').filter(t => (t.npcs || []).includes(n.id));
     return `<section class="card">
-      <header class="row wrap"><a href="${back}" class="back-link">← Story</a><h1>${esc(n.name || 'Unnamed')}</h1>
+      <header class="row wrap"><a href="${back}" class="back-link">← Story</a>${isFaction ? '' : `<button class="tr-sprite npc-sprite" aria-label="${esc(n.name || 'NPC')}'s sprite: change it" title="Change the sprite">${npcFace(n, 'big')}</button>`}<h1>${esc(n.name || 'Unnamed')}</h1>
         ${isFaction ? `<span class="badge muted">Faction</span>${n.villain ? '<span class="badge unsafe">Villain team</span>' : ''}` : ''}${hiddenBadge(f.hidden)}</header>
       ${f.hidden ? `<p class="note warn-note">🔒 Hidden from players. Reveal ${isFaction ? 'it' : 'them'} when the party ${isFaction ? 'hears of it' : 'meets them'}.</p>` : ''}
       <dl class="fields">
@@ -261,7 +263,7 @@ export function mount(root, ctx, param = '') {
         ${n.roleKind ? `<dt>Role</dt><dd>${esc(P.roleKindName(n.roleKind))}</dd>` : ''}
         ${n.place || n.foundAt ? `<dt>Found</dt><dd>${[n.foundAt ? esc(n.foundAt) : '', n.place ? `<a href="#region/${esc(n.place)}">${esc(placeName(n.place) || '?')}</a>` : ''].filter(Boolean).join(', ')}</dd>` : ''}
         ${n.pokemon ? `<dt>Pokemon</dt><dd>${md(n.pokemon)}</dd>` : ''}
-        ${(n.team || []).length ? `<dt>Team</dt><dd>${n.team.map(m => esc(P.memberLine(m))).join('<br>')}</dd>` : ''}
+        ${(n.team || []).length ? `<dt>Team</dt><dd>${n.team.map(m => esc(P.memberLine(m))).join('<br>')}${owner ? `<br><a class="button-like small" href="#battles/new/npc:${esc(n.id)}">Battle sheets</a> <span class="muted small">Makes their team's Pokemon sheets in a new battle.</span>` : ''}</dd>` : ''}
         ${n.quirk ? `<dt>Quirk</dt><dd>${md(n.quirk)}</dd>` : ''}
         ${n.sideQuest ? `<dt>Side quest</dt><dd>${md(n.sideQuest)}</dd>` : ''}
         ${members.length ? `<dt>Members</dt><dd>${members.map(m => `<a href="#story/npc/${esc(m.id)}">${esc(m.name)}</a>`).join(', ')}</dd>` : ''}
@@ -287,6 +289,54 @@ export function mount(root, ctx, param = '') {
     </section>
     ${isFaction ? `<section class="card"><header class="row wrap"><h2>Countdowns</h2><span class="spacer"></span><a class="button-like small" href="#story/countdown/new/${esc(n.id)}">New countdown</a></header>
       <ul class="plain place-list">${cds.map(countdownRow).join('') || `<li class="muted small" style="padding:.5rem 1rem">${owner ? 'None yet.' : 'None revealed.'}</li>`}</ul></section>` : ''}`;
+  }
+
+  /** Upload, change or remove an NPC's sprite: a WebP, 256 × 256, like the Pokemon and trainer ones. */
+  function spriteDialog() {
+    const f = S.find(camp, 'npcs', state.id);
+    if (!f) return;
+    const n = f.doc;
+    const can = uploadsOn || !firebaseEnabled;
+    const m = modal(`${n.name || 'NPC'}'s sprite`, `<form class="form sprite-form">
+      <div class="row">${npcFace(n, 'big')}<p class="small grow">A sprite is ${esc(UPLOAD_RULE)}. It shows on the People list, the NPC's page and in chat, for everyone who can see the NPC.</p></div>
+      ${can ? `<label>Sprite file <input type="file" name="file" accept=".webp,image/webp"></label>` : '<p class="neg small">Uploads need the sprite bucket, which isn\'t set up for this app yet (SETUP.md, "Where the sprites live").</p>'}
+      <p class="neg err" role="alert"></p>
+      <div class="row end">${n.sprite ? '<button type="button" class="danger rm-sprite">Remove the sprite</button>' : ''}<span class="spacer"></span><button type="button" class="cancel">Cancel</button>${can ? '<button class="primary">Upload</button>' : ''}</div></form>`);
+    const form = m.el.querySelector('form'), err = form.querySelector('.err');
+    m.el.querySelector('.cancel').onclick = m.close;
+    const busy = on => form.querySelectorAll('button').forEach(x => { x.disabled = on; });
+    // The record may have moved (revealed or hidden) while the dialog was open: save to where it is now.
+    const current = () => S.find(camp, 'npcs', n.id);
+    form.querySelector('.rm-sprite')?.addEventListener('click', async () => {
+      busy(true);
+      try {
+        const cur = current(); if (!cur) throw new Error('gone');
+        if (cur.doc.sprite?.path && uploadsOn) await deleteFile(cur.doc.sprite.path);
+        const { sprite, ...rest } = S.saveable(cur.doc);
+        await camp.put(cur.coll, rest, `${n.name}: sprite removed`);
+        m.close(); toast('Sprite removed.');
+      } catch (x) { console.warn(x); err.textContent = "The sprite couldn't be removed. Check the connection and try again."; busy(false); }
+    });
+    form.onsubmit = async ev => {
+      ev.preventDefault();
+      const file = form.file?.files?.[0];
+      const ok = await checkSprite(file);
+      if (!ok.ok) { err.textContent = ok.error; return; }
+      busy(true); err.textContent = '';
+      try {
+        const v = Date.now().toString(36);
+        let sprite;
+        if (uploadsOn) { const path = npcSpritePath(camp.id, n.id); await uploadFile(path, file); sprite = { path, v }; }
+        else sprite = { data: await asDataUrl(file), v };
+        const cur = current(); if (!cur) throw new Error('gone');
+        await camp.put(cur.coll, { ...S.saveable(cur.doc), sprite }, `${n.name}: new sprite`);
+        m.close(); toast('Sprite uploaded.');
+      } catch (x) {
+        console.warn(x);
+        err.textContent = x?.code === 'storage/unauthorized' ? 'The bucket refused it: storage.rules must be published with the NPC sprite rule (SETUP.md).' : "The sprite couldn't be uploaded. Check the connection and try again.";
+        busy(false);
+      }
+    };
   }
 
   function gmBlock(g) {
@@ -514,6 +564,7 @@ export function mount(root, ctx, param = '') {
     if (b.classList.contains('edit')) { state.editing = true; draw(); return; }
     if (b.classList.contains('cancel-edit')) { state.editing = false; state.draft = null; draw(); return; }
     if (b.classList.contains('toggle-hidden')) return run(toggleHidden);
+    if (b.classList.contains('npc-sprite')) return spriteDialog();
     if (b.classList.contains('del')) return run(remove);
     if (b.classList.contains('unlink')) {
       const d = draftOf();

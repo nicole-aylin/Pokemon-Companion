@@ -39,6 +39,8 @@ export function mount(root, ctx, param = '') {
     return [...ts.map(t => [t.id, t.name]), ['stash', 'Party stash']];
   };
   const money = holder => C.holdings(camp.all('ledger'), holder).money;
+  const biomeOf = t => (t?.biomeId ? camp.get('biomes', t.biomeId) : null);
+  const listFor = t => M.townList(regional(), t.mart?.tweaks, items, M.localRows(t, items, biomeOf(t)));
   const P = n => `P${(+n || 0).toLocaleString()}`;
 
   // ---------------------------------------------------------------- drawing (as P-Mart: towns | the shelf | the basket)
@@ -92,13 +94,13 @@ export function mount(root, ctx, param = '') {
   function closedMart(t) {
     return `<div class="mt-head"><div class="grow"><div class="lbl">Closed</div><h1 class="g">${esc(t.name)} Mart</h1></div></div>
       <p>The party isn't in ${esc(t.name)}, so its Pokemart is closed to them. It opens, with this week's stock, when they arrive.</p>
-      ${camp.isOwner ? tweaksCard(t, M.townList(regional(), t.mart?.tweaks, items)) : ''}`;
+      ${camp.isOwner ? tweaksCard(t, listFor(t)) : ''}`;
   }
 
   function openMart(t) {
     const cur = thisWeek();
     const kind = { city: 'City', town: 'Town' }[t.kind] || 'Place';
-    if (state.view === 'tweaks') return martHead(t, `${kind} · this town's changes`) + tweaksCard(t, M.townList(regional(), t.mart?.tweaks, items));
+    if (state.view === 'tweaks') return martHead(t, `${kind} · this town's changes`) + tweaksCard(t, listFor(t));
     if (state.view === 'past') {
       const weeks = [...new Set([...camp.all('stock'), ...(camp.isOwner ? camp.all('gm_stock') : [])].filter(x => x.locationId === t.id && x.week !== cur).map(x => x.week))].sort().reverse();
       const week = weeks.includes(state.week) ? state.week : weeks[0];
@@ -123,7 +125,8 @@ export function mount(root, ctx, param = '') {
       const inB = state.basket[i] || 0;
       const room = line.qty === null || line.left > inB;
       return `<div class="mt-card ${out ? 'out' : ''} ${inB && !past ? 'sel' : ''}">
-        <span class="st-row"><strong class="grow">${esc(line.item)}</strong><span class="g price">${P(line.price)}</span></span>
+        <span class="st-row"><strong class="grow">${esc(line.item)}</strong>${line.local ? '<span class="badge muted" title="Suits the town\'s surrounds">local</span>' : ''}<span class="g price">${P(line.price)}</span></span>
+        ${line.note ? `<span class="small">${esc(line.note)}</span>` : ''}
         ${text ? `<span class="small muted mt-what" title="${esc(text)}">${esc(text.length > 90 ? text.slice(0, 88) + '…' : text)}</span>` : ''}
         <span class="st-row"><span class="grow small mt-left ${out ? 'neg' : 'pos'}">${line.qty === null ? 'Always in stock' : out ? 'Sold out' : `${line.left} in stock`}</span>
           ${past || out ? '' : `<button class="key small-key add-b" data-i="${i}" ${room ? '' : 'disabled'} aria-label="Add one ${esc(line.item)} to the basket">+ Add</button>`}</span></div>`;
@@ -158,7 +161,7 @@ export function mount(root, ctx, param = '') {
     const noPrice = reg.items.filter(r => !(C.itemPrice(items.get(r.item))));
     return `<div class="mt-head"><div class="grow"><div class="lbl">Every mart's stock</div><h1 class="g">Regional item list</h1></div></div>
       <p class="muted small">Each week a mart puts every <strong>Always</strong> item on the shelf with no limit, then draws <strong>Items a week</strong> different items by weight (higher comes up more often; 0 never), each with a quantity from Min to Max. Prices come from the item list; a town can change them. Changes apply from the next restock.
-        ⚠️ The rules give no mart list: the default is the app's starting point, built from the item list (cheaper items more often, in bigger stacks). Change it to suit the campaign.</p>
+        Each town also stocks Honey (inland) or Bait (on the coast), and berries and gear that suit its surrounds: set those in the town's <strong>Town tweaks</strong>. The default list has the everyday basics always in stock (a Pokedoll comes in a random Pokemon's shape) and 20 items a week, cheaper ones more often.</p>
       ${ed ? '' : '<p class="note">Only the campaign owner can change this list.</p>'}
       <label class="inline-num">Items a week <input type="number" class="picks" min="0" max="60" value="${esc(reg.picks ?? M.DEFAULT_PICKS)}" inputmode="numeric" ${off}></label>
       ${reg.items.length ? `<div class="wild-wrap"><table class="items mart-list"><thead><tr><th>Item</th><th>Price</th><th>Always</th><th>Weight</th><th>Min</th><th>Max</th>${ed ? '<th></th>' : ''}</tr></thead><tbody>
@@ -185,7 +188,15 @@ export function mount(root, ctx, param = '') {
   const OPS = [['add', 'Add or set'], ['change', 'Change'], ['remove', 'Remove']];
   function tweaksCard(t, list) {
     const tw = t.mart?.tweaks || [];
-    return `<div class="mt-tweaks"><div class="lbl">This town's changes</div>
+    const biome = biomeOf(t);
+    const coastal = M.isCoastal(t, biome), sur = M.surroundsOf(t, biome);
+    const guessed = typeof t.mart?.coastal !== 'boolean' || !Array.isArray(t.mart?.surrounds);
+    return `<div class="mt-tweaks"><div class="lbl">Where it is</div>
+      <p class="muted small">A coastal mart always stocks Bait, an inland one Honey. Each surround adds its gear, always in stock, and the town rolls its berries a week.${guessed ? ' ⚠️ Not set for this town yet: guessed from its description.' : ''}</p>
+      <div class="row wrap"><label class="check"><input type="checkbox" class="tw-coast" ${coastal ? 'checked' : ''}> On the coast</label>
+        <label class="inline-num">Berries a week <input type="number" class="tw-berries pts" min="0" max="20" value="${esc(M.berriesOf(t, biome))}" inputmode="numeric"></label></div>
+      <div class="chips wrap">${Object.entries(M.SURROUNDS).map(([k, x]) => `<label class="chip ${sur.includes(k) ? 'on' : ''}" title="${esc(x.items.join(', '))}"><input type="checkbox" class="tw-sur" data-k="${k}" ${sur.includes(k) ? 'checked' : ''} hidden> ${esc(x.label)}</label>`).join('')}</div>
+      <div class="lbl">This town's changes</div>
       <p class="muted small">Changes to the regional list for this mart only: add an item (a coastal town's Dive Balls), remove one, or change its weight, quantity or price. Leave a box empty to keep the regional value. They apply from the next restock.</p>
       ${tw.length ? `<div class="wild-wrap"><table class="items tweaks"><thead><tr><th>Item</th><th>Change</th><th>Always</th><th>Weight</th><th>Min</th><th>Max</th><th>Price</th><th></th></tr></thead><tbody>
         ${tw.map((x, i) => `<tr data-i="${i}"><td>${esc(x.item)}</td>
@@ -227,7 +238,7 @@ export function mount(root, ctx, param = '') {
     if (line.qty !== null) line.left -= n;
     await camp.put(coll, s);
     await camp.put('ledger', { id: newId(), at: Date.now(), by: me, gameDate: camp.today(), holder, item: line.item, qty: n, money: -price,
-      reason: 'bought', note: `${t.name} Pokemart`, mart: { coll, id: s.id, item: line.item } });
+      reason: 'bought', note: `${t.name} Pokemart${line.note ? ` · ${line.note}` : ''}`, mart: { coll, id: s.id, item: line.item } });
     return price;
   }
 
@@ -289,6 +300,18 @@ export function mount(root, ctx, param = '') {
         if (row.min > row.max) { if (k === 'min') row.max = row.min; else row.min = row.max; }
       }, `Regional mart list: ${regional().items[i]?.item}`);
     }
+    if (el.matches('.tw-coast, .tw-sur, .tw-berries') && t) {
+      const biome = biomeOf(t);
+      const fresh = camp.get(townColl(t.id), t.id);
+      const mart = { ...(fresh.mart || {}), tweaks: [...(fresh.mart?.tweaks || [])] };
+      mart.coastal = M.isCoastal(fresh, biome);
+      mart.surrounds = M.surroundsOf(fresh, biome);
+      if (el.matches('.tw-coast')) mart.coastal = el.checked;
+      if (el.matches('.tw-sur')) mart.surrounds = el.checked ? [...new Set([...mart.surrounds, el.dataset.k])] : mart.surrounds.filter(k => k !== el.dataset.k);
+      if (el.matches('.tw-berries')) mart.berries = Math.max(0, Math.min(20, Math.trunc(+el.value || 0)));
+      el.blur();
+      return camp.put(townColl(t.id), { ...fresh, mart }, `${t.name} mart: where it is`);
+    }
     if (el.matches('.tw-f') && t) {
       const i = +el.closest('tr').dataset.i, k = el.dataset.k;
       const v = k === 'always' ? el.checked : k === 'op' ? el.value : el.value === '' ? null : Math.max(0, Math.trunc(+el.value));
@@ -317,7 +340,7 @@ export function mount(root, ctx, param = '') {
       const name = matchItem(f.item.value);
       if (!name) return;
       if ((t.mart?.tweaks || []).some(x => x.item.toLowerCase() === name.toLowerCase())) { toast(`${name} already has a change here.`, { error: true }); return; }
-      const inList = M.townList(regional(), [], items).find(r => r.item.toLowerCase() === name.toLowerCase());
+      const inList = listFor({ ...t, mart: { ...t.mart, tweaks: [] } }).find(r => r.item.toLowerCase() === name.toLowerCase());
       const op = f.op.value === 'change' && !inList ? 'add' : f.op.value;
       const row = op === 'remove' ? { item: name, op } : op === 'add' && !inList ? { item: name, op, weight: 2, min: 1, max: 3, price: null, always: false } : { item: name, op, weight: null, min: null, max: null, price: null, always: inList?.always ?? false };
       await saveTweaks(t, tw => tw.push(row), `${t.name} mart: ${op} ${name}`);

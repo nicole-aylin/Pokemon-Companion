@@ -495,6 +495,8 @@ export async function importCollections(backend, cid, backup, onProgress) {
 // ------------------------------------------------------------ deleting a campaign
 /** Where a trainer's uploaded sprite lives in the Storage bucket (sprites.js uses it too). */
 export const trainerSpritePath = (campaignId, trainerId) => `trainers/${campaignId}/${trainerId}/sprite.webp`;
+/** Where an NPC's uploaded sprite lives in the bucket (npcs or gm_npcs record, same id either way). */
+export const npcSpritePath = (campaignId, npcId) => `npcs/${campaignId}/${npcId}/sprite.webp`;
 
 /** Every collection a campaign has: the shared and GM ones, and each person's private notes and
  *  whispers, people who left or were removed included. */
@@ -505,7 +507,7 @@ export function campaignCollections(c) {
 
 /**
  * Deletes a campaign and everything in it. With `deleteFile` (the Storage bucket is on), its
- * trainers' uploaded sprites and its handouts' pictures go first: the bucket's rules look up the campaign and the trainer,
+ * trainers' and NPCs' uploaded sprites and its handouts' pictures go first: the bucket's rules look up the campaign and the trainer,
  * so they can't be deleted once those are gone. Only paths in this campaign's own folder are
  * tried (the rules allow no other). If a sprite fails, nothing else is deleted, and the error
  * (marked `sprite`) is thrown, so deleting again tries the rest. The campaign record goes last,
@@ -517,6 +519,9 @@ export async function deleteCampaignData(backend, c, { deleteFile = null } = {})
       const trainers = await backend.fetchAll(c.id, 'trainers');
       const paths = new Set([...trainers.values()].flatMap(t => [t?.sprite?.path, trainerSpritePath(c.id, t.id)])
         .filter(p => typeof p === 'string' && p.startsWith(`trainers/${c.id}/`)));
+      // NPC sprites: only the ones a record names (an NPC without one has no file to try)
+      for (const coll of ['npcs', 'gm_npcs']) for (const n of (await backend.fetchAll(c.id, coll)).values())
+        if (typeof n?.sprite?.path === 'string' && n.sprite.path.startsWith(`npcs/${c.id}/`)) paths.add(n.sprite.path);
       // handouts (chat-extras.js): the table's, and ones whispered into a player's private collection
       const people = [...new Set([c.ownerEmail, ...(c.members || []), ...(c.formerMembers || [])].filter(Boolean).map(e => String(e).toLowerCase()))];
       const recs = [...(await backend.fetchAll(c.id, 'handouts')).values()];

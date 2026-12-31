@@ -15,6 +15,19 @@ const seq = list => { let i = 0; return () => list[i++ % list.length]; };
 const die = list => { const next = seq(list); return sides => Math.min(sides, next()); };
 const fakeCamp = (meta = {}) => ({ get: (c, id) => (c === 'meta' ? meta[id] || null : null), today: () => '1996-09-07', me: { email: 'gm@x' } });
 
+// ---------------------------------------------------------------- the NPC icon's letter
+t("an NPC's icon letter is their nickname's first letter, never a quote mark", () => {
+  eq(P.npcInitial('"Bramble"'), 'B');
+  eq(P.npcInitial('"Guru" Ashton Vale'), 'G');
+  eq(P.npcInitial('Tilly "Tink" McKenna'), 'T');
+  eq(P.npcInitial('Matron Beverley "Nan Bev" Taylor'), 'N');
+  eq(P.npcInitial('“Opal” Annie Kovač'), 'O');
+  eq(P.npcInitial("Lani Fa'amausili"), 'L');
+  eq(P.npcInitial('ana'), 'A');
+  eq(P.npcInitial('"" Zed'), 'Z');
+  eq(P.npcInitial(''), '?');
+});
+
 // ---------------------------------------------------------------- tables
 t('every default table has 20 rows (and Where/Truth 6)', () => {
   for (const [k] of P.NPC_COLUMNS) eq(P.NPC_TABLES[k].length, 20, k);
@@ -57,10 +70,35 @@ t('trainer teams pick from Common, Uncommon and Rare only', () => {
 t('the difficulty sets team size and Rank (Easy 1 … Very Hard 4)', () => {
   // 2d6 = 6 + 6 → Very Hard; then each Pokemon: rarity d6, which, and its sheet rolls
   const team = P.rollTeam({ dex, avg: 4, d: die([6, 6, 1, 1, 50, 50, 3, 3, 5, 50, 5, 1]) });
-  eq([team.band, team.size, team.rank, team.members.length], ['Very Hard', 4, 7, 4]);
+  eq([team.band, team.size, team.rank, team.members.length], ['Very Hard', 4, 6, 4]);
   const easy = P.rollTeam({ dex, avg: 4, d: die([1, 1, 1, 1, 50, 50, 3, 3, 5, 50, 5, 1]) });
-  eq([easy.band, easy.size, easy.rank], ['Easy', 1, 2]);
+  eq([easy.band, easy.size, easy.rank], ['Easy', 1, 3]);
   eq(Object.keys(easy.members[0]).sort(), ['ability', 'eggMoves', 'gender', 'nature', 'randomSkill', 'rank', 'shiny', 'size', 'species', 'teraType']);
+});
+t('a role draws from its types', () => {
+  eq(P.roleTypes('Fisher'), ['Water']); eq(P.roleTypes('Hiker'), ['Rock', 'Ground', 'Fighting']);
+  eq(P.roleTypes('Shopkeeper'), []); eq(P.roleTypes('x', { roleKind: 'villain' }), ['Dark', 'Poison']);
+  eq(P.roleTypes('Fisher', { gymType: 'Ice' }), ['Ice']);
+  const mixed = new Map([...dex, ['Geodude', { ...row('Geodude', 'Common'), Type1: 'Rock' }]]);
+  const g = P.dexGroups(mixed);
+  eq(P.pickSpecies(g, seq([1, 1]), { types: ['Rock'], dex: mixed }).species, 'Geodude');
+  eq(P.pickSpecies(g, seq([4, 1]), { types: ['Rock'], dex: mixed }).species, 'Geodude', 'no Rock Uncommon: Common');
+  eq(P.pickSpecies(g, seq([1, 2]), { types: ['Fire'], dex: mixed }).species, 'Shellos', 'no Fire at all: any type');
+});
+t('a team member evolves to fit its Rank, and steps back below it', () => {
+  const evo = new Map([['Magikarp', { ...row('Magikarp', 'Common'), 'Evolution Rank': 'Rank 4 - Gyarados' }], ['Gyarados', row('Gyarados', 'Rare')],
+    ['Eevee', { ...row('Eevee', 'Rare'), 'Evolution Rank': 'Rank 3 + Water Stone - Vaporeon / Rank 3 + Fire Stone - Flareon' }],
+    ['Vaporeon', row('Vaporeon', 'Rare')], ['Flareon', row('Flareon', 'Rare')]]);
+  eq(P.fitToRank(evo, 'Magikarp', 6, seq([1])).species, 'Gyarados');
+  eq(P.fitToRank(evo, 'Magikarp', 3, seq([1])).species, 'Magikarp');
+  eq(P.fitToRank(evo, 'Gyarados', 2, seq([1])).species, 'Magikarp');
+  eq(P.fitToRank(evo, 'Eevee', 5, seq([2])).species, 'Flareon');
+});
+t('an NPC team becomes battle sheets with no new rolls', () => {
+  const sheets = P.teamSheets([{ species: 'Staryu', rank: 3, nature: 'Bold', ability: 'Illuminate', gender: '' }, { species: 'Nope', rank: 1 }], dex);
+  eq(sheets.length, 1);
+  eq([sheets[0].species, sheets[0].rank, sheets[0].nature, sheets[0].ability], ['Staryu', 3, 'Bold', 'Illuminate']);
+  if (!(sheets[0].maxHealth > 0) || sheets[0].health !== sheets[0].maxHealth) throw new Error('health');
 });
 t('a kept NPC gets the attitude for every party trainer, logged', () => {
   const g = { ...P.rollNpc(P.NPC_TABLES, seq([1, 1, 6, 1, 1, 1, 8])) };

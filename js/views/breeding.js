@@ -35,6 +35,7 @@ export function mount(root, ctx, param = '', { embed = false } = {}) {
   const eggsOf = tid => camp.all('eggs').filter(e => e.trainerId === tid).sort((a, b) => (a.hatchOn || '9').localeCompare(b.hatchOn || '9') || (a.at || 0) - (b.at || 0));
   const canEdit = rec => camp.isOwner || rec?.owner === me;
   const pkName = p => (p ? p.nickname || p.species || 'Pokemon' : 'a Pokemon no longer here');
+  const sym = p => ({ Female: '♀', Male: '♂' }[p?.gender] || '');
   const money = t => C.holdings(camp.all('ledger'), t.id).money;
   const today = () => camp.today();
   const row = s => dex.get(s) || null;
@@ -131,11 +132,11 @@ export function mount(root, ctx, param = '', { embed = false } = {}) {
       const early = B.earliestStage(pr.mother.species, rows);
       return `<article class="pair-card ${chk.downtime ? 'on' : ''}">
         <div class="pair-head">${mono(pr.mother)}<span class="pair-x">×</span>${mono(chk.father)}
-          <span class="grow"><strong>${esc(pkName(pr.mother))} ♀ × ${esc(pkName(chk.father))} ♂</strong>
+          <span class="grow"><strong>${esc(pkName(pr.mother))} ${sym(pr.mother)} × ${esc(pkName(chk.father))} ${sym(chk.father)}</strong>
             <span class="small muted">${esc(groups(pr.mother))} egg group · ${B.friendshipOf(pr.mother)} and ${B.friendshipOf(chk.father)} Friendship</span></span></div>
         <div class="pair-foot"><span class="grow small ${chk.downtime ? 'ok-text' : 'warn-text'}">${chk.downtime ? '✓ Downtime Day together: DC 15' : 'No Downtime Day yet this week: DC 20'}</span>
           ${edit && !st.done ? `<button class="key downtime" data-m="${esc(pr.mother.id)}">${chk.downtime ? 'Change the day' : 'Plan a day…'}</button>` : ''}</div>
-        <div class="small muted">The Egg would hold ${esc(early.species)}${early.guessed ? ' (⚠️ the standard Pokedex doesn\'t name evolutions: check it\'s her earliest stage)' : ''}.</div></article>`;
+        <div class="small muted">The Egg would hold ${esc(early.species)}${early.guessed ? ' (⚠️ the standard Pokedex doesn\'t name evolutions: check it\'s the earliest stage)' : ''}.</div></article>`;
     };
     const results = st.done ? `<div class="lcd small">This week's check is done: ${st.done.pairs.map(x => `${esc(pkName(camp.get('pokemon', x.motherId)))} rolled ${x.roll} vs DC ${x.dc}${x.eggId ? ' <strong>an Egg!</strong>' : ''}`).join('; ') || 'no pairs'}.</div>` : '';
     return `<div class="lbl-row"><span class="lbl">Breeding pairs · ${pairs.length}</span><span class="lbl">Week of ${esc(D.shortDate(st.week))}</span></div>
@@ -298,7 +299,7 @@ export function mount(root, ctx, param = '', { embed = false } = {}) {
       <label>Gender <select name="gender"><option value="">Rolled</option><option>Female</option><option>Male</option></select></label>
       ${tera() ? '<label>Tera Type <select name="tera"><option value="">Rolled</option></select></label>' : ''}
       <label>Rank <input type="number" name="rank" min="1" max="10" value="1"></label>
-      <p class="muted small">⚠️ Rules/04 doesn't give a bought Pokemon's Rank: the table agrees it.</p>
+      <p class="muted small">🏠 A bought Pokemon is Rank 1 unless the table agrees otherwise (Rules/04).</p>
       <label>Agreed multiplier (lineage) <input type="number" name="times" min="1" step="0.5" value="1"></label>
       <p class="price"></p>
       <div class="row end"><button type="button" class="cancel">Cancel</button><button class="primary go">Buy</button></div></form>`);
@@ -331,7 +332,7 @@ export function mount(root, ctx, param = '', { embed = false } = {}) {
       const p = B.buyPokemonPrice(opts());
       const have = money(t);
       f.querySelector('.price').innerHTML = !info ? '' : p.total === null
-        ? `<span class="warn-text">${esc(info.rarity || 'This rarity')} has no listed price (Special Pokemon aren't for sale). Type an agreed base price to go ahead.</span>`
+        ? `<span class="warn-text">${esc(info.rarity || 'This rarity')} has no listed price (🏠 Special, Pseudo and Fossil Pokemon sell for an agreed base price, Rules/04). Type the agreed base price to go ahead.</span>`
         : `Price: <strong>P${p.total.toLocaleString()}</strong> <span class="small muted">(${esc(B.partsText(p))})</span>${p.total > have ? `<br><span class="warn-text small">${esc(t.name)} has P${have.toLocaleString()}.</span>` : ''}${tera() && (opts().teraSpecific || opts().teraUncommon) ? '<br><span class="small muted">⚠️ The Tera Type prices are "Paldean-Only" in Rules/04: the table decides if they apply.</span>' : ''}`;
       f.querySelector('.go').disabled = !info || p.total === null || p.total > have;
     };
@@ -433,7 +434,7 @@ export function mount(root, ctx, param = '', { embed = false } = {}) {
       const tier = B.priceRarity(info?.rarity);
       f.querySelector('.base-wrap').hidden = !!tier;
       const r = B.sellPokemonPrice({ rarity: info?.rarity, base: +f.base.value, region: f.region.value, hidden: f.hidden.checked, eggMoves: f.eggMoves.checked, size: f.size.value, times: +f.times.value || 1 });
-      f.querySelector('.price').innerHTML = r.total === null ? '<span class="warn-text">No listed price (Special Pokemon can\'t be sold). Type an agreed base price to go ahead.</span>'
+      f.querySelector('.price').innerHTML = r.total === null ? '<span class="warn-text">No listed price (🏠 Special, Pseudo and Fossil Pokemon sell for an agreed base price, Rules/04). Type the agreed base price to go ahead.</span>'
         : `Sells for <strong>P${r.total.toLocaleString()}</strong> <span class="small muted">(${esc(B.partsText(r))})</span>`;
       f.querySelector('.go').disabled = r.total === null;
       return r;

@@ -1,10 +1,11 @@
 // Encounters (features 7, 13 and 19): roll an encounter step by step or all at once, keep the
-// open encounters with their wild Pokemon, throw balls at them, and roll loot and prize money.
+// open encounters with their wild Pokemon, throw balls at them, and roll loot. Prize money is paid
+// on the Battle screen (Rules/07: 250 × the loser's best Rank).
 //
-// #encounters                     roll an encounter (the Roll tab)
-// #encounters/place/<loc:id|biome:id>   the same, with a place picked (from the Region screen)
-// #encounters/open                the open encounters
-// #encounters/loot                prize money, item drops and stickers
+// #encounters/open                the open encounters (the first tab, and the default)
+// #encounters/roll                roll an encounter (the Roll tab)
+// #encounters/place/<loc:id|biome:id>   the Roll tab, with a place picked (from the Region screen)
+// #encounters/loot                item drops and stickers
 //
 // Only the GM (the campaign owner) rolls encounters and adds wild Pokemon: the wild lists are
 // theirs (gm_lists, region.js), and players can't read them. Every roll goes to the shared roll
@@ -14,7 +15,7 @@
 // or any for the owner), because the catch adds a Pokemon to that trainer.
 import { esc, modal, toast, confirmBox } from '../ui.js';
 import { newId } from '../backend.js';
-import { roll, formatResult } from '../dice.js';
+import { roll } from '../dice.js';
 import { load as loadRules } from '../rules.js';
 import { effectiveLists, findPlace, fullOf, COLUMNS } from '../region.js';
 import * as C from '../characters.js';
@@ -26,7 +27,7 @@ import { typeLoz, typeFill } from '../icons.js';
 import { avatar } from '../sprites.js';
 import { throwDialog } from '../catching.js';
 
-const TABS = [['roll', 'Roll'], ['open', 'Open'], ['loot', 'Loot']];
+const TABS = [['open', 'Open'], ['roll', 'Roll'], ['loot', 'Loot']];
 const COL_LABEL = Object.fromEntries(COLUMNS);
 
 export function mount(root, ctx, param = '') {
@@ -34,15 +35,19 @@ export function mount(root, ctx, param = '') {
   const me = camp.me.email;
   const setting = camp.record.config?.dex || (camp.record.setting === 'standard' ? 'standard' : 'tasmere');
   const itemSetting = camp.record.config?.items || setting;
-  const R = { dex: new Map(), items: new Map(), tables: new Map(), loaded: false, noRules: false };
+  const R = { dex: new Map(), items: new C.ItemMap(), moves: new Map(), tables: new Map(), loaded: false, noRules: false };
+  // 🏠 the ingredient tables are left out unless the campaign's Crafting option is on
+  const skip = () => E.skippedTables(C.craftingOn(camp));
+  const chainStep = c => `${c.table} ${c.roll}${c.skipped ? ' (ingredient, rerolled)' : ''}`;
+
   const [head, ...rest] = String(param || '').split('/');
   const state = {
-    tab: TABS.some(([k]) => k === head) ? head : camp.isOwner ? 'roll' : 'open',
+    tab: TABS.some(([k]) => k === head) ? head : head === 'place' && camp.isOwner ? 'roll' : 'open',
     place: head === 'place' ? rest.join('/') : localStorage.getItem(`utt:enc-place:${camp.id}`) || '',
     party: null,            // Set of trainer ids, or null for everyone
     draft: null,            // the encounter being rolled
     loot: [],               // item results waiting to go into a bag
-    lootTable: 'InterestingItem', lootTimes: 1, prize: [],
+    lootTable: 'InterestingItem', lootTimes: 1,
     sel: head === 'open' ? rest[0] || '' : '',   // the open encounter shown
   };
   let pending = false;
@@ -55,6 +60,11 @@ export function mount(root, ctx, param = '') {
   const partyIds = () => state.party || new Set(trainers().map(t => t.id));
   const teamOf = tid => camp.all('pokemon').filter(p => p.trainerId === tid && p.place !== 'box');
   const partyAvg = () => E.partyAverage([...partyIds()].flatMap(teamOf));
+  /** Players in the party (the GM's own trainers don't count), at least 1. */
+  const partyPlayers = () => {
+    const owners = [...partyIds()].map(id => camp.get('trainers', id)?.owner).filter(o => o && o !== camp.record.ownerEmail);
+    return Math.max(1, new Set(owners).size);
+  };
   const encounters = () => camp.all('encounters').sort((a, b) => (b.at || 0) - (a.at || 0));
   const P = n => `P${(+n || 0).toLocaleString()}`;
 
@@ -83,9 +93,10 @@ export function mount(root, ctx, param = '') {
   async function loadData() {
     try {
       const data = await loadRules(camp);
-      R.dex.clear(); R.items.clear();
+      R.dex.clear(); R.items.clear(); R.moves.clear();
       for (const e of data.entries) {
         if (e.kind === `pokemon-${setting}`) R.dex.set(e.name, e.row);
+        else if (e.kind === 'move') R.moves.set(e.name, e.row);
         else if (e.kind === `item-${itemSetting}` && !/Pricing|Travel Costs|Other Tables/i.test(e.section) && (C.teraOn(camp) || !/^Tera Orb$/i.test(e.name))) R.items.set(e.name, { ...e.row, _section: e.section });
       }
       R.tables = E.tablesFrom(data.entries);
@@ -133,7 +144,7 @@ export function mount(root, ctx, param = '') {
   }
 
   async function rollItem(d) {
-    const chain = await logged(x => `Encounter interesting item${where(d)}: ${x.map(c => `${c.table} ${c.roll}`).join(' → ')} → ${x[x.length - 1].text}`, r => E.rollTable(R.tables, 'InterestingItem', r));
+    const chain = await logged(x => `Encounter interesting item${where(d)}: ${x.map(chainStep).join(' → ')} → ${x[x.length - 1].text}`, r => E.rollTable(R.tables, 'InterestingItem', r, { skip: skip() }));
     const last = chain[chain.length - 1];
     d.steps.item = { label: 'Interesting item', roll: chain[0].roll, sides: chain[0].sides, text: E.resultItem(last.text).name || last.text, chain, item: E.resultItem(last.text) };
   }
@@ -167,7 +178,8 @@ export function mount(root, ctx, param = '') {
     if (!d.mode) d.mode = place.swarm || E.livesInGroups(row) ? 'number' : await logged(x => `Encounter: Rank or Number? d2 ${x === 1 ? '1 (Rank)' : '2 (Number)'}`, r => (r(2, 'rank or number') === 1 ? 'rank' : 'number'));
     if (!d.band) await rollDifficulty(d);
     d.avg = partyAvg();
-    d.plan = E.plan(d.band, d.mode, d.avg);
+    d.players = partyPlayers();
+    d.plan = E.plan(d.band, d.mode, d.avg, d.players);
     await genWild(d, species, d.plan.count, d.plan.rank);
   }
 
@@ -267,6 +279,7 @@ export function mount(root, ctx, param = '') {
       : R.loaded && !R.tables.size ? '<p class="egg-note small">The campaign\'s rules data is older than the roll tables. The owner can rebuild it (python app/tools/build_data.py) and load App-Import/rules-data.json again on the Rules screen.</p>' : ''}
     ${state.tab === 'roll' ? rollTab() : state.tab === 'open' ? openTab() : lootTab()}
     <datalist id="dl-enc-species">${[...R.dex.keys()].sort().map(n => `<option value="${esc(n)}">`).join('')}</datalist>
+    <datalist id="dl-enc-moves">${[...R.moves.keys()].sort().map(n => `<option value="${esc(n)}">`).join('')}</datalist>
     <datalist id="dl-enc-items">${[...R.items.keys()].sort().map(n => `<option value="${esc(n)}">`).join('')}</datalist>`;
   }
 
@@ -317,7 +330,7 @@ export function mount(root, ctx, param = '') {
       ${failed ? '<div class="row wrap"><button class="roll-anyway">Roll one anyway</button></div>' : ''}
       ${d.band && (d.steps.who?.who.pokemon || d.steps.rarity) ? `<div class="row wrap mode-row"><span>Difficulty sets</span>
         <span class="chips" role="radiogroup" aria-label="What the difficulty sets">${['rank', 'number'].map(m => `<button class="chip mode ${d.mode === m ? 'on' : ''}" data-m="${m}" role="radio" aria-checked="${d.mode === m}">${m === 'rank' ? 'Rank' : 'Number'}</button>`).join('')}</span>
-        ${d.plan ? `<span class="muted small">${esc(d.plan.count)} × Rank ${esc(d.plan.rank)} (party average ${d.avg ?? '— (taken as 1)'}).</span>` : ''}</div>` : ''}
+        ${d.plan ? `<span class="muted small">${esc(d.plan.count)} × Rank ${esc(d.plan.rank)} (party average ${d.avg ?? '— (taken as 1)'}, ${esc(d.players || 1)} player${(d.players || 1) > 1 ? 's' : ''}).</span>` : ''}</div>` : ''}
       ${d.wildError ? `<p class="warn-text small">${esc(d.wildError)}</p>` : ''}
       ${d.wild.length ? `<ul class="plain wild-list draft-wild">${d.wild.map(w => wildSummary(w, true)).join('')}</ul>` : ''}
       ${!failed ? `<div class="row end"><button class="primary save-draft">Save encounter</button></div>` : ''}
@@ -398,6 +411,7 @@ export function mount(root, ctx, param = '') {
         <span class="bar ${pct <= 50 ? 'low' : ''}"><span style="width:${pct}%"></span></span></div>`}
       <div class="wc-cells">${cell('Catch die', esc(w.catchDie || '?'))}${cell('Status', status)}${cell('Nature', esc(w.nature || '–'))}${cell('Ability', esc(w.ability || '–'))}</div>
       ${extra.length ? `<div class="small muted">${esc(extra.join(' · '))}</div>` : ''}
+      ${movesHtml(w, done)}
       ${done ? '' : `<div class="small ${hm.cannot ? 'warn-text' : ''}">${hm.cannot ? 'Above 75% Health it can\'t be caught. Weaken it first.' : cur <= 0 ? `Fainted: catch it before the battle ends, or it is defeated. Catch modifier +${hm.mod}.` : `Health ${Math.round(hm.pct)}%: catch modifier +${hm.mod}.`}</div>
       <div class="row wrap tight"><select class="w-status add-chip" aria-label="Add a status condition"><option value="">+ Status</option>${C.STATUSES.filter(x => !(w.status || []).includes(x)).map(x => `<option>${esc(x)}</option>`).join('')}</select>
         <label class="check small"><input type="checkbox" class="w-boss" ${w.boss ? 'checked' : ''}> Boss (+2)</label></div>
@@ -405,6 +419,19 @@ export function mount(root, ctx, param = '') {
       <div class="row wc-foot"><button class="primary grow throw">Throw a ball</button><button class="key out" data-o="fled">Fled</button><button class="key out" data-o="defeated">Defeated</button>
         <button class="icon-key rm-wild" aria-label="Take ${esc(w.species)} out of the encounter" title="Take it out of the encounter">×</button></div>`}
     </article>`;
+  }
+
+  /** The wild Pokemon's four moves: the GM picks them from the moves list, and a battle uses them as its move buttons. */
+  function movesHtml(w, done) {
+    const ms = [0, 1, 2, 3].map(i => (w.moves || [])[i] || '');
+    const info = n => { const r = R.moves.get(n); return r ? [r.Type, r.Category || r['Damage Class']].filter(Boolean).join(' · ') : ''; };
+    if (done || !camp.isOwner) {
+      const set = ms.filter(Boolean);
+      return `<div class="wc-moves"><span class="lbl">Moves</span>${set.length ? `<div class="small">${set.map(esc).join(' · ')}</div>` : '<div class="small muted">None picked.</div>'}</div>`;
+    }
+    return `<div class="wc-moves"><span class="lbl">Moves</span><div class="wc-move-grid">${ms.map((m, i) => `<label class="wc-move">
+        <input class="w-move" data-i="${i}" list="dl-enc-moves" value="${esc(m)}" placeholder="Move ${i + 1}" maxlength="60" autocomplete="off" aria-label="${esc(w.species)} move ${i + 1}">
+        <span class="small muted">${esc(info(m))}</span></label>`).join('')}</div></div>`;
   }
 
   async function changeWild(eid, wid, fn, label) {
@@ -448,44 +475,41 @@ export function mount(root, ctx, param = '') {
   // ---------------------------------------------------------------- the Loot tab (feature 19)
   function lootTab() {
     const ts = mine();
-    const s = S();
-    const tables = [...R.tables.values()].filter(t => !['who', 'what', 'where', 'why', 'reaction'].includes(t.name.toLowerCase())).sort((a, b) => String(a.name ?? '').localeCompare(String(b.name ?? '')));
+    const skipped = skip().map(n => n.toLowerCase());
+    const tables = [...R.tables.values()].filter(t => !['who', 'what', 'where', 'why', 'reaction', ...skipped].includes(t.name.toLowerCase())).sort((a, b) => String(a.name ?? '').localeCompare(String(b.name ?? '')));
     const holders = [...ts.map(t => [t.id, t.name]), ['stash', 'Party stash']];
-    return `<div class="loot-dash"><section class="scr lt-panel"><div class="lbl">After a trainer battle</div><h2 class="g">Prize money</h2>
-      <p class="muted small">After a win against a trainer, each winner rolls ${esc(E.prizeLabel(s))}. ⚠️ The rules give no prize money for a single battle, so this uses the Trainer Battles funds of Rules/08. The owner can change it in Settings.</p>
-      ${ts.length ? `<form class="form prize-form"><div class="row wrap">${ts.map(t => `<label class="check"><input type="checkbox" name="w" value="${esc(t.id)}" ${t.owner === me ? 'checked' : ''}> ${esc(t.name)} (Level ${+t.level || 0})</label>`).join('')}</div>
-        <div class="row wrap"><input name="from" placeholder="Beaten trainer (optional)" maxlength="60" aria-label="Beaten trainer"><button class="primary">Roll prize money</button></div></form>
-        ${state.prize.length ? `<ul class="plain small">${state.prize.map(p => `<li>${esc(p)}</li>`).join('')}</ul>` : ''}` : '<p class="muted">You have no trainer to pay. Add one on the Team screen.</p>'}
-    </section>
+    return `<div class="loot-dash">
     <section class="scr lt-panel"><div class="lbl">Loot</div><h2 class="g">Item drops</h2>
       <form class="row wrap loot-form"><label>Table <select name="table">${tables.map(t => `<option value="${esc(t.name)}" ${t.name === state.lootTable ? 'selected' : ''}>${esc(t.name.replace(/([a-z])([A-Z])/g, '$1 $2'))} (d${esc(t.sides)})</option>`).join('')}</select></label>
         <label>Times <input name="times" type="number" min="1" max="10" value="${esc(state.lootTimes)}" class="pts" inputmode="numeric"></label>
         <button class="primary" ${tables.length ? '' : 'disabled'}>Roll</button></form>
-      <p class="muted small">Interesting Item names a second table and rolls it. Pickup and Pickup (official) are the ability's tables. Check each result, then add it to a bag.</p>
+      <p class="muted small">Interesting Item names a second table and rolls it. Pickup and Pickup (official) are the ability's tables. Check each result, then add it to a bag.${skipped.length ? ' Crafting is off for this campaign, so the ingredient tables are left out and a roll that lands on one is rolled again.' : ''}</p>
       ${state.loot.length ? `<ul class="plain loot-list">${state.loot.map((l, i) => `<li class="row wrap" data-i="${i}">
         <input class="loot-name" value="${esc(l.name)}" list="dl-enc-items" maxlength="60" aria-label="Item">
         ${l.note ? `<span class="small muted">${esc(l.note)}</span>` : ''}
-        ${R.items.has(l.name) ? (C.itemPrice(R.items.get(l.name)) ? `<span class="small muted">${P(C.itemPrice(R.items.get(l.name)))}</span>` : '') : `<span class="badge warn small" title="Not in the item list">${E.isPrompt(l.name) ? 'Make it up' : 'Not in the item list'}</span>`}
+        ${R.items.has(l.name) ? (C.itemPrice(R.items.get(l.name)) ? `<span class="small muted">${P(C.itemPrice(R.items.get(l.name)))}</span>` : '') : E.isKeepsake(l.note) ? '' : `<span class="badge warn small" title="Not in the item list">${E.isPrompt(l.name) ? 'Make it up' : 'Not in the item list'}</span>`}
         <span class="small muted">${esc(l.chain)}</span><span class="spacer"></span>
         <select class="loot-holder" aria-label="Whose bag">${holders.map(([id, n]) => `<option value="${esc(id)}" ${id === l.holder ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>
         <button class="small loot-add">Add</button><button class="icon loot-drop" aria-label="Discard">×</button></li>`).join('')}</ul>
         <div class="row end"><button class="loot-clear small">Clear</button><button class="loot-all primary small">Add all</button></div>` : ''}
     </section>
     <section class="scr lt-panel"><div class="lbl">After a trainer battle</div><h2 class="g">Social Media Sticker</h2>
-      <p class="muted small">After a win against a trainer, register it with the League for a sticker based on their ace (Rules/12).</p>
-      ${ts.length ? `<form class="row wrap sticker-form"><select name="t" aria-label="Winner">${ts.map(t => `<option value="${esc(t.id)}">${esc(t.name)}</option>`).join('')}</select>
-        <input name="from" placeholder="Beaten trainer" maxlength="60" required aria-label="Beaten trainer">
-        <input name="ace" placeholder="Their ace" list="dl-enc-species" maxlength="60" required aria-label="Their ace">
-        <button>Add sticker</button></form>` : ''}
+      <p class="muted small">After a win against a trainer, register it with the League for a sticker based on their Ace.</p>
+      ${ts.length ? `<form class="sticker-form stk-form">
+        <label class="stk-f"><span class="lbl">Winner</span><select name="t">${ts.map(t => `<option value="${esc(t.id)}">${esc(t.name)}</option>`).join('')}</select></label>
+        <label class="stk-f"><span class="lbl">Ace</span><input name="ace" placeholder="Pokemon" list="dl-enc-species" maxlength="60" required autocomplete="off"></label>
+        <label class="stk-f"><span class="lbl">Trainer</span><input name="from" placeholder="Who you beat" maxlength="60" required></label>
+        <label class="stk-f"><span class="lbl">Date</span><input name="date" type="date" value="${esc(C.gameDate(camp))}"></label>
+        <button class="primary stk-add end">Add sticker</button></form>` : ''}
     </section></div>`;
   }
 
   async function rollLoot(table, times) {
     const holder = mine()[0]?.id || 'stash';
     for (let i = 0; i < times; i++) {
-      const chain = await logged(x => `Loot: ${x.map(c => `${c.table} ${c.roll}`).join(' → ')} → ${x[x.length - 1].text}`, r => E.rollTable(R.tables, table, r));
+      const chain = await logged(x => `Loot: ${x.map(chainStep).join(' → ')} → ${x[x.length - 1].text}`, r => E.rollTable(R.tables, table, r, { skip: skip() }));
       const it = E.resultItem(chain[chain.length - 1].text);
-      state.loot.push({ name: it.name || chain[chain.length - 1].text, note: it.note, holder, chain: chain.map(c => `${c.table} ${c.roll}`).join(' → ') });
+      state.loot.push({ name: it.name || chain[chain.length - 1].text, note: it.note, holder, chain: chain.map(chainStep).join(' → ') });
     }
   }
 
@@ -504,25 +528,21 @@ export function mount(root, ctx, param = '') {
     const edit = camp.isOwner;
     const dis = edit ? '' : 'disabled';
     const m = modal('Encounter settings', `<form class="form enc-settings">
-      <p class="muted small">⚠️ The Rank steps and counts are a first draft (feature 7). ${edit ? 'Changes apply to the next roll.' : 'Only the campaign owner can change them.'}</p>
+      <p class="muted small">An encounter has one Pokemon per player (the GM doesn't count). The Rank option moves their Rank from the party average; the Number option keeps the average and adds or takes away Pokemon (at least 1). ${edit ? 'Changes apply to the next roll.' : 'Only the campaign owner can change them.'}</p>
       <label>Default encounter DC <input name="dc" type="number" min="1" max="30" value="${esc(s.dc)}" ${dis} inputmode="numeric"></label>
-      <div class="wild-wrap"><table class="items"><thead><tr><th>2d6</th><th>Rank option: Ranks ±</th><th>Number option: how many</th><th>at Ranks ±</th><th>EXP band</th></tr></thead><tbody>
+      <div class="wild-wrap"><table class="items"><thead><tr><th>2d6</th><th>Rank option: Ranks ±</th><th>Number option: Pokemon ±</th><th>EXP band</th></tr></thead><tbody>
         ${s.bands.map((b, i) => `<tr><td>${esc(b.label)} (to ${esc(b.top)})</td>
-          <td><input type="number" class="pts" name="rank${i}" value="${esc(b.rank)}" min="-5" max="5" ${dis} aria-label="${esc(b.label)} Rank step"></td>
-          <td><input type="number" class="pts" name="count${i}" value="${esc(b.count)}" min="1" max="6" ${dis} aria-label="${esc(b.label)} count"></td>
-          <td><input type="number" class="pts" name="countRank${i}" value="${esc(b.countRank)}" min="-5" max="5" ${dis} aria-label="${esc(b.label)} Rank step with more Pokemon"></td>
+          <td><input type="number" class="pts" name="rank${i}" value="${esc(b.rankStep)}" min="-5" max="5" ${dis} aria-label="${esc(b.label)} Rank step"></td>
+          <td><input type="number" class="pts" name="extra${i}" value="${esc(b.extra)}" min="-5" max="6" ${dis} aria-label="${esc(b.label)} Pokemon more or fewer"></td>
           <td>${esc(b.exp)}</td></tr>`).join('')}</tbody></table></div>
-      <div class="two"><label>Prize money dice <input name="pdice" value="${esc(s.prize.dice)}" maxlength="12" ${dis}></label>
-        <label>× <input name="ptimes" type="number" min="1" value="${esc(s.prize.times)}" ${dis} inputmode="numeric"></label></div>
       <div class="row end"><button type="button" class="cancel">${edit ? 'Cancel' : 'Close'}</button>${edit ? '<button type="button" class="reset">Defaults</button><button class="primary">Save</button>' : ''}</div></form>`);
     const f = m.el.querySelector('form');
     m.el.querySelector('.cancel').onclick = m.close;
     m.el.querySelector('.reset')?.addEventListener('click', async () => { await camp.put('meta', { id: 'encounters' }, 'Encounter settings: back to the defaults'); m.close(); draw(true); });
     f.onsubmit = async ev => {
       ev.preventDefault();
-      if (!/^\d*d\d+$/i.test(f.pdice.value.trim())) { toast('Prize dice look like 2d4 or d10.', { error: true }); return; }
-      const bands = s.bands.map((b, i) => ({ key: b.key, rank: +f[`rank${i}`].value || 0, count: Math.max(1, +f[`count${i}`].value || 1), countRank: +f[`countRank${i}`].value || 0 }));
-      await camp.put('meta', { id: 'encounters', dc: +f.dc.value || 15, bands, prize: { dice: f.pdice.value.trim().toLowerCase(), times: +f.ptimes.value || 200 } }, 'Encounter settings');
+      const bands = s.bands.map((b, i) => ({ key: b.key, rankStep: +f[`rank${i}`].value || 0, extra: +f[`extra${i}`].value || 0 }));
+      await camp.put('meta', { id: 'encounters', dc: +f.dc.value || 15, bands }, 'Encounter settings');
       m.close(); toast('Saved.'); draw(true);
     };
   }
@@ -546,7 +566,7 @@ export function mount(root, ctx, param = '') {
     if (b.matches('.mode')) return run(async () => {
       const d = state.draft;
       d.mode = b.dataset.m;
-      if (d.wild.length) { const sp = d.wild[0].species; d.wild = []; d.plan = E.plan(d.band, d.mode, d.avg); await genWild(d, sp, d.plan.count, d.plan.rank); }
+      if (d.wild.length) { const sp = d.wild[0].species; d.wild = []; d.players = partyPlayers(); d.plan = E.plan(d.band, d.mode, d.avg, d.players); await genWild(d, sp, d.plan.count, d.plan.rank); }
       draw(true);
     });
     if (b.matches('.save-draft')) return run(saveDraft);
@@ -592,6 +612,14 @@ export function mount(root, ctx, param = '') {
       const { e: eid, w: wid } = li.dataset;
       if (el.matches('.w-health')) return run(() => changeWild(eid, wid, w => { w.health = Math.max(C.pokemonDeathAt(w), Math.min(+w.maxHealth, Math.round(+el.value || 0))); }, 'Health'));
       if (el.matches('.w-status') && el.value) return run(() => changeWild(eid, wid, w => { w.status = [...(w.status || []), el.value]; }, el.value));
+      if (el.matches('.w-move')) {
+        const i = +el.dataset.i, typed = el.value.trim();
+        const name = !typed ? '' : R.moves.size ? [...R.moves.keys()].find(k => k.toLowerCase() === typed.toLowerCase()) : typed;
+        const cur = camp.get('encounters', eid)?.wild.find(x => x.wid === wid);
+        if (typed && !name) { toast(`${typed} isn't in the moves list. Pick a move from the list.`, { error: true }); el.value = cur?.moves?.[i] || ''; return; }
+        if (name && (cur?.moves || []).some((m, j) => j !== i && m === name)) { toast(`It already knows ${name}.`, { error: true }); el.value = cur?.moves?.[i] || ''; return; }
+        return run(() => changeWild(eid, wid, w => { const ms = [0, 1, 2, 3].map(j => (w.moves || [])[j] || ''); ms[i] = name; w.moves = ms; }, name ? `learns ${name}` : `move ${i + 1} cleared`));
+      }
       if (el.matches('.w-boss')) return run(() => changeWild(eid, wid, w => { w.boss = el.checked; }, el.checked ? 'a Boss' : 'not a Boss'));
     }
     const lrow = el.closest('.loot-list li');
@@ -609,27 +637,10 @@ export function mount(root, ctx, param = '') {
       state.lootTable = f.table.value; state.lootTimes = Math.max(1, Math.min(10, +f.times.value || 1));
       await rollLoot(state.lootTable, state.lootTimes); draw(true);
     });
-    if (f.matches('.prize-form')) return run(async () => {
-      const s = S();
-      const ids = [...f.querySelectorAll('input[name=w]:checked')].map(x => x.value);
-      if (!ids.length) { toast('Tick a winner.', { error: true }); return; }
-      const from = f.from.value.trim();
-      state.prize = [];
-      for (const id of ids) {
-        const t = camp.get('trainers', id);
-        const expr = E.prizeExpr(s, t.level);
-        const r = roll(expr);
-        const money = r.total * s.prize.times;
-        await camp.addRoll({ expr, result: r, why: `Prize money for ${t.name}: (${r.total}) × ${s.prize.times} = P${money.toLocaleString()}${from ? `, beating ${from}` : ''}`, encounter: true });
-        await camp.put('ledger', { id: newId(), at: Date.now(), by: me, gameDate: C.gameDate(camp), holder: t.id, item: '', qty: 0, money, reason: 'reward', note: `Prize money${from ? `: beat ${from}` : ''}` });
-        state.prize.push(`${t.name}: ${formatResult(r)} × ${s.prize.times} = ${P(money)}`);
-      }
-      draw(true);
-    });
     if (f.matches('.sticker-form')) return run(async () => {
       const t = camp.get('trainers', f.t.value);
       const ace = [...R.dex.keys()].find(k => k.toLowerCase() === f.ace.value.trim().toLowerCase()) || f.ace.value.trim();
-      const sticker = { name: ace, from: f.from.value.trim(), date: C.gameDate(camp) };
+      const sticker = { name: ace, from: f.from.value.trim(), date: f.date.value || C.gameDate(camp) };
       await camp.put('trainers', { ...t, stickers: [...(t.stickers || []), sticker] }, `Sticker: ${ace} (beat ${sticker.from})`);
       toast(`${t.name} got a ${ace} sticker.`);
       draw(true);

@@ -448,6 +448,37 @@ export function describeEntry(e) {
   return parts.join(', ') + (e.reason ? ` (${e.reason})` : '');
 }
 
+// ------------------------------------------------------------------ item names
+// Some item rows stand for a whole family, with a placeholder in brackets: "Elemental Gem (Various)",
+// "Incense (Type)", "Coloured Shard (Color)". A loot result or Bag line names the real one
+// ("Elemental Gem (Fire)", "Incense (Dark)"), so it finds the family's row.
+const PLACEHOLDER = /^(type|various|colou?r|coloured)$/i;
+const splitName = name => { const m = String(name || '').trim().match(/^(.*?)\s*\(([^()]*)\)$/); return m ? [m[1], m[2]] : [String(name || '').trim(), '']; };
+
+/**
+ * A Map of item name → row that also finds a family's row: get('Elemental Gem (Fire)') gives the
+ * 'Elemental Gem (Various)' row when there's no row of its own. A name with no brackets
+ * ('Coloured Shard') finds 'Coloured Shard (Color)'. Keys and iteration are the rows as listed.
+ */
+export class ItemMap extends Map {
+  set(key, value) {
+    super.set(key, value);
+    const [base, inside] = splitName(key);
+    if (inside && PLACEHOLDER.test(inside)) (this._families ||= new Map()).set(base.toLowerCase(), key);
+    return this;
+  }
+  /** The name of the row that stands for `name`: itself, its family's row, or null. */
+  resolve(name) {
+    if (super.has(name)) return name;
+    const [base] = splitName(name);
+    return this._families?.get(base.toLowerCase()) ?? null;
+  }
+  get(name) { const k = this.resolve(name); return k === null ? undefined : super.get(k); }
+  has(name) { return this.resolve(name) !== null; }
+  clear() { this._families?.clear(); super.clear(); }
+  delete(key) { const [base] = splitName(key); if (this._families?.get(base.toLowerCase()) === key) this._families.delete(base.toLowerCase()); return super.delete(key); }
+}
+
 /** Item price from an items row: the first of Cost / Price, as a number, or null. */
 export function itemPrice(row) {
   const v = row?.Cost ?? row?.Price ?? row?.['TM Price'];
@@ -458,6 +489,10 @@ export function itemPrice(row) {
 /** Whether the campaign plays with Terastallization (Rules/12, a campaign option, off by default).
  *  Off: no Tera Orbs, Tera Types or Terastallizing anywhere in the app. */
 export const teraOn = camp => (camp?.record ?? camp)?.config?.tera === true;
+
+/** 🏠 Whether the campaign uses cooking and crafting ingredients (a campaign option, off by
+ *  default). Off: the ingredient loot tables aren't rolled. */
+export const craftingOn = camp => (camp?.record ?? camp)?.config?.crafting === true;
 
 /** The campaign's in-game date (ISO): the shared calendar (meta/calendar), else the start date. */
 export const gameDate = camp => camp?.today?.() || camp?.record.config?.calendar?.current || camp?.record.config?.calendar?.start || '';

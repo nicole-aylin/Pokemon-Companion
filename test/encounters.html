@@ -29,6 +29,18 @@ t('tables are read from the rules data, with their die size', () => {
   eq(tables.get('traineritems').sides, 528);
   eq(tables.get('interestingitem').rows[0].next, 'TrainerItems');
 });
+t('🏠 with Crafting off, a result that names an ingredient table is rolled again', () => {
+  const ts = E.tablesFrom([entry('InterestingItem', '1', 'Cooking ingredient: roll FoodItems'), entry('InterestingItem', '2', 'Trainer item: roll TrainerItems'),
+    entry('TrainerItems', '1', 'Potion'), entry('FoodItems', '1', 'Ember Figs (Spicy)')]);
+  const off = E.rollTable(ts, 'InterestingItem', seq([1, 2, 1]), { skip: E.skippedTables(false) });
+  eq(off.map(c => [c.table, c.roll, !!c.skipped]), [['InterestingItem', 1, true], ['InterestingItem', 2, false], ['TrainerItems', 1, false]]);
+  eq(off[off.length - 1].text, 'Potion');
+  const on = E.rollTable(ts, 'InterestingItem', seq([1, 1]), { skip: E.skippedTables(true) });
+  eq(on[on.length - 1].text, 'Ember Figs (Spicy)');
+  eq(E.skippedTables(false), ['FoodItems', 'CraftingIngredients', 'Apricorns']);
+  eq([E.isKeepsake('Keepsake'), E.isKeepsake('Needs processing'), E.isKeepsake('')], [true, false, false]);
+});
+
 t('a result that names a table rolls it', () => {
   const chain = E.rollTable(tables, 'InterestingItem', seq([5, 2]));
   eq(chain.map(c => [c.table, c.roll, c.text]), [['InterestingItem', 5, 'Trainer item: roll TrainerItems'], ['TrainerItems', 2, 'Dire Hit']]);
@@ -66,20 +78,24 @@ t('party average Rank of the team Pokemon', () => {
   eq(E.partyAverage([{ rank: 2 }, { rank: 2 }, { rank: 3 }]), 2);
   eq(E.partyAverage([]), null);
 });
-t('what difficulty sets: Rank or Number', () => {
+t('what difficulty sets: one Pokemon per player, Rank or Number', () => {
   const [easy, avg, hard, vhard] = E.DEFAULTS.bands;
-  eq(E.plan(easy, 'rank', 2), { count: 1, rank: 1 });     // minimum Rank 1
-  eq(E.plan(easy, 'rank', 5), { count: 1, rank: 3 });
-  eq(E.plan(avg, 'number', 4), { count: 1, rank: 4 });
-  eq(E.plan(hard, 'rank', 4), { count: 1, rank: 6 });
-  eq(E.plan(hard, 'number', 4), { count: 2, rank: 4 });
-  eq(E.plan(vhard, 'rank', 9), { count: 1, rank: 10 });   // Rank 10 at most
-  eq(E.plan(vhard, 'number', null), { count: 3, rank: 1 });
+  eq(E.plan(easy, 'rank', 1, 3), { count: 3, rank: 1 });      // minimum Rank 1
+  eq(E.plan(easy, 'rank', 5, 3), { count: 3, rank: 4 });
+  eq(E.plan(easy, 'number', 5, 3), { count: 2, rank: 5 });    // one fewer
+  eq(E.plan(easy, 'number', 5, 1), { count: 1, rank: 5 });    // never fewer than 1
+  eq(E.plan(avg, 'number', 4, 2), { count: 2, rank: 4 });
+  eq(E.plan(avg, 'rank', 4, 2), { count: 2, rank: 4 });
+  eq(E.plan(hard, 'rank', 4, 2), { count: 2, rank: 5 });
+  eq(E.plan(hard, 'number', 4, 2), { count: 3, rank: 4 });
+  eq(E.plan(vhard, 'rank', 9, 2), { count: 2, rank: 10 });    // Rank 10 at most
+  eq(E.plan(vhard, 'number', null, 2), { count: 4, rank: 1 });
+  eq(E.plan(avg, 'rank', 3), { count: 1, rank: 3 }, 'no player count given: 1');
 });
 t('campaign settings override the defaults', () => {
-  const camp = { get: () => ({ dc: 12, bands: [{ key: 'hard', count: 4 }], prize: { times: 100 } }) };
+  const camp = { get: () => ({ dc: 12, bands: [{ key: 'hard', extra: 3 }], prize: { times: 100 } }) };
   const s = E.settingsOf(camp);
-  eq(s.dc, 12); eq(s.bands[2].count, 4); eq(s.bands[2].rank, 2); eq(s.prize, { dice: '2d4', times: 100 });
+  eq(s.dc, 12); eq(s.bands[2].extra, 3); eq(s.bands[2].rankStep, 1); eq(s.prize, undefined);   // old prize dice are dropped (Rules/07 pays now)
 });
 t('pack and swarm species are spotted from the dex text', () => {
   eq(E.livesInGroups({ Pokedex: 'Rockruff packs roam the islands.' }), true);
@@ -235,10 +251,6 @@ t('a caught Pokemon becomes a sheet for its trainer', () => {
 });
 
 // ---------------------------------------------------------------- loot
-t('prize money uses (dice + Trainer Level) × times', () => {
-  eq(E.prizeExpr(E.DEFAULTS, 3), '2d4 + 3');
-  eq(E.prizeLabel(E.DEFAULTS), '(2d4 + Trainer Level) × 200');
-});
 
 document.getElementById('sum').innerHTML = `<strong class="${fail ? 'bad' : 'ok'}">${pass} passed, ${fail} failed</strong>`;
 </script></body></html>

@@ -206,18 +206,27 @@ export function sizeDetails(p, dexRow) {
 /** Rations a day (Rules/12): Medium or smaller 1, Large 2, Huge or bigger 3. */
 export const rationsFor = size => (size === 'Large' ? 2 : size === 'Huge' || size === 'Massive' ? 3 : 1);
 /**
- * Pokemon food: Pokefood (Basic), Pokemon Food (any type) and Gourmet Pokemon Food. Not "Rations"
- * (trainer food, "sustains a human") and not Pokemon Snacks.
- * ⚠️ Rules/12 counts Pokemon food in "rations" without naming an item: these are the items read as one.
+ * Pokemon food: Pokefood (Basic) and Gourmet Pokemon Food (a type). Not "Rations" (trainer
+ * food, "sustains a human") and not Pokemon Snacks. An older "Pokemon Food (a type)" in a Bag
+ * still counts, as Gourmet.
+ * 🏠 Rules/12 names these as Pokemon food.
  */
 export const isFoodItem = name => /pok[eé](mon)?\s*food/i.test(name || '');
+/**
+ * 🏠 Which Pokemon food is eaten first (Rules/12): 0 Pokefood (Basic), then 1 Gourmet Pokemon
+ * Food. Within a tier, the food there is most of goes first.
+ */
+export const foodTier = name => (/^pok[eé]food\b/i.test(String(name || '').trim()) ? 0 : 1);
+/** Food names in the order they're eaten: by tier, then most first, then by name. */
+export const foodOrder = (names, pool) => [...names].sort((a, b) => foodTier(a) - foodTier(b) || (pool.get(b) || 0) - (pool.get(a) || 0) || a.localeCompare(b));
 /** 🏠 Trainer food: each trainer eats 1 of the "Rations" item a day (Rules/12). */
 export const TRAINER_RATIONS = 1;
 export const isTrainerFood = name => /^rations?$/i.test(String(name || '').trim());
 
 /**
  * Plans where a trainer's rations come from: the chosen item first, then the trainer's other
- * food (most first), then that food in the party stash. `isFood` says which items count: Pokemon
+ * food, then food in the party stash. Each pool is eaten in foodOrder: Pokefood, then Gourmet
+ * Pokemon Food, most first within each. `isFood` says which items count: Pokemon
  * food by default, or isTrainerFood for the trainer's own ration. `stash` (Map item → qty) is
  * reduced as it's used, so trainers planned one after another share it.
  * Returns { takes [{ holder, item, qty }], short }.
@@ -235,7 +244,7 @@ export function planRations(need, first, own, stash, ownHolder, isFood = isFoodI
     left -= n;
   };
   const mine = new Map(own);
-  const byMost = pool => [...pool.keys()].filter(isFood).sort((a, b) => (pool.get(b) || 0) - (pool.get(a) || 0) || a.localeCompare(b));
+  const byMost = pool => foodOrder([...pool.keys()].filter(isFood), pool);
   take(ownHolder, first, mine);
   for (const item of byMost(mine)) take(ownHolder, item, mine);
   for (const item of byMost(stash)) take('stash', item, stash);
@@ -244,6 +253,12 @@ export function planRations(need, first, own, stash, ownHolder, isFood = isFoodI
 
 // ------------------------------------------------------------------ rest (Rules/06, 13)
 // 🏠 Rules/13: rest can't remove these; an item, move, ability, fainting or a Pokemon Center cures them
+// 🏠 Hours of Rest (Rules/08 Nights): a Night is 12 hours of rest by default. Under 8 hours gives the
+// trainer 1 Fatigue; a full 12 takes 1 away; 8 to 11 changes nothing.
+export const REST_HOURS = 12, SHORT_REST = 8;
+/** The change to a trainer's Fatigue after a night's rest of `hours`: +1, 0 or −1. */
+export const restFatigue = hours => ((+hours || 0) < SHORT_REST ? 1 : (+hours || 0) >= REST_HOURS ? -1 : 0);
+
 export const REST_KEEPS = ['Asleep', 'Burned', 'Frozen', 'Paralyzed', 'Poisoned', 'Poisoned (Badly)'];
 /**
  * A creature after resting for `hours`: 1 Health an hour (a fainted one only every 2 hours), and

@@ -18,6 +18,7 @@ import * as C from '../characters.js';
 import * as D from '../days.js';
 import * as E from '../encounters.js';
 import * as B from '../combat.js';
+import * as P from '../people.js';
 import * as M from '../battlemap.js';
 import { findPlace } from '../region.js';
 import { weatherOn } from '../weather.js';
@@ -35,7 +36,7 @@ export function mount(root, ctx, param = '') {
   const me = camp.me.email;
   const setting = camp.record.config?.dex || (camp.record.setting === 'standard' ? 'standard' : 'tasmere');
   const itemSetting = camp.record.config?.items || setting;
-  const R = { moves: new Map(), dex: new Map(), items: new Map(), archetypes: new Map() };
+  const R = { moves: new Map(), dex: new Map(), items: new C.ItemMap(), archetypes: new Map() };
   const [head, encParam] = String(param || '').split('/');
   const id = head && head !== 'new' ? head : '';
   let pending = false;
@@ -219,7 +220,7 @@ export function mount(root, ctx, param = '') {
     if (!byCid(b, view.sel)) view.sel = null;
     const sel = byCid(b, view.sel) || now || inB[0] || b.combatants[0];
     const w = b.weather;
-    return `<div class="battle-dash">
+    return `<div class="battle-dash${b.map && !view.mapHidden ? ' with-map' : ''}">
     <section class="scr bt-head">
       <div class="row wrap"><a href="#battles" class="back" aria-label="All battles">←</a><h1>${esc(b.title)}</h1>
         ${done ? `<span class="pill dark">${esc(b.result?.label || 'Ended')}</span>` : `<span class="pill dark">Round ${esc(b.round)} · ${PHASES[b.phase]}</span>`}
@@ -316,7 +317,7 @@ export function mount(root, ctx, param = '') {
         ${b.map.theme ? '<button class="small map-reroll" title="A new layout of the same theme">Reroll</button>' : ''}
         <label class="small gm-size">Size <input type="number" class="map-w pts" min="${B.MAP_MIN}" max="${B.MAP_MAX}" value="${w}" aria-label="Map width" inputmode="numeric"> × <input type="number" class="map-h pts" min="${B.MAP_MIN}" max="${B.MAP_MAX}" value="${h}" aria-label="Map height" inputmode="numeric"></label>
         <button class="small danger map-del">Remove the map</button>`}</div>
-      <div class="gm-wrap"><div class="gm-grid floor-${esc(M.THEMES[b.map.theme]?.floor || 'plain')} ${turn ? 'moving' : ''}" style="--gw:${w}" role="group" aria-label="Battle map">${cells.join('')}</div></div>
+      <div class="gm-wrap"><div class="gm-grid floor-${esc(M.THEMES[b.map.theme]?.floor || 'plain')} ${turn ? 'moving' : ''}" style="--gw:${w};--gh:${h}" role="group" aria-label="Battle map">${cells.join('')}</div></div>
       ${ter ? '<p class="muted small gm-key">Diagonals cost 1, then 2, in turn. Water costs double without Swimming. Trees, rock and buildings need Climbing; lava, Flying or Levitating. The rest is scenery.</p>' : '<p class="muted small gm-key">Diagonals cost 1, then 2, in turn.</p>'}
     </section>`;
   }
@@ -738,15 +739,20 @@ ${endBtn()}</div>`;
 
   // ---------------------------------------------------------------- a new battle
   function newBattleDialog(encId = '') {
+    const npcId = encId.startsWith('npc:') ? encId.slice(4) : '';
+    if (npcId) encId = '';
+    const npcs = camp.isOwner ? [...camp.all('npcs'), ...camp.all('gm_npcs')].filter(n => (n.team || []).length).sort((a, b) => String(a.name).localeCompare(String(b.name))) : [];
     const open = camp.all('encounters').filter(e => e.status !== 'done' && e.wild.some(w => !w.outcome)).sort((a, b) => (b.at || 0) - (a.at || 0));
     const ts = trainers().filter(t => teamOf(t.id).length);
     const w = weatherOn(camp, camp.today());
     const m = modal('New battle', `<form class="form new-battle-form">
-      <label>Name <input name="bname" maxlength="80" value="${encId ? esc(camp.get('encounters', encId)?.title || 'Wild battle') : 'Battle'}"></label>
+      <label>Name <input name="bname" maxlength="80" value="${encId ? esc(camp.get('encounters', encId)?.title || 'Wild battle') : npcId ? esc(`Battle with ${npcs.find(n => n.id === npcId)?.name || 'a trainer'}`) : 'Battle'}"></label>
       <fieldset><legend>The party</legend>${ts.length ? ts.map(t => `<div class="row wrap"><label class="check"><input type="checkbox" name="t" value="${esc(t.id)}" checked> ${esc(t.name)}</label>
         <label class="small">Sends out <select name="lead-${esc(t.id)}">${teamOf(t.id).map((p, i) => `<option value="${esc(p.id)}" ${i === 0 ? 'selected' : ''} ${p.health !== undefined && p.health <= 0 ? 'disabled' : ''}>${esc(p.nickname || p.species)} (Rank ${p.rank || 1})</option>`).join('')}<option value="">Nobody yet</option></select></label></div>`).join('') : '<p class="muted small">No trainer has a team yet.</p>'}</fieldset>
       <fieldset><legend>Against</legend>
         <label>An encounter <select name="enc"><option value="">None</option>${open.map(e => `<option value="${esc(e.id)}" ${e.id === encId ? 'selected' : ''}>${esc(e.title || 'Encounter')}${e.placeName ? ` · ${esc(e.placeName)}` : ''}: ${e.wild.filter(x => !x.outcome).map(x => esc(x.species)).join(', ')}</option>`).join('')}</select></label>
+        ${npcs.length ? `<label>An NPC trainer <select name="npc"><option value="">None</option>${npcs.map(n => `<option value="${esc(n.id)}" ${n.id === npcId ? 'selected' : ''}>${esc(n.name)}: ${n.team.map(m => `${esc(m.species)} R${esc(m.rank)}`).join(', ')}</option>`).join('')}</select></label>
+          <p class="muted small">Their team becomes Pokemon sheets for this battle, with the natures, abilities and genders rolled for them. The first is sent out; the rest wait.</p>` : ''}
         <label>An opposing trainer <input name="foeName" maxlength="60" placeholder="Their name (or leave empty)"></label>
         <p class="small">Opposing Pokemon</p><div class="foe-rows"></div>
         <button type="button" class="small add-foe-row">Add another Pokemon</button>
@@ -764,7 +770,7 @@ ${endBtn()}</div>`;
       <label class="small">Rank <input class="foe-rank pts" type="number" min="1" max="10" value="${esc(partyRank())}" inputmode="numeric"></label>
       <label class="small">How many <input class="foe-count pts" type="number" min="1" max="6" value="1" inputmode="numeric"></label>
       <button type="button" class="icon rm-foe-row" aria-label="Remove this Pokemon">×</button></div>`);
-    addRow();
+    if (!npcId) addRow();
     f.querySelector('.add-foe-row').onclick = addRow;
     rows.onclick = ev => { const x = ev.target.closest('.rm-foe-row'); if (x) x.closest('.foe-row').remove(); };
     f.onsubmit = async ev => {
@@ -795,6 +801,14 @@ ${endBtn()}</div>`;
       const enc = f.enc.value ? camp.get('encounters', f.enc.value) : null;
       if (enc) for (const w2 of enc.wild.filter(x => !x.outcome)) combatants.push(B.fromWild(w2, enc.id));
       let foeT = null;
+      const npc = f.npc?.value ? npcs.find(n => n.id === f.npc.value) : null;
+      if (npc) {
+        const sheets = P.teamSheets(npc.team, R.dex);
+        if (!sheets.length) { err.textContent = `${npc.name}'s team isn't in this campaign's dex${R.dex.size ? '' : ' (load the rules data first)'}.`; return; }
+        const nt = B.foeTrainer({ name: npc.name });
+        combatants.push(nt);
+        sheets.forEach((p, i) => { const c = B.foe(p, 'enemy', nt.cid); c.inBattle = i === 0; c.used = c.inBattle; combatants.push(c); });
+      }
       if (f.foeName.value.trim()) { foeT = B.foeTrainer({ name: f.foeName.value.trim() }); combatants.push(foeT); }
       for (const [i, x] of foes.entries()) {
         const p = genFoe(x.species, x.rank);
@@ -804,7 +818,7 @@ ${endBtn()}</div>`;
       }
       if (!combatants.some(c => c.side === 'party') || !combatants.some(c => c.side === 'enemy')) { err.textContent = 'A battle needs someone on each side.'; return; }
       const b = {
-        id: newId(), title: f.bname.value.trim() || 'Battle', gameDate: camp.today(), encounterId: enc?.id || '', band: enc?.band?.exp || '',
+        id: newId(), title: f.bname.value.trim() || (npc ? `Battle with ${npc.name}` : 'Battle'), gameDate: camp.today(), encounterId: enc?.id || '', band: enc?.band?.exp || '',
         status: 'active', round: 1, phase: 'priority', turn: '', acted: [], teraBy: [],
         weather: w?.battle ? { key: w.battle, rounds: null, from: 'day' } : null, dayWeather: w?.battle || '',
         terrain: null, crowd: { on: f.crowd.checked, points: {} }, combatants, log: [], by: me, at: Date.now(),

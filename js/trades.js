@@ -16,8 +16,9 @@
 // owner's device, and this-browser-only mode, do it all at once.
 //
 // 🏠 Rules/03: a traded Pokemon with Rage or Fear keeps all of it; any other has 1 Friendship
-// (tradedCompanion). ⚠️ The dex writes trade evolutions as "Evolution Rock/Machine", and no rule says whether a
-// trade counts instead: a traded Pokemon with one is flagged, and the table decides.
+// (tradedCompanion). 🏠 Rules/05: trading never evolves a Pokemon. The dex writes the games' trade
+// evolutions as "Evolution Rock/Machine", found only where the GM places one: a traded Pokemon with
+// one is noted, so nobody expects it to evolve.
 import { newId } from './backend.js';
 import * as C from './characters.js';
 import * as D from './days.js';
@@ -105,7 +106,7 @@ export function ledgerEntries(t, by, gameDate) {
   return list;
 }
 
-/** Trade evolution flags for the Pokemon that changed hands (see the ⚠️ above). */
+/** Notes for the Pokemon that changed hands that evolve by trade in the games (see the 🏠 above). */
 export function evolutionFlags(t, dex) {
   const flags = [];
   for (const k of SIDES) {
@@ -114,7 +115,7 @@ export function evolutionFlags(t, dex) {
       for (const o of opts.filter(x => /evolution rock|machine/i.test(x.needs))) {
         const to = k === 'a' ? (t.npc || t.b.name) : t.a.name;
         const rankOk = o.rank === null || (+p.rank || 1) >= o.rank;
-        flags.push(`${pkLabel(p)}${pkLabel(p) !== p.species ? ` (${p.species})` : ''} went to ${to}: in the games it evolves by trade${o.into ? ` into ${o.into}` : ''}. The dex gives "${o.rank ? `Rank ${o.rank} + ` : ''}${o.needs}"${rankOk ? '' : `, and it is Rank ${+p.rank || 1}`}. ⚠️ No rule says whether this trade counts for the Evolution Rock/Machine: the table decides.`);
+        flags.push(`${pkLabel(p)}${pkLabel(p) !== p.species ? ` (${p.species})` : ''} went to ${to}: in the games it evolves by trade${o.into ? ` into ${o.into}` : ''}. The trade doesn't evolve it here (🏠 Rules/05): it needs ${o.rank ? `Rank ${o.rank} and ` : ''}an Evolution Rock/Machine, found only where the GM places one${rankOk ? '' : ` (it is Rank ${+p.rank || 1})`}.`);
       }
     }
   }

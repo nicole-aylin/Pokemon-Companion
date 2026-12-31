@@ -448,6 +448,17 @@ test('every collection in store.js is in exactly one group of these tests', () =
   assert.ok(GM_ONLY.every(c => c.startsWith('gm_')), 'owner-only collections are named gm_');
 });
 
+test('the rules\' known collections are exactly SHARED in store.js', () => {
+  const sorted = a => [...a].sort();
+  assert.deepEqual(sorted(listIn(RULES, /function known\(\) \{ return gmOnly\(\) \|\| isPrivate\(\) \|\| coll in \[([^\]]+)\]/)), sorted(SHARED));
+});
+
+test('nobody creates a document in a collection the app doesn\'t use', async () => {
+  await assertFails(setDoc(sub(as(P1), 'junk', 'x'), packed(P1)), 'player, unknown collection');
+  await assertFails(setDoc(sub(as(GM), 'junk', 'x'), packed(GM)), 'owner, unknown collection');
+  await assertSucceeds(setDoc(sub(as(GM), 'gm_anything', 'x'), packed(GM)), 'owner, a gm_ collection');
+});
+
 test('every owner-only collection in store.js is closed to players, and open to the owner', async () => {
   for (const coll of GM_ONLY) {
     await env.withSecurityRulesDisabled(ctx => setDoc(sub(ctx.firestore(), coll, 'seed'), packed(GM)));

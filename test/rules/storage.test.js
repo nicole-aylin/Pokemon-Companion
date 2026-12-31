@@ -180,6 +180,35 @@ test("only sprite.webp: no other file in a trainer's folder, and no deeper folde
   await assertFails(s.ref(`trainers/${CID}/sprite.webp`).put(BYTES, WEBP));
 });
 
+// ------------------------------------------------------------------ NPC sprites (views/story.js)
+// npcs/<campaign>/<npc>/sprite.webp: any member, as any member can change an NPC
+const npcSprite = (nid, cid = CID) => `npcs/${cid}/${nid}/sprite.webp`;
+
+test('any member uploads, reads and removes an NPC sprite; outsiders and the unverified can\'t', async () => {
+  await assertSucceeds(as(P1).ref(npcSprite('n1')).put(BYTES, WEBP));
+  await assertSucceeds(as(NOPASS).ref(npcSprite('n1')).getMetadata());     // no sprite pass needed
+  await assertSucceeds(as(GM).ref(npcSprite('n1')).put(BYTES, WEBP));
+  await assertFails(as(OUT).ref(npcSprite('n1')).getMetadata());
+  await assertFails(as(LEFT).ref(npcSprite('n1')).getMetadata());
+  await assertFails(as(OUT).ref(npcSprite('n1')).put(BYTES, WEBP));
+  await assertFails(as(UNV, false).ref(npcSprite('n1')).put(BYTES, WEBP));
+  await assertFails(env.unauthenticatedContext().storage().ref(npcSprite('n1')).getMetadata());
+  await assertFails(as(P1).ref(npcSprite('o1', 'camp2')).put(BYTES, WEBP));
+  await assertFails(as(OUT).ref(npcSprite('n1')).delete());
+  await assertSucceeds(as(P1).ref(npcSprite('n1')).delete());
+});
+
+test('an NPC sprite must be a WebP of at most 100 KB, named sprite.webp', async () => {
+  const s = as(P1);
+  await assertSucceeds(s.ref(npcSprite('n2')).put(new Uint8Array(100 * 1024), WEBP));
+  await assertFails(s.ref(npcSprite('n2')).put(new Uint8Array(100 * 1024 + 1), WEBP));
+  await assertFails(s.ref(npcSprite('n2')).put(BYTES, { contentType: 'image/png' }));
+  await assertFails(s.ref(npcSprite('n2')).put(BYTES));
+  await assertFails(s.ref(`npcs/${CID}/n2/other.webp`).put(BYTES, WEBP));
+  await assertFails(s.ref(`npcs/${CID}/n2/x/sprite.webp`).put(BYTES, WEBP));
+  await assertFails(s.ref(`npcs/${CID}/sprite.webp`).put(BYTES, WEBP));
+});
+
 // ------------------------------------------------------------------ handouts (chat-extras.js)
 // handouts/<campaign>/<all, or a player's email>/<id>.webp
 const handout = (folder, id = 'h1', cid = CID) => `handouts/${cid}/${folder}/${id}.webp`;

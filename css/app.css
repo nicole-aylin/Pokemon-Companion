@@ -919,8 +919,9 @@ main:has(.team-dash), main:has(.battle-dash) { max-width: 1480px; }
 .gm-note { flex: 1 1 240px; }
 .gm-size { display: flex; align-items: center; gap: 4px; }
 .gm-size input { width: 56px; min-height: 32px; }
-.gm-wrap { overflow: auto; }
-.gm-grid { --cell: clamp(26px, calc((100vw - 64px) / var(--gw)), 46px); display: grid; grid-template-columns: repeat(var(--gw), var(--cell)); grid-auto-rows: var(--cell);
+/* squares fit the map's own box (its column on a wide screen), up to 46px */
+.gm-wrap { overflow: auto; container-type: inline-size; }
+.gm-grid { --cell: clamp(22px, calc((100cqw - 4px) / var(--gw)), 46px); display: grid; grid-template-columns: repeat(var(--gw), var(--cell)); grid-auto-rows: var(--cell);
   width: max-content; margin: 0 auto; border: 2px solid var(--bezel); border-radius: 6px; overflow: hidden;
   background-color: var(--card); background-image: linear-gradient(var(--line) 1px, transparent 1px), linear-gradient(90deg, var(--line) 1px, transparent 1px);
   background-size: var(--cell) var(--cell); }
@@ -972,7 +973,7 @@ main:has(.team-dash), main:has(.battle-dash) { max-width: 1480px; }
 .gm-cell.t-lava { background: radial-gradient(circle at 35% 40%, #ffd166 0 12%, transparent 13%), radial-gradient(circle at 65% 65%, #ffb347 0 10%, transparent 11%), #d9481c; cursor: not-allowed; }
 .floor-ash .gm-cell.t-rock { background: #3e3b3a; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .3); }
 .gm-cell.t-tree:not(.blocked), .gm-cell.t-rock:not(.blocked), .gm-cell.t-wall:not(.blocked), .gm-cell.t-lava:not(.blocked) { cursor: pointer; }
-.gm-bar select { min-height: 32px; }
+.gm-bar select { min-height: 32px; width: auto; flex: 0 1 auto; }
 @media (max-width: 1199px) { .roll-keys.six { grid-template-columns: repeat(3, minmax(0, 1fr)); } .roll-keys.seven { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 @media (max-width: 899px) {
   .battle-dash { gap: 10px; }
@@ -1037,6 +1038,17 @@ main:has(.team-dash), main:has(.battle-dash) { max-width: 1480px; }
   .battle-dash { grid-template-columns: minmax(280px, .9fr) minmax(0, 2fr) minmax(300px, 1fr); }
   .bt-order, .bt-side { position: static; max-height: none; }
   .bt-side .battle-log { flex: 1; max-height: 62vh; min-height: 120px; }
+  /* With the map: turn order over the log on the left, the map in the middle, the turn panel (the fullest) on the right */
+  .battle-dash.with-map { grid-template-columns: minmax(270px, .85fr) minmax(0, 2fr) minmax(330px, 1fr);
+    grid-template-rows: auto auto 1fr; grid-template-areas: "head head head" "order map focus" "side map focus"; }
+  .battle-dash.with-map > .bt-head { grid-area: head; }
+  .battle-dash.with-map > .bt-order { grid-area: order; }
+  .battle-dash.with-map > .bt-map { grid-area: map; align-self: stretch; }
+  .battle-dash.with-map > .bt-focus { grid-area: focus; }
+  .battle-dash.with-map > .bt-side { grid-area: side; }
+  .battle-dash.with-map .bt-side .battle-log { max-height: 40vh; }
+  /* the squares also fit the window's height, so the whole map shows without scrolling */
+  .battle-dash.with-map .gm-grid { --cell: clamp(22px, min(calc((100cqw - 4px) / var(--gw)), calc((100dvh - 400px) / var(--gh))), 46px); }
 }
 @media (min-width: 1600px) {
   .pk-tile .mono { width: 56px; height: 56px; font-size: 22px; }
@@ -1082,7 +1094,11 @@ main:has(.team-dash), main:has(.battle-dash) { max-width: 1480px; }
 /* ================================================================ Progress (as P-Progress) */
 .prog-grid { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); }
 @media (min-width: 1100px) { .prog-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .prog-badges { grid-column: span 2; } }
+  .prog-badges { grid-column: span 2; }
+  /* stickers run down the right beside Fame, Honour and Archetypes, as the list grows long */
+  .prog-stickers { grid-row: span 2; }
+  .prog-arch { grid-column: span 2; }
+  .prog-stickers .sticker-wrap { flex: 1; max-height: 460px; } }
 @media (min-width: 700px) and (max-width: 1099px) { .prog-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .prog-badges { grid-column: 1 / -1; } }
 .prog-grid > .scr { display: flex; flex-direction: column; gap: 10px; }
 .prog-badges .badge-case { max-width: none; }
@@ -1099,9 +1115,25 @@ main:has(.team-dash), main:has(.battle-dash) { max-width: 1480px; }
 .honour-n { font-size: 44px; font-weight: 700; line-height: 1; }
 .honour-keys { display: flex; gap: 6px; }
 .honour-keys .key { flex: 1; }
-.sticker-list { display: flex; gap: 6px; flex-wrap: wrap; }
-.sticker-list .chip-i { padding: 6px 12px; font-size: 13px; }
-.sticker-form { display: flex; flex-direction: column; gap: 6px; }
+.sticker-wrap { max-height: 220px; overflow: auto; border: 1px solid var(--line); border-radius: 10px; }
+.sticker-table { width: 100%; border-collapse: collapse; }
+.sticker-table th { position: sticky; top: 0; background: var(--card); text-align: left; font-size: 11px; padding: 4px 6px; z-index: 1; }
+.sticker-table td { padding: 2px 6px; border-top: 1px solid var(--line); vertical-align: middle; }
+.sticker-table td:first-child, .sticker-table th:first-child { width: 30px; padding-right: 0; }
+.sticker-table td:last-child { text-align: right; }
+.sticker-table td:nth-child(4) { white-space: nowrap; }
+.sticker-table .remove-prog { min-width: 0; min-height: 0; width: 28px; height: 28px; padding: 0; }
+.sticker-table td:nth-child(2) { white-space: nowrap; }
+.mono.sticker-sprite { width: 26px; height: 26px; border-radius: 7px; font-size: 12px; padding: 1px; }
+/* the add-sticker forms (Progress tab, Loot tab): labelled fields two to a row, the button beside the date */
+.stk-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; align-items: end; margin: 0; }
+.stk-form .stk-f { display: flex; flex-direction: column; gap: 3px; margin: 0; min-width: 0; font-weight: 400; }
+.stk-form .stk-f.wide { grid-column: 1 / -1; }
+.stk-form .stk-f .lbl { margin: 0; }
+.stk-form input, .stk-form select { width: 100% !important; min-width: 0; min-height: 42px; margin: 0; box-sizing: border-box; flex: none; }
+.stk-form .stk-add { min-height: 42px; width: 100%; white-space: nowrap; }
+.stk-form .stk-add.end { grid-column: 2; }
+.lt-panel .stk-form { max-width: 440px; }
 .arch-card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; }
 .arch-card.current { border: 2px solid var(--bezel); border-radius: 12px; }
 .arch-list { display: flex; flex-direction: column; gap: 6px; }
@@ -1136,6 +1168,16 @@ main:has(.team-dash), main:has(.battle-dash) { max-width: 1480px; }
 .dex-add { display: flex; gap: 6px; flex-wrap: wrap; }
 .dex-add input { flex: 1; min-width: 120px; }
 .dex-bar .dex-add { flex: 1 1 100%; margin-top: 2px; }
+/* On desktop the Pokedex tab fits the space beside the trainer panel and scrolls inside it, instead of
+   making the row (and so the stretched trainer panel) as tall as the tiles and the entry together. */
+@media (min-width: 900px) {
+  .dash-mid > .tab-body.tab-dex { contain: size; min-height: 0; }
+  .tab-dex .dex-grid { height: 100%; grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); }
+  .tab-dex .dex-main, .tab-dex .dex-panel { min-height: 0; overflow: auto; }
+  .tab-dex .dex-panel > *, .tab-dex .dex-bar { flex-shrink: 0; }
+  .tab-dex .dex-tiles { flex: 1; min-height: 0; max-height: none; }
+}
+@media (min-width: 1100px) { .tab-dex .dex-grid { grid-template-rows: minmax(0, 1fr); } }
 @media (max-width: 899px) { .dex-tiles { max-height: none; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); } .dex-bar .dex-search { flex: 1 1 100%; width: 100%; } }
 
 /* ================================================================ Breeding (as P-Breeding): pairs | eggs | buy and sell */
@@ -1172,7 +1214,18 @@ main:has(.breed-dash) { max-width: 2200px; }
 .seg-opt:has(input:focus-visible) { outline: 3px solid var(--lens); outline-offset: 1px; }
 .seg-opt:has(input:checked) { background: var(--bezel); color: #fff; border-color: var(--bezel); }
 .seg-opt:has(input:checked) .muted { color: #cfd3d8; }
-.fame-form .seg { grid-template-columns: repeat(auto-fit, minmax(90px, 1fr)); margin-bottom: 8px; }
+/* the Gain Fame and Fame Check pop-ups: labels styled as the app's keys */
+.fame-form { display: flex; flex-direction: column; gap: 8px; }
+.fame-form .lbl { margin-top: 4px; }
+.fame-form .seg { margin: 0; }
+.fame-form .seg-opt { background: var(--card); color: var(--ink); border: 1px solid var(--key-edge); border-bottom-width: 3px; border-radius: 10px; min-height: 48px; padding: 6px 8px; flex-direction: column !important; gap: 1px; }
+.fame-form .seg-opt:has(input:checked) .sub { color: #cfd3d8; }
+.fame-form .fame-preview { margin-top: 6px; line-height: 1.3; }
+.fame-form .fame-set .row { padding: 4px 8px 2px; align-items: center; }
+.fame-form .fame-set .pts { width: 5.5rem; }
+.fame-form > .row.end { margin-top: 4px; }
+.fame-btns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.fame-btns .key { min-height: 52px; }
 .ledger-panel .form > * { margin: 0; }
 .lg-more summary { color: var(--muted); }
 .lg-more .two-in { margin-top: 6px; }
@@ -1673,6 +1726,10 @@ main:has(.wild-dash), main:has(.loot-dash), main:has(.contest-dash), main:has(.b
 .wild-card .lbl-row .row { align-items: center; gap: 4px; }
 .wild-card .pm { width: 36px; height: 36px; font-size: 18px; }
 .wc-cells { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.wc-moves { display: flex; flex-direction: column; gap: 4px; }
+.wc-move-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.wc-move { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.wc-move input { min-height: 34px; width: 100%; }
 .wl-cell { background: #fff; border: 1px solid #d9ddd5; border-radius: 8px; padding: 6px 8px; font-size: 12.5px; display: flex; flex-direction: column; gap: 1px; margin: 0; }
 .wl-cell .icon { padding: 0 2px; min-height: 0; min-width: 0; }
 .st-chip { display: inline-flex; align-items: center; gap: 2px; }
@@ -1698,7 +1755,7 @@ main:has(.wild-dash), main:has(.loot-dash), main:has(.contest-dash), main:has(.b
 @media (min-width: 900px) {
   .wild-dash { grid-template-columns: 260px minmax(0, 1fr) 320px; align-items: stretch; min-height: calc(100dvh - 190px); }
   .wild-dash.roll { grid-template-columns: minmax(340px, 1fr) minmax(0, 2fr); }
-  .loot-dash { grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: start; }
+  .loot-dash { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
 }
 @media (min-width: 900px) and (max-width: 1250px) {
   .wild-dash:not(.roll) { grid-template-columns: 240px minmax(0, 1fr); }

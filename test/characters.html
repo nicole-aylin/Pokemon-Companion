@@ -209,6 +209,26 @@ t('item price from Cost, Price or TM Price', () => {
   eq(C.itemPrice(null), null);
 });
 
+t('item names find their family row: Gems, Incense and Coloured Shards', () => {
+  const m = new C.ItemMap([['Incense (Type)', { Cost: '1000' }], ['Elemental Gem (Various)', { Cost: '1000' }],
+    ['Coloured Shard (Color)', { Cost: '1000' }], ['Gourmet Pokemon Food (Steel)', { Cost: '75' }]]);
+  eq(m.get('Incense (Dark)')?.Cost, '1000');
+  eq(m.get('Elemental Gem (Fire)')?.Cost, '1000');
+  eq(m.get('Coloured Shard')?.Cost, '1000', 'no brackets');
+  eq(m.get('Gourmet Pokemon Food (Steel)')?.Cost, '75', 'an exact row');
+  eq(m.has('Gourmet Pokemon Food (Bug)'), false, 'typed rows have no family row');
+  eq(m.resolve('Elemental Gem (Ice)'), 'Elemental Gem (Various)');
+  eq(m.has('Potion'), false);
+  eq([...m.keys()].length, 4, 'keys are the rows as listed');
+  m.clear(); eq(m.has('Elemental Gem (Fire)'), false, 'clear empties the families too');
+});
+
+t('🏠 Crafting is off unless the campaign turns it on', () => {
+  eq(C.craftingOn({ record: { config: { crafting: true } } }), true);
+  eq(C.craftingOn({ record: { config: {} } }), false);
+  eq(C.craftingOn(null), false);
+});
+
 t('🏠 Terastallization is off unless the campaign turns it on', () => {
   eq(C.teraOn({ record: { config: { tera: true } } }), true);
   eq(C.teraOn({ config: { tera: true } }), true);

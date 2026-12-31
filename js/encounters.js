@@ -8,7 +8,6 @@
 //                                                    2d6 difficulty and what it sets
 //   Rules/04                                         catch dice, ball dice, Health and other modifiers
 //   Rules/05                                         Battle EXP bands
-//   Rules/08                                         Trainer Battles funds, used for prize money ⚠️
 //
 // Records:
 //   encounters/{id}  { gameDate, placeId, placeName, hidden, steps: [step], band, mode, partyAvg,
@@ -20,23 +19,28 @@
 import * as C from './characters.js';
 
 // ------------------------------------------------------------------ settings
-// ⚠️ The Rank steps (−2, 0, +2, +3) and the counts (1, 2, 3) are a first draft (feature 7).
+// The difficulty steps (settled 31 Dec 2026, To-Revisit.md). An encounter has one Pokemon per
+// player (the GM doesn't count). The Rank option moves their Rank from the party average by
+// `rankStep`; the Number option keeps the average and adds `extra` Pokemon (at least 1 in all).
+//   Easy: 1 Rank below, or one fewer · Average: the average · Hard: 1 above, or one more ·
+//   Very Hard: 2 above, or two more.
 export const DEFAULTS = {
   dc: 15,
   bands: [
-    { key: 'easy', label: 'Easy', top: 4, rank: -2, count: 1, countRank: -2, exp: 'Easy' },
-    { key: 'average', label: 'Average', top: 8, rank: 0, count: 1, countRank: 0, exp: 'Standard' },
-    { key: 'hard', label: 'Hard', top: 11, rank: 2, count: 2, countRank: 0, exp: 'Difficult' },
-    { key: 'very-hard', label: 'Very Hard', top: 12, rank: 3, count: 3, countRank: 0, exp: 'Difficult' },
+    { key: 'easy', label: 'Easy', top: 4, rankStep: -1, extra: -1, exp: 'Easy' },
+    { key: 'average', label: 'Average', top: 8, rankStep: 0, extra: 0, exp: 'Standard' },
+    { key: 'hard', label: 'Hard', top: 11, rankStep: 1, extra: 1, exp: 'Difficult' },
+    { key: 'very-hard', label: 'Very Hard', top: 12, rankStep: 2, extra: 2, exp: 'Difficult' },
   ],
-  prize: { dice: '2d4', times: 200 },              // ⚠️ (dice + Trainer Level) × times, from Rules/08
 };
 
 /** The campaign's settings: meta/encounters over the defaults. */
 export function settingsOf(camp) {
   const s = camp?.get?.('meta', 'encounters') || {};
   const bands = DEFAULTS.bands.map(b => ({ ...b, ...(s.bands || []).find(x => x.key === b.key) }));
-  return { ...DEFAULTS, ...s, bands, prize: { ...DEFAULTS.prize, ...(s.prize || {}) } };
+  const rest = { ...s };
+  delete rest.prize;   // older campaigns saved prize dice here; prize money is Rules/07's now (combat.js)
+  return { ...DEFAULTS, ...rest, bands };
 }
 
 export const EXP = {   // Rules/05 Battle EXP: [on a win, on a loss or draw, per extra enemy Pokemon]
@@ -65,17 +69,31 @@ export function tablesFrom(entries) {
 export const rowFor = (table, n) => table.rows.find(r => n >= r.lo && n <= r.hi) || null;
 
 /**
- * Rolls a table and any table its result names ("Trainer item: roll TrainerItems"), up to 6 deep.
- * `d(sides, why)` rolls one plain die. Returns [{ table, sides, roll, text }]: the last is the result.
+ * The tables of cooking and crafting ingredients. 🏠 They're behind the campaign's Crafting
+ * option, which is off by default: then they aren't offered, and a roll that names one rerolls.
  */
-export function rollTable(tables, name, d) {
+export const CRAFTING_TABLES = ['FoodItems', 'CraftingIngredients', 'Apricorns'];
+/** The tables to leave out for a campaign: the crafting ones unless Crafting is on. */
+export const skippedTables = crafting => (crafting ? [] : CRAFTING_TABLES);
+
+/**
+ * Rolls a table and any table its result names ("Trainer item: roll TrainerItems"), up to 6 deep.
+ * `d(sides, why)` rolls one plain die. A result that names a table in `skip` is rolled again on
+ * the same table (each reroll is in the chain, marked `skipped`). Returns
+ * [{ table, sides, roll, text, skipped? }]: the last is the result.
+ */
+export function rollTable(tables, name, d, { skip = [] } = {}) {
   const chain = [];
+  const skipped = new Set(skip.map(n => String(n).toLowerCase()));
   let t = tables.get(String(name).toLowerCase());
   if (!t) throw new Error(`The ${name} table isn't in this campaign's rules data. Rebuild it with tools/build_data.py and load it again.`);
-  while (t && chain.length < 6) {
+  let tries = 0;
+  while (t && chain.length < 6 + tries) {
     const n = d(t.sides, t.name);
     const row = rowFor(t, n);
-    chain.push({ table: t.name, sides: t.sides, roll: n, text: row?.text || '' });
+    const step = { table: t.name, sides: t.sides, roll: n, text: row?.text || '' };
+    chain.push(step);
+    if (row?.next && skipped.has(row.next.toLowerCase()) && tries < 20) { step.skipped = true; tries++; continue; }
     t = row?.next ? tables.get(row.next.toLowerCase()) : null;
   }
   return chain;
@@ -87,6 +105,9 @@ export function resultItem(text) {
   const m = s.match(/^(.*?)\s+-\s+(.+)$/);
   return m ? { name: m[1].trim(), note: m[2].trim() } : { name: s, note: '' };
 }
+
+/** 🏠 A SentimentalItems result ("... - Keepsake"): it goes in a bag, but it has no price. */
+export const isKeepsake = note => /^keepsake$/i.test(String(note || '').trim());
 
 /** Whether a result is a thing to put in a bag, rather than a prompt ("A plot device"). */
 export const isPrompt = name => /^(an? |the )/i.test(name) || /\bor\b/.test(name);
@@ -130,11 +151,14 @@ export function partyAverage(pokemon) {
 
 const clampRank = r => Math.max(1, Math.min(10, r));
 
-/** What a band sets: mode 'rank' (one Pokemon, Rank moved) or 'number' (more Pokemon). */
-export function plan(band, mode, avg) {
-  const base = avg || 1;
-  if (mode === 'number') return { count: band.count, rank: clampRank(base + band.countRank) };
-  return { count: 1, rank: clampRank(base + band.rank) };
+/**
+ * What a band sets for `players` players (the GM not counted, at least 1): mode 'rank' (one
+ * Pokemon per player, Rank moved) or 'number' (the average Rank, Pokemon added or taken away).
+ */
+export function plan(band, mode, avg, players = 1) {
+  const base = avg || 1, n = Math.max(1, Math.trunc(+players) || 1);
+  if (mode === 'number') return { count: Math.max(1, Math.min(12, n + (+band.extra || 0))), rank: clampRank(base) };
+  return { count: n, rank: clampRank(base + (+band.rankStep || 0)) };
 }
 
 // Species that live in groups default to Number (feature 7). ⚠️ The dex has no "lives in packs"
@@ -287,9 +311,6 @@ export function toSheet(w, trainer, { friendship = 2, place = 'team', heal = fal
 }
 
 // ------------------------------------------------------------------ loot
-/** Prize money for a trainer win: (dice + Trainer Level) × times. ⚠️ The Rules/08 Trainer Battles funds. */
-export const prizeExpr = (settings, level) => `${settings.prize.dice} + ${+level || 0}`;
-export const prizeLabel = settings => `(${settings.prize.dice} + Trainer Level) × ${settings.prize.times}`;
 
 /** The pieces of a roll for the roll log, from plain table dice: d(sides) results in order. */
 export function recorder(roll) {

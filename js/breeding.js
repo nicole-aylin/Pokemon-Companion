@@ -35,41 +35,66 @@ export const friendshipOf = p => (!p?.companion || p.companion.kind === 'friends
 export const MOTHER_MIN = 6;   // "at least 6 Friendship"
 export const FATHER_MORE_THAN = 6;   // "more than 6 Friendship"
 
-/** Why a Pokemon can't be a mother, or '' if it can (it still needs a mate). */
+/** 🏠 Whether a Pokemon is a Ditto (its species, or the Ditto egg group). */
+export const isDitto = (p, row) => /^ditto\b/i.test(String(p?.species || '')) || eggGroups(row).some(g => /^ditto$/i.test(g));
+const genderless = p => /^genderless$/i.test(String(p?.gender || ''));
+
+/**
+ * Why a Pokemon can't be the parent whose species the Egg holds (the female, or the partner of a
+ * Ditto), or '' if it can (it still needs a mate).
+ */
 export function motherProblem(p, row) {
-  if (p.gender !== 'Female') return 'not female';
+  if (isDitto(p, row)) return 'a Ditto is always the other parent';
+  if (!['Female', 'Male'].includes(p.gender) && !genderless(p)) return 'no gender set';
   if (friendshipOf(p) < MOTHER_MIN) return `needs ${MOTHER_MIN} Friendship (has ${friendshipOf(p)})`;
   if (!eggGroups(row).length) return 'its species has no egg group';
   return '';
 }
-/** Whether a male is an eligible mate for a mother: shares an egg group, more than 6 Friendship. */
+/**
+ * Whether `male` is an eligible mate for `mother`: more than 6 Friendship, and either a male
+ * sharing an egg group with a female, or 🏠 a Ditto with any Pokemon that has an egg group (a
+ * genderless or male one only with Ditto; two Ditto can't breed).
+ */
 export function canMate(mother, mRow, male, fRow) {
-  if (male.gender !== 'Male' || male.id === mother.id) return false;
+  if (!male || male.id === mother.id) return false;
   if (friendshipOf(male) <= FATHER_MORE_THAN) return false;
+  if (isDitto(mother, mRow) || !eggGroups(mRow).length) return false;
+  if (isDitto(male, fRow)) return true;
+  if (mother.gender !== 'Female' || male.gender !== 'Male') return false;
   const groups = new Set(eggGroups(mRow));
   return eggGroups(fRow).some(g => groups.has(g));
 }
 
 /**
- * The Breeding Pairs on a team (Pokemon in the party, not the box). Each mother is paired with
- * her eligible mate of highest Friendship who isn't already in another pair.
- * `dex(species)` gives a dex row. Returns { pairs: [{ mother, father, mates }], notes: [{ p, why }] }.
+ * The Breeding Pairs on a team (Pokemon in the party, not the box). Each female is paired with
+ * her eligible mate of highest Friendship who isn't already in another pair (a male of her egg
+ * group, or a Ditto). Then 🏠 each genderless Pokemon, and each male left over, may pair with a
+ * Ditto still free. `dex(species)` gives a dex row.
+ * Returns { pairs: [{ mother, father, mates }], notes: [{ p, why }] }.
  */
 export function breedingPairs(team, dex) {
   const party = team.filter(p => p.place !== 'box');
   const used = new Set();
   const pairs = [], notes = [];
-  const mothers = party.filter(p => p.gender === 'Female')
-    .sort((a, b) => friendshipOf(b) - friendshipOf(a) || String(a.id).localeCompare(String(b.id)));
-  for (const m of mothers) {
+  const byFr = (a, b) => friendshipOf(b) - friendshipOf(a) || String(a.id).localeCompare(String(b.id));
+  const pairUp = (m, why0) => {
     const why = motherProblem(m, dex(m.species));
-    if (why) { notes.push({ p: m, why }); continue; }
-    const mates = party.filter(x => canMate(m, dex(m.species), x, dex(x.species)))
-      .sort((a, b) => friendshipOf(b) - friendshipOf(a) || String(a.id).localeCompare(String(b.id)));
+    if (why) { notes.push({ p: m, why }); return; }
+    const mates = party.filter(x => canMate(m, dex(m.species), x, dex(x.species))).sort(byFr);
     const father = mates.find(x => !used.has(x.id));
-    if (!father) { notes.push({ p: m, why: mates.length ? 'her eligible mates are all in other pairs' : `no male on the team shares an egg group and has more than ${FATHER_MORE_THAN} Friendship` }); continue; }
-    used.add(father.id);
+    if (!father) { if (why0) notes.push({ p: m, why: mates.length ? `${m.gender === 'Female' ? 'her' : 'its'} eligible mates are all in other pairs` : why0 }); return; }
+    used.add(father.id); used.add(m.id);
     pairs.push({ mother: m, father, mates });
+  };
+  for (const m of party.filter(p => p.gender === 'Female' && !isDitto(p, dex(p.species))).sort(byFr)) {
+    pairUp(m, `no male on the team shares an egg group and has more than ${FATHER_MORE_THAN} Friendship, and no Ditto has`);
+  }
+  for (const m of party.filter(p => genderless(p) && !isDitto(p, dex(p.species))).sort(byFr)) {
+    if (!eggGroups(dex(m.species)).length) { notes.push({ p: m, why: 'its species is in No Eggs Discovered' }); continue; }
+    pairUp(m, `a genderless Pokemon breeds only with a Ditto that has more than ${FATHER_MORE_THAN} Friendship`);
+  }
+  if (party.some(p => isDitto(p, dex(p.species)) && !used.has(p.id))) {
+    for (const m of party.filter(p => p.gender === 'Male' && !used.has(p.id) && !isDitto(p, dex(p.species)) && friendshipOf(p) >= MOTHER_MIN && eggGroups(dex(p.species)).length).sort(byFr)) pairUp(m, '');
   }
   return { pairs, notes };
 }
@@ -139,7 +164,7 @@ export const canHatch = (egg, today) => egg.status === 'egg' && !!egg.species &&
 
 /** Days it takes a hatched Pokemon to be able to battle and train: 1d6 + 1. */
 export const READY_EXPR = '1d6 + 1';
-export const READY_FRIENDSHIP = 2;   // ⚠️ Rules/04 gives none for a hatched Pokemon; read as roleplay (2)
+export const READY_FRIENDSHIP = 2;   // 🏠 Rules/04: a hatched Pokemon starts at Rank 1 with 2 Friendship
 
 // ------------------------------------------------------------------ prices (Rules/04)
 const RARITY = { common: 'Common', uncommon: 'Uncommon', rare: 'Rare', 'very rare': 'Very Rare', 'ultra rare': 'Ultra Rare' };
@@ -157,8 +182,8 @@ const EGG_SELL = { base: 300, Common: 100, Uncommon: 1000, Rare: 2000, 'Very Rar
 const SIZE_X = { 'Above Average': 1.5, 'Below Average': 1.5, Pygmy: 3, Alpha: 3, King: 10 };
 
 /**
- * Totals a price: base × every multiplier, then the flat additions. ⚠️ The tables don't say which
- * order; multiplying first means a +500 isn't doubled. `base` may be typed (no table price).
+ * Totals a price: base × every multiplier, then the flat additions (🏠 Rules/04: a +500 is never
+ * multiplied). `base` may be typed: a Special, Pseudo or Fossil Pokemon's agreed base price.
  */
 function total(base, parts) {
   if (!Number.isFinite(base) || base <= 0) return { total: null, parts };
@@ -208,8 +233,8 @@ export function sellPokemonPrice(o) {
 
 /**
  * Buying or selling an Egg: the base, plus the matching parent species' rarity, which is doubled
- * for a non-local species and ×4 for a distant one. ⚠️ The Non-Local and Distant rows sit under
- * Matching Parent Species, so they're read as multiplying that part only.
+ * for a non-local species and ×4 for a distant one (🏠 Rules/04: Non-Local and Distant multiply
+ * that part only, not the base).
  * o: { rarity ('' for no matching species), region, times }.
  */
 export function eggPrice(o, selling = false) {

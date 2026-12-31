@@ -55,8 +55,9 @@ export function mount(root, ctx, param) {
   const setting = camp.record.config?.dex || (camp.record.setting === 'standard' ? 'standard' : 'tasmere');
   const itemSetting = camp.record.config?.items || setting;
   const tera = () => C.teraOn(camp);
-  const state = { tab: startTab, holder: null, openPk: null, pkSheet: null, specsOn: {}, skOpen: false, selPk: null, last: {}, bagCat: '', dexSel: null, dexF: 'all', lgMode: 'gain' };
-  const R = { dex: new Map(), moves: new Map(), abilities: new Map(), items: new Map(), archetypes: [] };
+  // skOpen: the trainer card's skills fold starts open on desktop and folded on phones
+  const state = { tab: startTab, holder: null, openPk: null, pkSheet: null, specsOn: {}, skOpen: !narrow(), selPk: null, last: {}, bagCat: '', dexSel: null, dexF: 'all', lgMode: 'gain' };
+  const R = { dex: new Map(), moves: new Map(), abilities: new Map(), items: new C.ItemMap(), archetypes: [] };
   let pending = false;
 
   const trainers = () => camp.all('trainers').sort((a, b) => (b.owner === me) - (a.owner === me) || String(a.name ?? '').localeCompare(String(b.name ?? '')));
@@ -509,7 +510,8 @@ export function mount(root, ctx, param) {
       return `<div class="row wrap fame-row"><label class="inline">${label} Fame ${num(`fame.${k}`, v, edit, 'min="0" max="100" class="pts"')}</label>
         <span class="badge">Tier ${esc(ft.tier)}: ${esc(ft.title)}</span>
 </div>`;
-    }).join('')}${edit ? `<button class="gain-fame-open">Gain Fame: roll the GM's die + ${badges}</button>` : ''}</div>`;
+    }).join('')}${edit ? `<div class="fame-btns"><button class="key c gain-fame-open"><strong>Gain Fame</strong><span class="sub">GM's die + ${badges} badge${badges === 1 ? '' : 's'}</span></button>
+      <button class="key c fame-check-open"><strong>Fame Check</strong><span class="sub">1d10 + Tier</span></button></div>` : ''}</div>`;
   }
 
   /** The Pokemon's adjusted size: dex height × its size roll (🏠 Rules/03), and the category that gives. */
@@ -1037,8 +1039,6 @@ export function mount(root, ctx, param) {
     const ribbons = t.ribbons || [];
     const team = pokemonOf(t.id).filter(p => p.place !== 'box');
     const badges = (t.badges || []).length;
-    const list = (key, items, fmt) => items.length ? `<div class="sticker-list">${items.map((x, i) => `<span class="chip-i">${fmt(x)}
-      ${edit ? `<button class="icon remove-prog" data-k="${key}" data-i="${i}" aria-label="Remove">×</button>` : ''}</span>`).join('')}</div>` : '<p class="muted small">None yet.</p>';
     const mineA = (t.archetypes || []).filter(Boolean);
     const checks = R.archetypes.filter(a => a.section !== 'Community Archetypes' && !mineA.includes(a.name))
       .map(a => ({ a, c: C.checkArchetype(a.prereq, { ...t, _setting: setting }, team) }));
@@ -1059,19 +1059,23 @@ export function mount(root, ctx, param) {
         return `<div class="fame-track"><div class="lbl-row"><strong>${label}</strong><span class="small"><strong class="g fame-n">${v}</strong> · Tier ${esc(ft.tier)}, ${esc(ft.title)}</span></div>
           <span class="fame-bar"><span style="width:${Math.max(0, Math.min(100, v))}%"></span></span>
 </div>`; }).join('')}
-      <div class="lcd small">Add your Fame Tier to rolls where fame would help. A Fame Check is 1d10 + Tier.</div>
       <span class="spacer-v"></span>
-      ${edit ? `<button class="key gain-fame-open wide-btn">Gain Fame: roll the GM's die + ${badges} badge${badges === 1 ? '' : 's'}</button>` : ''}</section>
+      ${edit ? `<div class="fame-btns"><button class="key c gain-fame-open"><strong>Gain Fame</strong><span class="sub">GM's die + ${badges} badge${badges === 1 ? '' : 's'}</span></button>
+        <button class="key c fame-check-open"><strong>Fame Check</strong><span class="sub">1d10 + Tier</span></button></div>` : ''}</section>
 
     <section class="scr prog-honour"><div class="lbl">Honour</div>
       <div class="honour-row"><span class="g honour-n">${+t.honour || 0}</span><span class="small">Spend 1 to reroll one of your own dice (not an Advantage die). Gained through selfless, honourable acts, or as the table agrees.</span></div>
       ${edit ? `<div class="stepper honour-keys" data-step="honour" data-min="0" data-max=""><button class="key c minus">− Spend 1</button><button class="key c plus">+ Gain 1</button></div>` : ''}
-      <div class="lbl-row" style="margin-top:6px"><span class="lbl">Stickers · ${(t.stickers || []).length}</span></div>
-      ${list('stickers', t.stickers || [], x => `<strong>${esc(x.name)}</strong>${x.from ? ` <span class="muted small">from ${esc(x.from)}</span>` : ''}`)}
-      ${edit ? `<form class="add-prog sticker-form" data-k="stickers">
-        <div class="two-in"><input name="name" placeholder="Sticker (their ace)" maxlength="60" required aria-label="Sticker"><input name="from" placeholder="Beaten trainer" maxlength="60" aria-label="Beaten trainer"></div>
-        <div class="two-in"><input name="date" type="date" value="${esc(C.gameDate(camp))}" aria-label="In-game date"><button>Add sticker</button></div></form>` : ''}
-      <p class="small muted">Register a win with the League for a sticker based on the beaten trainer's ace.</p></section>
+</section>
+
+    <section class="scr prog-stickers"><div class="lbl-row"><span class="lbl">Stickers</span><span class="lbl">${(t.stickers || []).length} earned</span></div>
+      <p class="small muted">Register a win with the League for a sticker based on the beaten trainer's Ace.</p>
+      ${edit ? `<form class="add-prog sticker-form stk-form" data-k="stickers">
+        <label class="stk-f"><span class="lbl">Ace</span><input name="name" placeholder="Pokemon" list="dl-species" maxlength="60" required autocomplete="off"></label>
+        <label class="stk-f"><span class="lbl">Trainer</span><input name="from" placeholder="Who you beat" maxlength="60"></label>
+        <label class="stk-f"><span class="lbl">Date</span><input name="date" type="date" value="${esc(C.gameDate(camp))}"></label>
+        <button class="primary stk-add">Add sticker</button></form>` : ''}
+      ${stickerTable(t, edit)}</section>
 
     <section class="scr prog-arch"><div class="lbl">Archetypes</div>
       ${mineA.length ? mineA.map(n => `<div class="arch-card current"><div class="lbl">Current</div><strong>${esc(n)}</strong></div>`).join('') : '<div class="arch-card current"><div class="lbl">Current</div><strong>None yet</strong></div>'}
@@ -1080,6 +1084,85 @@ export function mount(root, ctx, param) {
         ${reach.length > 5 ? `<details><summary class="small">All ${reach.length} others</summary><div class="arch-list">${reach.slice(5).map(archCard).join('')}</div></details>` : ''}
         <p class="muted small">⚠️ "Rank N" in an archetype's pre-reqs is read as Trainer Level N.</p>` : '<p class="muted small">Load the rules data to check archetypes.</p>'}</section>
     </div>`;
+  }
+
+  // ---------------------------------------------------------------- Fame (Rules/02)
+  const fameLabel = k => C.FAME_TRACKS.find(x => x[0] === k)?.[1] || k;
+  const trackKeys = (t, name, sub) => `<div class="seg three">${C.FAME_TRACKS.map(([k, label], i) => `<label class="key c seg-opt"><input type="radio" name="${name}" value="${k}" ${i ? '' : 'checked'}>
+    <strong>${label}</strong><span class="sub">${esc(sub(k))}</span></label>`).join('')}</div>`;
+
+  /** Gain Fame: the GM picks a die for the moment, the trainer rolls it + their badges onto one track. */
+  function gainFame(t) {
+    const badges = (t.badges || []).length;
+    const m = modal('Gain Fame', `<form class="form fame-form">
+      <div class="lbl">Track</div>
+      ${trackKeys(t, 'track', k => { const v = +t.fame?.[k] || 0; return `${v} · Tier ${C.fameTier(v).tier}`; })}
+      <div class="lbl">The GM's die <span class="muted">· bigger for a bigger moment</span></div>
+      <div class="seg">${['d2', 'd3', 'd4', 'd6'].map(d => `<label class="key c seg-opt"><input type="radio" name="die" value="${d}" ${d === 'd4' ? 'checked' : ''}><strong>${d}</strong></label>`).join('')}</div>
+      <div class="lcd fame-preview" aria-live="polite"></div>
+      <details class="sk-fold fame-set"><summary class="small">Set a track by hand</summary>
+        <div class="row"><input name="setv" type="number" min="0" max="100" step="1" inputmode="numeric" aria-label="Set the track to" class="pts">
+          <button type="button" class="key set-fame">Set it</button><span class="small muted">0 to 100</span></div></details>
+      <div class="row end"><button type="button" class="cancel">Cancel</button><button class="primary">Roll</button></div></form>`);
+    const f = m.el.querySelector('form');
+    const show = () => {
+      const k = f.track.value, d = f.die.value, v = +t.fame?.[k] || 0, sides = +d.slice(1);
+      const lo = Math.min(100, v + 1 + badges), hi = Math.min(100, v + sides + badges);
+      f.querySelector('.fame-preview').innerHTML = `<span class="n">${esc(d)} + ${badges}</span><span>${esc(fameLabel(k))} Fame ${v} → ${lo === hi ? lo : `${lo} to ${hi}`}<br><span class="muted-lcd">+1 per Gym badge, up to 100</span></span>`;
+      f.setv.value = v;
+    };
+    show();
+    f.addEventListener('change', show);
+    m.el.querySelector('.cancel').onclick = m.close;
+    m.el.querySelector('.set-fame').onclick = async () => {
+      const k = f.track.value, v = Math.max(0, Math.min(100, Math.trunc(+f.setv.value || 0)));
+      m.close();
+      t.fame = { ...(t.fame || {}), [k]: v };
+      await save('trainers', t, `${fameLabel(k)} Fame set to ${v}`);
+      toast(`${fameLabel(k)} Fame is now ${v}.`);
+    };
+    f.onsubmit = async ev => {
+      ev.preventDefault();
+      const k = f.track.value, expr = `${f.die.value} + ${badges}`;
+      const r = roll(expr);
+      m.close();
+      await camp.addRoll({ expr, result: r, why: `${t.name}: ${fameLabel(k)} Fame` });
+      t.fame = { ...(t.fame || {}), [k]: Math.min(100, (+t.fame?.[k] || 0) + r.total) };
+      await save('trainers', t, `${fameLabel(k)} Fame +${r.total}`);
+      toast(`${formatResult(r)}: ${fameLabel(k)} Fame is now ${t.fame[k]}.`);
+    };
+  }
+
+  /** Fame Check: 1d10 + the track's Tier, when the GM calls for one. The pop-up stays open to roll again. */
+  function fameCheck(t) {
+    const m = modal('Fame Check', `<form class="form fame-form">
+      <div class="lbl">Track</div>
+      ${trackKeys(t, 'track', k => { const ft = C.fameTier(+t.fame?.[k] || 0); return `Tier ${ft.tier} · ${ft.title}`; })}
+      <div class="lcd fame-preview" aria-live="polite"></div>
+      <div class="row end"><button type="button" class="cancel">Close</button><button class="primary">Roll</button></div></form>`);
+    const f = m.el.querySelector('form'), out = f.querySelector('.fame-preview');
+    const show = () => { const tier = C.fameTier(+t.fame?.[f.track.value] || 0).tier; out.innerHTML = `<span class="n">1d10 + ${tier}</span><span>${esc(fameLabel(f.track.value))} Fame Check<br><span class="muted-lcd">The GM sets the target</span></span>`; };
+    show();
+    f.addEventListener('change', show);
+    m.el.querySelector('.cancel').onclick = m.close;
+    f.onsubmit = async ev => {
+      ev.preventDefault();
+      const k = f.track.value, tier = C.fameTier(+t.fame?.[k] || 0).tier, expr = `1d10 + ${tier}`;
+      const r = roll(expr);
+      await camp.addRoll({ expr, result: r, why: `${t.name}: ${fameLabel(k)} Fame Check` });
+      out.innerHTML = `<span class="n">${esc(r.total)}</span><span>${esc(fameLabel(k))} Fame Check<br><span class="muted-lcd">${esc(formatResult(r))}</span></span>`;
+    };
+  }
+
+  /** Stickers as a small scrolling table: a tiny sprite of the ace, who was beaten, and when. */
+  function stickerTable(t, edit) {
+    const items = t.stickers || [];
+    if (!items.length) return '<p class="muted small">None yet.</p>';
+    const rows = items.map((x, i) => [x, i]).reverse().map(([x, i]) => `<tr>
+      <td>${avatar({ species: x.name, label: x.name, bg: typeFill(C.speciesInfo(R.dex.get(x.name))?.types || []), cls: 'sticker-sprite' })}</td>
+      <td><strong>${esc(x.name)}</strong></td><td class="muted">${esc(x.from || '–')}</td><td class="muted">${esc(x.date ? D.shortDate(x.date).replace(/^[A-Za-z]{3} /, '') : '')}</td>
+      ${edit ? `<td><button class="icon remove-prog" data-k="stickers" data-i="${i}" aria-label="Remove the ${esc(x.name)} sticker">×</button></td>` : ''}</tr>`).join('');
+    return `<div class="sticker-wrap"><table class="sticker-table small"><thead><tr><th><span class="sr-only">Sprite</span></th><th>Ace</th><th>Beaten</th><th>Date</th>${edit ? '<th><span class="sr-only">Remove</span></th>' : ''}</tr></thead><tbody>${rows}</tbody></table></div>`;
   }
 
   // ---------------------------------------------------------------- Pokedex
@@ -1452,42 +1535,8 @@ export function mount(root, ctx, param) {
       delete state.specsOn[t.id];   // the switches are by position, so they're reset
       return save('trainers', t, k === 'specs' ? 'Specialization' : 'Type Specialization');
     }
-    if (b.matches('.gain-fame-open') && edit) {
-      const badges = (t.badges || []).length;
-      const m = modal('Gain Fame', `<form class="form fame-form">
-        <div class="lbl">Which track</div>
-        <div class="seg">${C.FAME_TRACKS.map(([k, label], i) => `<label class="key seg-opt"><input type="radio" name="track" value="${k}" ${i ? '' : 'checked'}> ${label} <span class="muted small">${+t.fame?.[k] || 0}</span></label>`).join('')}</div>
-        <div class="lbl">The GM's die</div>
-        <div class="seg">${['d2', 'd3', 'd4', 'd6'].map(d => `<label class="key seg-opt"><input type="radio" name="die" value="${d}" ${d === 'd4' ? 'checked' : ''}> ${d}</label>`).join('')}</div>
-        <p class="small muted">Rolls the die + ${badges} (one per Gym badge) and adds it to the track, up to 100.</p>
-        <div class="row end"><button type="button" class="cancel">Cancel</button><button class="primary">Roll</button></div>
-        <hr><div class="lbl">Or set the track by hand</div>
-        <div class="row"><input name="setv" type="number" min="0" max="100" step="1" inputmode="numeric" aria-label="Set the track to" value="${+t.fame?.league || 0}" style="width:6rem">
-          <button type="button" class="key set-fame">Set it</button><span class="small muted">0 to 100</span></div></form>`);
-      const f = m.el.querySelector('form');
-      m.el.querySelector('.cancel').onclick = m.close;
-      f.addEventListener('change', ev => { if (ev.target.name === 'track') f.setv.value = +t.fame?.[f.track.value] || 0; });
-      m.el.querySelector('.set-fame').onclick = async () => {
-        const k = f.track.value, v = Math.max(0, Math.min(100, Math.trunc(+f.setv.value || 0)));
-        const label = C.FAME_TRACKS.find(x => x[0] === k)?.[1] || k;
-        m.close();
-        t.fame = { ...(t.fame || {}), [k]: v };
-        await save('trainers', t, `${label} Fame set to ${v}`);
-        toast(`${label} Fame is now ${v}.`);
-      };
-      f.onsubmit = async ev => {
-        ev.preventDefault();
-        const k = f.track.value, expr = `${f.die.value} + ${badges}`;
-        const label = C.FAME_TRACKS.find(x => x[0] === k)?.[1] || k;
-        const r = roll(expr);
-        m.close();
-        await camp.addRoll({ expr, result: r, why: `${t.name}: ${label} Fame` });
-        t.fame = { ...(t.fame || {}), [k]: Math.min(100, (+t.fame?.[k] || 0) + r.total) };
-        await save('trainers', t, `${label} Fame +${r.total}`);
-        toast(`${formatResult(r)}: ${label} Fame is now ${t.fame[k]}.`);
-      };
-      return;
-    }
+    if (b.matches('.gain-fame-open') && edit) return gainFame(t);
+    if (b.matches('.fame-check-open') && edit) return fameCheck(t);
     if (b.matches('.gym-badge') && edit) {
       const ty = b.dataset.type;
       const mine = (t.badges || []).filter(x => C.badgeType(x) === ty);

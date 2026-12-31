@@ -106,6 +106,8 @@ Setting up the bucket (once):
 
 In this-browser-only mode the sprite is kept in the trainer's record instead, so it stays in that browser.
 
+**NPC sprites (uploads).** Any member can upload a sprite for an NPC from its page on the Story screen (tap the square beside the NPC's name), as any member can change an NPC. It goes in the bucket as `npcs/<campaign>/<npc>/sprite.webp`, with the same rules as a trainer sprite: WebP, at most 100 KB, 256 × 256 pixels. Deleting an NPC leaves its file in the bucket, so undoing the delete from History brings the sprite back too; deleting the campaign removes it. After updating the app to this version, paste `app/storage.rules` into **Storage → Rules** again and **Publish**.
+
 **The player pass.** Storage rules can't look through campaigns, so after sign-in the app writes a small Firestore document, `players/<your email>`, naming one campaign you're in. The Firestore rules only accept it if that campaign really lists you, and the Storage rules only hand out a sprite if your pass names a campaign that still lists you. It's rewritten on every visit, so someone who leaves every campaign loses access the next time they open the app (or straight away, if the campaign named on their pass drops them). Someone in no campaign sees initials instead of sprites.
 
 If a sprite shows only its initial on the published app, open the browser's console (F12): `storage/unauthorized` means the rules aren't published on that bucket, that Storage wasn't allowed to read Firestore, or that this person is in no campaign. A `player pass` warning means the Firestore rules aren't published yet. A CORS error means `cors.json` doesn't list the address.
@@ -180,7 +182,7 @@ GitHub Pages tells browsers to keep each file for 10 minutes, so after a push a 
 | `js/legendkeeper.js` | LegendKeeper calendar sync: finds the calendar, reads and moves Today, adds and removes day events |
 | `js/marts.js` | Pokemarts: the regional list and its default, town changes, rolling a week's stock, the restock |
 | `js/trades.js` | Trading: offers, checks, the ledger entries, moving Pokemon, trade evolution flags |
-| `js/encounters.js` | Encounters, catching and loot: the Sage roll tables, Who columns, difficulty bands, wild picks, ball dice, catch modifiers and odds, prize money |
+| `js/encounters.js` | Encounters, catching and loot: the Sage roll tables, Who columns, difficulty bands, wild picks, ball dice, catch modifiers and odds |
 | `js/story.js` | Threads, NPCs and factions, attitudes, faction countdowns |
 | `js/people.js` | NPC and rumor lists: the NPC and rumor generators and their tables, trainer teams, drawing a rumor, the NPC and rumor import |
 | `js/views/*.js` | One file per screen |
@@ -278,7 +280,7 @@ The **Wild** screen (`#encounters`). It needs rules data built on or after 29 De
 - **Hidden wild lists:** every wild list is owner-only (`gm_lists`). The biome or place keeps a players' copy: a Pokemon the GM has revealed shows its name, and the rest show as "?". On the Region screen, the owner taps 🔒/👁 beside a Pokemon to show or hide it, or uses **Show all to players** and **Hide all**. A new Pokemon in a slot starts hidden. Lists from before 29 Dec 2026 move into `gm_lists`, all hidden, the first time the owner opens the campaign.
 - **Save encounter** shares it in the **Open** tab and marks its Pokemon seen for the party trainers you can edit. There, track each wild Pokemon's Health, status and Boss, mark it Defeated or Fled, or **Throw a ball**.
 - **Throwing:** the thrower's ball die + Trainer Level against the Catch Die + Rank + modifiers (Health, status, Boss, more conscious enemies), with the chance shown first. Above 75% Health it can't be caught. A specialist ball's condition, the Heavy Ball's weight step and the Timer Ball's rounds are picked in the dialog. A ball from the bag is taken out with a ledger entry. On a catch, the Pokemon joins the trainer's team (or box) with 2 Friendship (0 for an aggressive catch, plus the Friend or Luxury Ball's bonus), and is marked caught.
-- **Loot:** prize money for trainer wins (⚠️ (2d4 + Trainer Level) × 200, the Trainer Battles funds of Rules/08, as the rules give none for a single battle), item drops from any Sage table into a Bag, and the Social Media Sticker.
+- **Loot:** item drops from any Sage table into a Bag, and the Social Media Sticker (it shows on the winner's Team screen, Progress tab). Prize money isn't rolled: the Battle screen shows it when a trainer battle ends, 250 × the loser's best Rank, from what they have over P1000 (Rules/07).
 
 ## NPCs and rumors
 

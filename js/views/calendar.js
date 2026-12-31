@@ -320,7 +320,7 @@ export function mount(root, ctx, param = '') {
     const ready = camp.all('eggs').filter(e => B.canHatch(e, next));
     const byT = [...new Set(ready.map(e => camp.get('trainers', e.trainerId)?.name).filter(Boolean))];
     const items = [
-      'rest everyone (8 hours unless you change it)',
+      `rest everyone (${D.REST_HOURS} hours unless you change it)`,
       food.length ? `use ${D.TRAINER_RATIONS} Rations each: ${food.join(', ')}, plus Pokemon food` : '',
       W.canAutoRoll(camp) ? `roll ${esc(D.WEEKDAYS[D.weekday(next)])}'s weather at ${esc(where)}` : '',
       D.weekday(next) === 1 ? 'roll the Monday swarm (1d4) and restock the Pokemart' : '',
@@ -534,8 +534,8 @@ export function mount(root, ctx, param = '') {
       const team = teamOf(t.id);
       const need = team.reduce((n, p) => n + D.rationsFor(D.sizeClassOf(p, dex.get(p.species))), 0);
       const { items } = C.holdings(ledger, t.id);
-      // the Pokemon food there is most of first; "Rations" (trainer food) only if picked by hand
-      const food = [...items.keys()].filter(D.isFoodItem).sort((a, b) => items.get(b) - items.get(a));
+      // Pokefood first, then Gourmet; "Rations" (trainer food) only if picked by hand
+      const food = D.foodOrder([...items.keys()].filter(D.isFoodItem), items);
       return { t, team, need, tneed: D.TRAINER_RATIONS, items, food, pick: food[0] || '' };
     });
   }
@@ -567,10 +567,9 @@ export function mount(root, ctx, param = '') {
       ${untouched.length ? `<p class="small muted">No day recorded for ${untouched.map(t => esc(t.name)).join(', ')}: that counts as an Adventure Day.</p>` : ''}
 
       <h3>The night</h3>
-      <div class="two"><label>Hours of rest <input name="hours" type="number" min="0" max="24" value="8" inputmode="numeric"></label>
+      <div class="two"><label>Hours of Rest <input name="hours" type="number" min="0" max="24" value="${D.REST_HOURS}" inputmode="numeric"></label>
         <label class="check" style="margin-top:1.8rem"><input type="checkbox" name="center"> At a Pokemon Center <span class="muted small">(also ticks "Fed" below)</span></label></div>
-      <p class="muted small">Each hour heals 1 Health and removes one status condition, but not Asleep, Burned, Frozen, Paralyzed or Poisoned: those need a cure (🏠 Rules/13). A fainted creature heals every 2 hours. A Pokemon Center heals everyone fully. ${C.teraOn(camp) ? 'Tera Orbs recharge, and each' : 'Each'} trainer who rested loses 1 Fatigue.
-        ⚠️ The rules don't say how many hours a Night's sleep is: 8 is a default, so change it if the table agrees on another.</p>
+      <p class="muted small">Each hour heals 1 Health and removes one status condition, but not Asleep, Burned, Frozen, Paralyzed or Poisoned: those need a cure (🏠 Rules/13). A fainted creature heals every 2 hours. A Pokemon Center heals everyone fully. ${C.teraOn(camp) ? 'Tera Orbs recharge. ' : ''}🏠 A Night is ${D.REST_HOURS} hours of rest: after a full ${D.REST_HOURS}, each trainer loses 1 Fatigue; with less than ${D.SHORT_REST}, they gain 1 Fatigue (Rules/08).</p>
       ${night.length ? `<p class="small warn-text">${night.map(t => esc(t.name)).join(', ')} used the night as another Day: they don't rest, and gain 1 Fatigue. Their Pokemon still rest in their balls.</p>` : ''}
 
       <h3>Rations</h3>
@@ -657,7 +656,8 @@ export function mount(root, ctx, param = '') {
     const tr = camp.get('trainers', t.id);
     const tmax = C.trainerMaxHealth(tr);
     if (!night) { const { health, status } = D.rested({ health: tr.health ?? tmax, max: tmax, status: tr.status || [] }, hours, center); Object.assign(tr, { health, status }); }
-    tr.fatigue = night ? (+tr.fatigue || 0) + 1 : Math.max(0, (+tr.fatigue || 0) - 1);
+    // 🏠 Hours of Rest: a night used as another Day is no rest at all (under 8 hours: +1 Fatigue)
+    tr.fatigue = Math.max(0, (+tr.fatigue || 0) + D.restFatigue(night ? 0 : hours));
     if (C.teraOn(camp)) tr.teraOrb = true;
     await put('trainers', tr, ['health', 'status', 'fatigue', 'teraOrb'], `Night: ${tr.name}`);
     for (const { id } of pokemonOf(t.id)) {

@@ -27,6 +27,22 @@ OUT = ROOT / 'App-Import' / 'tasmere-region.json'
 
 problems = []
 
+# Each town's Pokemart: whether it is on the coast (Bait, else Honey) and the surrounds whose
+# berries and gear it stocks (app/js/marts.js SURROUNDS). Set from each town's real-world basis.
+MARTS = {
+    'Sailshell': (True, ['coast']), 'Solace': (False, ['wetland', 'forest']), 'Serenea': (True, ['coast', 'forest']),
+    'Wildplain': (False, ['farmland']), 'Accordia': (False, ['farmland']), 'Laurelbourne': (True, ['coast']),
+    'Vinera': (True, ['farmland']), 'Delvedown': (False, ['desert', 'caves']), 'Finwater Port': (True, ['coast']),
+    'Ochrespring': (False, ['desert', 'mountains']), 'Stormbreak': (True, ['coast', 'tropical', 'wetland']),
+    'Mount Bullhorn': (False, ['desert', 'caves']), 'Coralfern': (True, ['coast', 'tropical']),
+    'Bastion': (True, ['coast', 'tropical']), 'Blackswan': (True, ['coast']), 'Nacre': (True, ['coast', 'tropical', 'desert']),
+    'Hopeshore': (True, ['coast']), 'Huonwood': (True, ['coast', 'snow', 'mountains']), 'Cinderharbour': (True, ['coast', 'volcanic']),
+    'Gustport': (True, ['coast']), 'Brimpool': (False, ['volcanic', 'forest']), 'Kowhai': (True, ['coast', 'farmland']),
+    'Leapwater': (False, ['mountains', 'snow']), 'Kelpcove': (True, ['coast']), 'Fiordgate': (False, ['mountains', 'snow', 'wetland']),
+    'Lakatoi': (True, ['coast', 'tropical']), 'Paradisa': (True, ['coast', 'tropical']), 'Calderhome': (True, ['coast', 'volcanic']),
+    'Drumfire': (True, ['coast', 'volcanic']), 'Scaleport': (True, ['coast', 'tropical']),
+}
+
 
 def slug(s):
     s = re.sub(r'[*_`]', '', s).lower().replace('’', "'")
@@ -387,6 +403,7 @@ def main():
             'services': {'pokemart': True, 'pokemonCenter': True,
                          'gym': {'type': gym['type'], 'leader': gym['leader']} if gym else None,
                          'contestHall': hall['name'] if hall else ''},
+            'mart': {'coastal': MARTS[name][0], 'surrounds': MARTS[name][1]} if name in MARTS else None,
             'hidden': False, 'gm': {
                 'basedOn': t['gm']['basedOn'], 'hooks': t['gm']['hooks'],
                 'localPlaces': t['gm']['localPlaces'], 'notes': t['gm']['notes'],

@@ -910,6 +910,7 @@ ${endBtn()}</div>`;
   }
 
   // ---------------------------------------------------------------- a move
+  const isSelfMove = mv => /^self$/i.test(mv?.target || '');
   function attackDialog(cid, preset = '') {
     const b = battle(), a = byCid(b, cid);
     // opposing Pokemon first, then allies, then trainers; nobody fainted, fled or still waiting to join
@@ -917,13 +918,14 @@ ${endBtn()}</div>`;
     const foeFirst = b.combatants.filter(c => c.cid !== cid && c.inBattle && !c.fled && !c.joinNext && !B.fainted(c)).sort((x, y) => rank(x) - rank(y));
     const cheer = b.cheer?.[cid]?.att || 0;
     const known = movesOf(a);
+    const tgtOptions = foeFirst.map(c => `<option value="${esc(c.cid)}">${esc(c.name)}${c.side === a.side ? ' (ally)' : ''}${c.kind === 'trainer' ? ' (a trainer)' : ''}</option>`).join('');
     const box = (name, label, min, max, v = 0) => `<input name="${name}" type="number" min="${min}" max="${max}" value="${v}" class="pts" inputmode="numeric" aria-label="${esc(label)}">`;
     const m = modal(`${a.name}: use a move`, `<form class="form attack-form" novalidate>
       <div class="two">
         <label>Move ${known.length ? `<select name="pick">${known.map(n => { const p = B.ppOf(a, moveOf(n));
           return `<option value="${esc(n)}" ${p && p.left <= 0 ? 'disabled' : ''}>${esc(n)}${p ? ` · PP ${p.left}/${p.max}` : ''}</option>`; }).join('')}<option value="">Another move…</option></select>` : ''}
           <input name="move" list="dl-battle-moves" autocomplete="off" placeholder="Type a move" ${known.length ? 'hidden' : ''}></label>
-        <label>Target <select name="tgt">${foeFirst.map(c => `<option value="${esc(c.cid)}">${esc(c.name)}${c.side === a.side ? ' (ally)' : ''}${c.kind === 'trainer' ? ' (a trainer)' : ''}</option>`).join('')}</select></label></div>
+        <label>Target <select name="tgt">${tgtOptions}</select></label></div>
       <datalist id="dl-battle-moves">${[...R.moves.keys()].map(n => `<option value="${esc(n)}">`).join('')}</datalist>
       <div class="move-preview"></div>
       <details class="atk-mods"><summary class="small">Advantage, Disadvantage and bonuses</summary>
@@ -955,7 +957,13 @@ ${endBtn()}</div>`;
       }
       if (f.pick) { f.move.hidden = !!f.pick.value; if (!f.pick.value && document.activeElement === f.pick) f.move.focus(); }
       const mv = moveOf(moveName());
-      const t = byCid(battle(), f.tgt.value);
+      const self = isSelfMove(mv);
+      if (self !== f.tgt.disabled) {   // Self moves affect only the user: the Target field greys out
+        if (self) { f._tgtPick = f.tgt.value; f.tgt.innerHTML = `<option value="${esc(cid)}">${esc(a.name)} (itself)</option>`; }
+        else { f.tgt.innerHTML = tgtOptions; if (f._tgtPick) f.tgt.value = f._tgtPick; }
+        f.tgt.disabled = self;
+      }
+      const t = self ? null : byCid(battle(), f.tgt.value);
       const pp = B.ppOf(byCid(battle(), cid), mv);
       const mu = t && mv.type ? B.matchup(mv.type, t) : null;
       const vs = mu ? (mu.immune ? ['unsafe', 'Immune'] : mu.net > 0 ? ['safe', `Vulnerable ×${mu.net}`] : mu.net < 0 ? ['warn', `Resists ×${-mu.net}`] : ['', 'Neutral']) : null;
@@ -1003,10 +1011,11 @@ ${endBtn()}</div>`;
   }
 
   async function resolve(f, cid) {
-    const b = battle(), a = byCid(b, cid), t = byCid(b, f.tgt.value);
+    const b = battle(), a = byCid(b, cid);
     const out = f.querySelector('.attack-result');
-    if (!a || !t) return;
     const mv = moveOf(f._moveName());
+    const self = isSelfMove(mv), t = self ? a : byCid(b, f.tgt.value);
+    if (!a || !t) return;
     if (!mv.name) { toast('Pick or type a move.', { error: true }); return; }
     const pp0 = B.ppOf(a, mv);
     if (a.moveLock || (pp0 && pp0.left <= 0) || !actNow(b, a)) { f._lock(); return; }
@@ -1036,7 +1045,7 @@ ${endBtn()}</div>`;
       const h = B.hitResult(attR.total, defR.total, mv);
       hit = h.hit; crit = h.crit;
       lines.push(`${a.name} uses ${mv.name} on ${t.name}: ${formatResult(attR)} vs ${formatResult(defR)}, ${hit ? (crit ? 'a critical hit!' : 'a hit') : 'a miss'}`);
-    } else lines.push(`${a.name} uses ${mv.name} on ${t.name}: ${noRoll}`);
+    } else lines.push(self ? `${a.name} uses ${mv.name}` : `${a.name} uses ${mv.name} on ${t.name}: ${noRoll}`);
     const dmg = hit ? B.damage(a, t, mv, b, { crit }) : null;
     const recoil = dmg?.total && B.hasRecoil(mv) ? B.recoilOf(dmg.total) : 0;
     // stage changes from the move's text (stages.js), applied on a hit; "may" ones after a successful roll
@@ -1054,7 +1063,7 @@ ${endBtn()}</div>`;
       <div class="row wrap">${dmg?.total ? `<button type="button" class="primary apply-dmg">Apply ${esc(dmg.total)} damage to ${esc(t.name)}${recoil ? ` and ${recoil} recoil to ${esc(a.name)}` : ''}</button>` : ''}
         ${hit && B.hasMay(mv) ? '<button type="button" class="roll-may">Roll the secondary effect ("may")</button>' : ''}</div><div class="may-result small"></div></div>`;
     // the result also shows in the attacker's green box on the battle screen
-    showRoll(cid, { total: attR ? attR.total : '—' }, `${mv.name} on ${t.name}: ${attR ? `${attR.total} vs ${defR.total}, ${hit ? (crit ? 'critical hit' : 'hit') : 'miss'}` : 'no roll'}${dmg?.total ? `, ${dmg.total} damage` : dmg?.immune ? ', immune' : ''}${autoStages && se.sure.length ? `, ${stageList(se.sure)}` : ''}`);
+    showRoll(cid, { total: attR ? attR.total : '—' }, self ? `${mv.name}${autoStages && se.sure.length ? `: ${stageList(se.sure)}` : ''}` : `${mv.name} on ${t.name}: ${attR ? `${attR.total} vs ${defR.total}, ${hit ? (crit ? 'critical hit' : 'hit') : 'miss'}` : 'no roll'}${dmg?.total ? `, ${dmg.total} damage` : dmg?.immune ? ', immune' : ''}${autoStages && se.sure.length ? `, ${stageList(se.sure)}` : ''}`);
     await change(x => {
       spend(x);
       addLog(x, `${lines[0].replace(/[.!]$/, '')}${/!$/.test(lines[0]) ? '!' : '.'}${dmg && dmg.immune ? ` ${dmg.note}.` : ''}`);
@@ -1113,7 +1122,7 @@ ${endBtn()}</div>`;
     const b = battle();
     const tr = b.combatants.filter(c => c.kind === 'trainer');
     const m = modal('Add a Pokemon', `<form class="form"><div class="two">
-      <label>Species <input name="species" list="dl-battle-dex" required autocomplete="off"></label><label>Rank <input name="rank" type="number" min="1" max="10" value="1" inputmode="numeric"></label></div>
+      <label>Species <input name="species" list="dl-battle-dex" placeholder="Type a species…" required autocomplete="off"></label><label>Rank <input name="rank" type="number" min="1" max="10" value="1" inputmode="numeric"></label></div>
       <datalist id="dl-battle-dex">${[...R.dex.keys()].map(n => `<option value="${esc(n)}">`).join('')}</datalist>
       <div class="two"><label>Side <select name="side"><option value="enemy">Enemy</option><option value="party">Party (an ally)</option></select></label>
         <label>Trainer <select name="trainer"><option value="">None (wild or alone)</option>${tr.map(c => `<option value="${esc(c.cid)}">${esc(c.name)}</option>`).join('')}</select></label></div>
@@ -1179,7 +1188,7 @@ ${endBtn()}</div>`;
     const n = +battle().sosFriends || 0, bonus = SOS_BONUS[Math.min(n, SOS_BONUS.length - 1)];
     await change(x => addLog(x, `${c.name} calls SOS: d100 ${r.total}, a friend answers!`), 'Battle: SOS call');
     const m = modal(`SOS: a friend answers ${c.name}`, `<form class="form"><p class="small">d100 ${esc(r.total)}: success. This is friend ${n + 1}: it rolls ${esc(bonusText(bonus))}, keeping the best.</p>
-      <div class="two"><label>Species <input name="species" list="dl-sos-dex" required autocomplete="off" value="${esc(c.species || '')}"></label>
+      <div class="two"><label>Species <input name="species" list="dl-sos-dex" placeholder="Type a species…" required autocomplete="off" value="${esc(c.species || '')}"></label>
         <label>Rank <input name="rank" type="number" min="1" max="10" value="${esc(c.rank || 1)}" inputmode="numeric"></label></div>
       <datalist id="dl-sos-dex">${[...R.dex.keys()].map(k => `<option value="${esc(k)}">`).join('')}</datalist>
       <p class="muted small">The same or a different species (Rules/07). It joins the enemy side and can call SOS too.</p>

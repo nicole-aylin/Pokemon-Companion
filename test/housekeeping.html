@@ -13,8 +13,13 @@ const t = async (name, fn) => {
   try { await fn(); pass++; out.insertAdjacentHTML('beforeend', `<li class="ok">${name}</li>`); }
   catch (e) { fail++; out.insertAdjacentHTML('beforeend', `<li class="bad">${name}: ${e.message}</li>`); }
   open.splice(0).forEach(c => c.close());
+  localStorage.removeItem(H.scanKey('c1'));
 };
+// this browser's own scan mark for the test campaign id, put back when the tests finish
+const savedScan = localStorage.getItem(H.scanKey('c1'));
+localStorage.removeItem(H.scanKey('c1'));
 const eq = (a, b, m = '') => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${m} expected ${JSON.stringify(b)}, got ${JSON.stringify(a)}`); };
+const fetched = { n: 0 };   // documents fetchOlder returned: each one is a read on Firebase
 const OWNER = 'gm@x', PLAYER = 'pat@x', DAY = 864e5, now = Date.now();
 
 /** A backend over plain objects: { coll: { id: doc } }. Capped collections load their newest n. */
@@ -28,7 +33,11 @@ function backend(email, store) {
     setMany: async () => {},
     watch: (cid, c, cb) => { cb(new Map(sorted(c).map(v => [v.id, v]))); return () => {}; },
     watchLatest: (cid, c, n, cb) => { cb(new Map(sorted(c).slice(0, n).map(v => [v.id, v]))); return () => {}; },
-    fetchOlder: async (cid, c, before, n) => new Map(sorted(c).filter(v => (v.updated || 0) < before).slice(0, n).map(v => [v.id, v])),
+    fetchOlder: async (cid, c, before, n, after = 0) => {
+      const page = sorted(c).filter(v => (v.updated || 0) < before && (v.updated || 0) >= after).slice(0, n);
+      fetched.n += page.length;
+      return new Map(page.map(v => [v.id, v]));
+    },
   };
 }
 const camp = (email, store) => { const c = new St.Campaign(backend(email, store), { id: 'c1', ownerEmail: OWNER, members: [PLAYER], config: {} }).open(); open.push(c); return c; };
@@ -83,5 +92,26 @@ await t('battles: ended over a week ago with the EXP paid become one line; other
   eq((await H.tidy(c)).battles, 0, 'once only');
 });
 
+await t('reads: a second open soon after scans nothing; a later one reads only the newly old', async () => {
+  const store = {
+    days: { p: { id: 'p', date: '2026-01-01', end: { posted: 1 } } },
+    // 200 old messages from a day never posted: kept, so every scan used to read them all again
+    chat: Object.fromEntries(Array.from({ length: 200 }, (_, i) => [`k${i}`, msg(`k${i}`, 'unposted', 60 + i / 10)])),
+  };
+  fetched.n = 0;
+  eq((await H.tidy(camp(OWNER, store), now)).chat, 0);
+  eq(fetched.n, 200, 'the first scan reads them once');
+  fetched.n = 0;
+  await H.tidy(camp(OWNER, store), now + 3600e3);
+  eq(fetched.n, 0, 'an hour later: no scan');
+  // two days on: a message from a posted day has passed the cutoff since, and is found
+  store.chat.n = msg('n', '2026-01-01', 31);
+  fetched.n = 0;
+  eq((await H.tidy(camp(OWNER, store), now + 2 * DAY)).chat, 1);
+  eq(fetched.n, 1, 'only what went past the cutoff since the last scan (and the week before it)');
+  eq(Object.keys(store.chat).length, 200);
+});
+
+if (savedScan === null) localStorage.removeItem(H.scanKey('c1')); else localStorage.setItem(H.scanKey('c1'), savedScan);
 document.getElementById('sum').textContent = `${pass} passed, ${fail} failed`;
 </script></body></html>

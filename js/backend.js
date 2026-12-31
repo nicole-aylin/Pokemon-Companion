@@ -8,7 +8,8 @@
 //   fetchAll(cid, coll)                  -> Map: every document, once (no listener)
 //   watch(cid, coll, cb) -> unsubscribe  cb(Map id -> value)
 //   watchLatest(cid, coll, n, cb)        the same, for only the n newest documents (by `updated`)
-//   fetchOlder(cid, coll, before, n)     -> Map: the n newest documents saved before `before` (ms)
+//   fetchOlder(cid, coll, before, n, after) -> Map: the n newest documents saved before `before`
+//                                        (ms), and not before `after` if given
 //   set(cid, coll, id, value)
 //   setMany(cid, coll, values)           values each carry their own id; written together
 //   remove(cid, coll, id)
@@ -205,8 +206,8 @@ function localBackend() {
       const all = BIG.has(coll) ? (await idb.get(k)) || {} : read(k);
       return new Map(Object.entries(all).map(([id, d]) => [id, tidyDoc(coll, d)]));
     },
-    async fetchOlder(cid, coll, before, n) {
-      const all = Object.entries(read(ckey(cid, coll))).filter(([, v]) => when(v) < before).map(([id, d]) => [id, tidyDoc(coll, d)]);
+    async fetchOlder(cid, coll, before, n, after = 0) {
+      const all = Object.entries(read(ckey(cid, coll))).filter(([, v]) => when(v) < before && when(v) >= after).map(([id, d]) => [id, tidyDoc(coll, d)]);
       return newest(new Map(all), n);
     },
     async set(cid, coll, id, value) { return this.setMany(cid, coll, [{ ...value, id }]); },
@@ -358,6 +359,20 @@ async function firebaseBackend() {
   try { fs = Fs.initializeFirestore(app, { localCache: Fs.persistentLocalCache({ tabManager: Fs.persistentMultipleTabManager() }) }); }
   catch { fs = Fs.getFirestore(app); }
 
+  // A rough count of reads this page has cost (Spark allows 50,000 a day): documents the server
+  // sent, by collection. Type uttReads() in the browser console to see it.
+  const reads = {};
+  const count = (coll, snap, changes) => {
+    if (snap.metadata.fromCache) return;
+    const n = changes ? snap.docChanges().length : snap.size;
+    if (n) reads[coll] = (reads[coll] || 0) + n;
+  };
+  window.uttReads = () => {
+    const total = Object.values(reads).reduce((a, b) => a + b, 0);
+    console.table(Object.fromEntries(Object.entries(reads).sort((a, b) => b[1] - a[1])));
+    return `about ${total} reads since this page opened`;
+  };
+
   const email = user.email.toLowerCase();
   const me = { email, name: user.displayName || email };
   // `owner` is copied out of the JSON so the Firestore rules can check who may change a sheet
@@ -410,6 +425,7 @@ async function firebaseBackend() {
       let passSent = false;
       return Fs.onSnapshot(q, { includeMetadataChanges: true }, snap => {
         setStatus(snap.metadata.fromCache || !navigator.onLine ? 'offline' : 'synced');
+        count('campaigns', snap, true);
         cb(snap.docs.map(d => ({ ...d.data(), id: d.id })));
         // once the server has answered: the player pass for the sprites (see spriteBlob), naming
         // any campaign this person is in. It's written again each visit, so it follows them if
@@ -449,6 +465,7 @@ async function firebaseBackend() {
     },
     watch(cid, coll, cb) {
       return Fs.onSnapshot(ccol(cid, coll), snap => {
+        count(coll, snap, true);
         cb(new Map(snap.docs.map(d => [d.id, unpack(d, coll)]).filter(([, v]) => v)));
       }, err => { console.warn(coll, err.code); cb(new Map()); });
     },
@@ -457,16 +474,20 @@ async function firebaseBackend() {
     watchLatest(cid, coll, n, cb) {
       const q = Fs.query(ccol(cid, coll), Fs.orderBy('updated', 'desc'), Fs.limit(n));
       return Fs.onSnapshot(q, snap => {
+        count(coll, snap, true);
         cb(new Map(snap.docs.map(d => [d.id, unpack(d, coll)]).filter(([, v]) => v)));
       }, err => { console.warn(coll, err.code); cb(new Map()); });
     },
     async fetchAll(cid, coll) {
       const snap = await Fs.getDocs(ccol(cid, coll));
+      count(coll, snap);
       return new Map(snap.docs.map(d => [d.id, unpack(d, coll)]).filter(([, v]) => v));
     },
-    async fetchOlder(cid, coll, before, n) {
-      const q = Fs.query(ccol(cid, coll), Fs.where('updated', '<', before), Fs.orderBy('updated', 'desc'), Fs.limit(n));
+    async fetchOlder(cid, coll, before, n, after = 0) {
+      const range = after > 0 ? [Fs.where('updated', '>=', after)] : [];
+      const q = Fs.query(ccol(cid, coll), ...range, Fs.where('updated', '<', before), Fs.orderBy('updated', 'desc'), Fs.limit(n));
       const snap = await Fs.getDocs(q);
+      count(coll, snap);
       return new Map(snap.docs.map(d => [d.id, unpack(d, coll)]).filter(([, v]) => v));
     },
     set: (cid, coll, id, value) => settle(Fs.setDoc(Fs.doc(fs, 'campaigns', cid, coll, id), pack(value)), `${coll}/${id}`),

@@ -444,7 +444,7 @@ export function mount(root, ctx, param = '') {
 
   function addWildForm(eid) {
     const m = modal('Add a wild Pokemon', `<form class="form">
-      <label>Species <input name="species" list="dl-enc-species" required autocomplete="off" maxlength="60"></label>
+      <label>Species <input name="species" list="dl-enc-species" placeholder="Type a species…" required autocomplete="off" maxlength="60"></label>
       <div class="two"><label>Rank <input name="rank" type="number" min="1" max="10" value="${esc(partyAvg() || 1)}" inputmode="numeric"></label>
         <label>How many <input name="count" type="number" min="1" max="6" value="1" inputmode="numeric"></label></div>
       <p class="muted small">Rolls its sheet as Rules/04 says (the rolls go to the log).</p>

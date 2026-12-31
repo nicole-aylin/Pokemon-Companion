@@ -59,6 +59,27 @@ await t('Region: editing a place keeps its id', async () => {
   app.noErrors();
 });
 
+await t('Region: a town\'s reference image uploads under the GM notes, opens full size, and is removed', async () => {
+  const p = app.docs('locations').find(x => /Mossvale/.test(x.name));
+  const input = await app.waitFor(() => app.$('.ref-img-file'), { what: 'the reference image picker' });
+  const gm = app.$('.gm-block'), block = input.closest('.ref-img-block');
+  ok(gm && (gm.compareDocumentPosition(block) & Node.DOCUMENT_POSITION_FOLLOWING), 'the image block is not under the GM-only block');
+  const cv = document.createElement('canvas'); cv.width = 40; cv.height = 30; cv.getContext('2d').fillRect(0, 0, 40, 30);
+  const blob = await new Promise(r => cv.toBlob(r, 'image/png'));
+  const dt = new app.w.DataTransfer(); dt.items.add(new app.w.File([blob], 'town.png', { type: 'image/png' }));
+  input.files = dt.files; input.dispatchEvent(new app.w.Event('change', { bubbles: true }));
+  await app.waitFor(() => app.get('locations', p.id)?.refImage?.data, { what: 'the image saved on the town' });
+  ok(/^data:image\/webp/.test(app.get('locations', p.id).refImage.data), 'not a WebP');
+  const open = await app.waitFor(() => app.$('.ref-img-open img[src^="data:image/webp"]')?.closest('button'), { what: 'the image on the town' });
+  await app.click(open);
+  await app.waitFor(() => app.dialog()?.querySelector('.ref-img.big img'), { what: 'the full-size view' });
+  app.closeDialogs();
+  await app.click(await app.waitFor(() => app.$('.ref-img-del')));
+  await app.click(await app.waitFor(() => app.dialog()?.querySelector('.yes')));
+  await app.waitFor(() => !app.get('locations', p.id)?.refImage, { what: 'the image removed' });
+  app.noErrors();
+});
+
 // ------------------------------------------------------------------ Marts
 await t('Marts: the party\'s town opens its Pokemart, and buying charges the buyer', async () => {
   const p = app.docs('locations').find(x => /Mossvale/.test(x.name));

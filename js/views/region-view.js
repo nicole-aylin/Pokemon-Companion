@@ -7,7 +7,8 @@
 // Wild Pokemon lists are the GM's (region.js): only the owner sees them in full and changes them.
 // Players see the Pokemon the GM has made visible, and "?" for the rest.
 import { esc, md, modal, confirmBox, toast } from '../ui.js';
-import { newId } from '../backend.js';
+import { newId, uploadsOn, uploadFile, deleteFile, firebaseEnabled } from '../backend.js';
+import * as X from '../chat-extras.js';
 import {
   KINDS, GROUPS, COLUMNS, emptyLists, loadDex, checkSlot, effectiveLists, findPlace, placeName,
   fullOf, listCounts, saveLists, dropLists, setLocalPlaceVisible,
@@ -299,7 +300,7 @@ export function mount(root, ctx, param = '') {
 
 
     return `${hidden ? '<p class="note warn-note">🔒 Hidden from players. Reveal it when they find it or hear of it.</p>' : ''}
-      <dl class="fields">${f.join('')}</dl>${served}${wild}${gmBlockHtml}
+      <dl class="fields">${f.join('')}</dl>${served}${wild}${gmBlockHtml}${refImageBlock(p)}
       <div class="row wrap end">
         ${owner ? `<button class="toggle-hidden">${hidden ? 'Reveal to players' : 'Hide from players'}</button>` : ''}
         ${owner ? '<button class="danger delete-place">Delete…</button>' : ''}
@@ -334,6 +335,56 @@ export function mount(root, ctx, param = '') {
           <button class="link small lp-vis" data-i="${i}" data-v="${lp.visible ? '0' : '1'}">${lp.visible ? 'Hide from players' : 'Show to players'}</button></li>`).join('')}</ul>` : ''}
       ${gm?.nearby ? `<h4>Everything nearby (including hidden)</h4><p class="small">${esc([...(gm.nearby.towns || []), ...(gm.nearby.places || [])].join('; '))}</p>` : ''}
       </section>` : '';
+  }
+
+  // ---------------------------------------------------------------- a town's reference image
+  // Towns and cities can have one picture, shown to everyone under the GM-only notes. The GM uploads,
+  // replaces and removes it. It goes in the bucket's handouts/<campaign>/all/ folder (storage.rules:
+  // members read it, any member may add one, the owner deletes), or, in this-browser-only mode,
+  // into the place's record as a small WebP.
+  const hasRefImage = p => KINDS[p.kind]?.group === 'towns';
+  const canUpload = () => uploadsOn || !firebaseEnabled;
+  function refImageHtml(r, alt) {
+    if (typeof r?.data === 'string' && X.HANDOUT_DATA.test(r.data)) return `<img src="${r.data}" alt="${esc(alt)}">`;
+    if (typeof r?.path === 'string' && X.HANDOUT_PATH.test(r.path) && uploadsOn) return `<img data-upload="${esc(r.path)}" data-v="1" alt="${esc(alt)}" decoding="async">`;
+    return '';
+  }
+  function refImageBlock(p) {
+    if (!hasRefImage(p)) return '';
+    const img = refImageHtml(p.refImage, `${p.name}: reference image`);
+    if (!img && !owner) return '';
+    return `<section class="ref-img-block"><h3>Reference image</h3>
+      ${img ? `<figure class="ref-img"><button type="button" class="ref-img-open" aria-label="Open the image full size">${img}</button></figure>` : '<p class="muted small">No reference image yet. Players see it here once you upload one.</p>'}
+      ${owner ? (canUpload() ? `<div class="row wrap"><label class="button-like ref-img-pick">${img ? 'Replace image' : 'Upload image'}<input type="file" accept="image/*" class="ref-img-file" hidden></label>
+        ${img ? '<button type="button" class="danger ref-img-del">Remove image</button>' : ''}<span class="small muted ref-img-msg" role="status"></span></div>`
+        : '<p class="small muted">Uploads are off: the picture bucket isn\'t set up (SETUP.md).</p>') : ''}</section>`;
+  }
+  async function setRefImage(p, file, msgEl) {
+    const say = t => { if (msgEl) msgEl.textContent = t; };
+    try {
+      say('Uploading…');
+      const img = await X.shrinkImage(file, uploadsOn ? {} : { side: X.HANDOUT_LOCAL_SIDE, maxKb: X.HANDOUT_LOCAL_KB });
+      const ref = { w: img.w, h: img.h };
+      if (uploadsOn) { ref.path = X.handoutPath(camp.id, null, `town_${newId()}`); await uploadFile(ref.path, img.blob); }
+      else ref.data = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = no; r.readAsDataURL(img.blob); });
+      const old = findPlace(camp, p.id)?.refImage;
+      await camp.put(collOf(p.id), { ...findPlace(camp, p.id), refImage: ref }, `Reference image: ${p.name}`);
+      if (old?.path && uploadsOn) await deleteFile(old.path).catch(err => console.warn('old town image', err));
+      toast(`${p.name}: reference image saved.`);
+    } catch (err) {
+      console.error(err);
+      say(err?.code === 'storage/unauthorized' ? 'The bucket refused it: storage.rules must be published with the handouts rule (SETUP.md).' : (err?.message || "The image couldn't be saved."));
+    }
+  }
+  async function dropRefImage(p) {
+    if (!await confirmBox('Remove image', `Remove the reference image for ${p.name}? It's deleted for everyone.`, { yes: 'Remove', danger: true })) return;
+    const cur = findPlace(camp, p.id), old = cur?.refImage;
+    const { refImage: _, ...rest } = cur;
+    await camp.put(collOf(p.id), rest, `Removed reference image: ${p.name}`);
+    if (old?.path && uploadsOn) await deleteFile(old.path).catch(err => console.warn('town image', err));
+  }
+  function viewRefImage(p) {
+    modal(`${p.name}: reference image`, `<figure class="ref-img big">${refImageHtml(p.refImage, `${p.name}: reference image`)}</figure>`);
   }
 
   // ---------------------------------------------------------------- the place in the page (as P-Region)
@@ -377,7 +428,8 @@ export function mount(root, ctx, param = '') {
       ${p.notes ? `<div class="tile md small">${md(p.notes)}</div>` : ''}
       ${!owner && p.localPlaces?.length ? `<div class="lbl">Local places</div><ul class="local-places">${p.localPlaces.map(lp => `<li><strong>${esc(lp.name)}</strong>${lp.text ? `: ${md(lp.text)}` : ''}</li>`).join('')}</ul>` : ''}
       ${wildBlock(p)}
-      ${gmBlock(p)}`;
+      ${gmBlock(p)}
+      ${refImageBlock(p)}`;
   }
 
   function hereHtml(p) {
@@ -606,6 +658,11 @@ export function mount(root, ctx, param = '') {
     el.addEventListener('focusout', () => setTimeout(redrawIfIdle, 0));
     el.addEventListener('change', e => {
       if (e.target.classList.contains('slot')) saveSlot(e.target);
+      if (e.target.classList.contains('ref-img-file') && owner) {
+        const p = cur()?.kind === 'place' && cur().id ? findPlace(camp, cur().id) : null, file = e.target.files[0];
+        if (p && file) setRefImage(p, file, e.target.closest('.ref-img-block')?.querySelector('.ref-img-msg'));
+        e.target.value = '';
+      }
       // the form's fields depend on the kind
       if (e.target.name === 'kind' && e.target.form?.classList.contains('place-form') && !cur().id) {
         cur().newKind = e.target.value; const name = e.target.form.name.value;
@@ -629,6 +686,8 @@ export function mount(root, ctx, param = '') {
           fillSheet({}, cur());
         }
         else if (b.classList.contains('cancel-edit')) { if (!cur().id) cur().close(); else { cur().edit = false; fillSheet({}, cur()); } }
+        else if (b.classList.contains('ref-img-open') && p) viewRefImage(p);
+        else if (b.classList.contains('ref-img-del') && p && owner) await dropRefImage(p);
         else if (b.classList.contains('goto')) { if (inPane) select('place', b.dataset.id); else { openSheet.close(); select('place', b.dataset.id); } }
         else if (b.classList.contains('goto-biome')) { if (inPane) select('biome', b.dataset.id); else { openSheet.close(); select('biome', b.dataset.id); } }
         else if (b.classList.contains('vis') && owner) await setVisible(b.closest('table.wild'), b.dataset.col, +b.dataset.i, b.getAttribute('aria-pressed') !== 'true');
@@ -682,7 +741,7 @@ export function mount(root, ctx, param = '') {
 
   function startSwarm(p) {
     const m = modal(`Swarm on ${p.name}`, `<form class="form">
-      <label>Pokemon <input name="species" list="dex-names" required autocomplete="off"></label>
+      <label>Pokemon <input name="species" list="dex-names" placeholder="Type a species…" required autocomplete="off"></label>
       <label>When it started <input name="started" placeholder="In-game date, e.g. Sat 7 Sep 1996"></label>
       <label>Note <input name="note" maxlength="160" placeholder="Optional"></label>
       <p class="muted small">A swarm lasts about a week (Rules/12). While it's on, encounters on this route are the swarming Pokemon.</p>

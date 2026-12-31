@@ -261,7 +261,7 @@ export function mount(root, ctx, param = '', { embed = false } = {}) {
 
   function editEgg(t, egg) {
     const m = modal('Edit the Egg', `<form class="form">${datalist()}
-      <label>Species <input name="species" list="dl-breed-species" value="${esc(egg.species)}" autocomplete="off" maxlength="60"></label>
+      <label>Species <input name="species" list="dl-breed-species" placeholder="Type a species…" value="${esc(egg.species)}" autocomplete="off" maxlength="60"></label>
       <label>Hatches on <input type="date" name="hatchOn" value="${esc(egg.hatchOn)}"></label>
       <p class="small muted cycle-hint"></p>
       <label>Notes <input name="notes" value="${esc(egg.notes || '')}" maxlength="140"></label>
@@ -287,7 +287,7 @@ export function mount(root, ctx, param = '', { embed = false } = {}) {
   // ---------------------------------------------------------------- buying and selling
   function buyPokemonDialog(t) {
     const m = modal('Buy a Pokemon', `<form class="form buy-form">${datalist()}
-      <label>Species <input name="species" list="dl-breed-species" required autocomplete="off" maxlength="60"></label>
+      <label>Species <input name="species" list="dl-breed-species" placeholder="Type a species…" required autocomplete="off" maxlength="60"></label>
       <p class="small muted sp-info"></p>
       <label class="base-wrap" hidden>Base price (no listed price for this rarity: agree one) <input type="number" name="base" min="0" step="100"></label>
       ${regionSelect()}

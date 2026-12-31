@@ -52,6 +52,24 @@ await t('New battle: the party\'s trainer and lead Pokemon against a rolled wild
   app.noErrors();
 });
 
+await t('a Self-target move greys out the Target field and points it at the user', async () => {
+  const pip = battle().combatants.find(c => c.ref?.id === 'p1');
+  await app.click(`[data-cid="${pip.cid}"] .pick-c, .pick-c[data-cid="${pip.cid}"]`).catch(() => {});
+  const open = await app.waitFor(() => [...app.$$('button.attack')].find(b => !b.disabled && b.closest(`[data-cid="${pip.cid}"]`)) || app.$('.bt-focus button.attack:not([disabled])'), { what: 'a Use a move button for Pip' });
+  await app.click(open);
+  const f = await app.waitFor(() => app.$('.attack-form'));
+  const pick = mv => { if (f.pick) f.pick.value = ''; f.move.value = mv; f.move.dispatchEvent(new Event('input', { bubbles: true })); };
+  const foeCid = f.tgt.value;
+  pick('Agility');
+  ok(f.tgt.disabled, 'Target is not greyed out');
+  eq(f.tgt.value, pip.cid, 'Target');
+  pick('Tackle');
+  ok(!f.tgt.disabled, 'Target is still greyed out');
+  eq(f.tgt.value, foeCid, 'Target after a targeted move');
+  app.closeDialogs();
+  app.noErrors();
+});
+
 await t('the Health buttons on a combatant change its Health in the battle', async () => {
   const foe = battle().combatants.find(c => c.side === 'enemy');
   const h = foe.health;

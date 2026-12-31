@@ -14,6 +14,7 @@ import { roll, formatResult } from '../dice.js';
 import { load as loadRules } from '../rules.js';
 import * as C from '../characters.js';
 import * as D from '../days.js';
+import { heldItemDamage, moveInfo } from '../combat.js';
 import * as breedingView from './breeding.js';
 import { typeLoz, typeFill, badgeSvg, ribbonSvg, RIBBON_KINDS, uiIcon, categoryIcon } from '../icons.js';
 import { avatar, checkSprite, asDataUrl, trainerSpritePath, UPLOAD_RULE } from '../sprites.js';
@@ -329,7 +330,8 @@ export function mount(root, ctx, param) {
       ${moves.length ? `<div class="move-keys">${moves.map(m => { const mv = R.moves.get(m); const cat = mv?.Category || '';
         const atk = /physical/i.test(cat) ? dice.atk : /special/i.test(cat) ? dice.spa : '';
         const base = moveDamage(p, mv);
-        return `<button class="key ${atk ? 'roll-btn' : 'open-pk'}" ${atk ? `data-roll="${atk}! + ${rank}" data-why="${esc(name)}: ${esc(m)}"` : `data-id="${esc(p.id)}"`} title="${esc(mv?.['Desc. / Effects'] || m)}"><strong>${esc(m)}</strong><span class="sub">${mv ? `${typeLoz([mv.Type])} ${categoryIcon(cat)} ${esc([cat, base !== null ? `${base} dmg` : '', mv.PP ? `PP ${p.ppUsed?.[m] ? `${Math.max(0, (parseInt(mv.PP, 10) || 0) - p.ppUsed[m])}/` : ''}${mv.PP}` : ''].filter(Boolean).join(' · '))}` : 'Not in the moves list'}</span></button>`; }).join('')}</div>` : '<p class="small muted">No moves yet: open the sheet to add them.</p>'}
+        const self = !atk && /^self$/i.test(mv?.['Target Type'] || '');
+        return `<button class="key ${atk ? 'roll-btn' : self ? 'use-move' : 'open-pk'}" ${atk ? `data-roll="${atk}! + ${rank}" data-why="${esc(name)}: ${esc(m)}"` : self ? `data-why="${esc(name)}: ${esc(m)}"` : `data-id="${esc(p.id)}"`} title="${esc(mv?.['Desc. / Effects'] || m)}"><strong>${esc(m)}</strong><span class="sub">${mv ? `${typeLoz([mv.Type])} ${categoryIcon(cat)} ${esc([cat, base !== null ? `${base} dmg` : '', mv.PP ? `PP ${p.ppUsed?.[m] ? `${Math.max(0, (parseInt(mv.PP, 10) || 0) - p.ppUsed[m])}/` : ''}${mv.PP}` : ''].filter(Boolean).join(' · '))}` : 'Not in the moves list'}</span></button>`; }).join('')}</div>` : '<p class="small muted">No moves yet: open the sheet to add them.</p>'}
       <div class="two-tiles pk-lower">
         <div class="tile"><div class="lbl">Skills · +1 when relevant</div>
           <div class="pk-skills">${p.speciesSkill ? `<span class="chip-i" title="Species skill"><strong>${esc(p.speciesSkill)}</strong></span>` : ''}${p.randomSkill ? `<span class="chip-i" title="Random skill"><strong>${esc(p.randomSkill)}</strong></span>` : ''}${!p.speciesSkill && !p.randomSkill ? '<span class="muted">None set</span>' : ''}</div></div>
@@ -566,7 +568,7 @@ export function mount(root, ctx, param) {
   function newPokemonForm(t) {
     const team = pokemonOf(t.id).filter(p => p.place !== 'box');
     const m = modal('Add a Pokemon', `<form class="form new-pk">
-      <label>Species <input name="species" list="dl-species" required autocomplete="off" maxlength="60"></label>
+      <label>Species <input name="species" list="dl-species" placeholder="Type a species…" required autocomplete="off" maxlength="60"></label>
       <p class="slot-msg small"></p>
       <div class="two"><label>Nickname <input name="nickname" maxlength="40"></label>
         <label>Rank ${'<input name="rank" type="number" min="1" max="10" value="1" inputmode="numeric">'}</label></div>
@@ -702,7 +704,7 @@ export function mount(root, ctx, param) {
     return `<div data-rec="pokemon:${esc(p.id)}">
     <section class="card">
       <div class="two">
-        <label>Species ${txt('species', p.species, edit, 'list="dl-species" maxlength="60" data-species="1"')}</label>
+        <label>Species ${txt('species', p.species, edit, `list="dl-species" maxlength="60" data-species="1" ${edit ? 'placeholder="Type a species…"' : ''}`)}</label>
         <label>Nickname ${txt('nickname', p.nickname, edit, 'maxlength="40"')}</label>
       </div>
       <p class="small">${typeLoz(p.types || [])}
@@ -839,7 +841,9 @@ export function mount(root, ctx, param) {
     const teraNow = tera() && p.teraUsed && p.teraType;
     const stab = types.includes(mv.Type) || (teraNow && p.teraType === mv.Type);
     const both = teraNow && types.includes(mv.Type) && p.teraType === mv.Type;
-    return base + (stab ? 1 : 0) + (both ? 1 : 0) + Math.floor((+p.rank || 1) / 2);
+    // held items that add damage (the Expert Belt depends on the target, so it shows only in battle)
+    const item = heldItemDamage(p, moveInfo(mv.Move, mv)).reduce((n, [, x]) => n + x, 0);
+    return base + (stab ? 1 : 0) + (both ? 1 : 0) + Math.floor((+p.rank || 1) / 2) + item;
   }
 
   function moveRow(p, i, dice, edit) {
@@ -1109,10 +1113,12 @@ export function mount(root, ctx, param) {
       const k = f.track.value, d = f.die.value, v = +t.fame?.[k] || 0, sides = +d.slice(1);
       const lo = Math.min(100, v + 1 + badges), hi = Math.min(100, v + sides + badges);
       f.querySelector('.fame-preview').innerHTML = `<span class="n">${esc(d)} + ${badges}</span><span>${esc(fameLabel(k))} Fame ${v} → ${lo === hi ? lo : `${lo} to ${hi}`}<br><span class="muted-lcd">+1 per Gym badge, up to 100</span></span>`;
-      f.setv.value = v;
     };
-    show();
-    f.addEventListener('change', show);
+    // the "set by hand" box starts at the track's value, and follows the track picked, but not
+    // its own change event: that fires as you leave the box to press Set it, and would undo what you typed
+    const fillSet = () => { f.setv.value = +t.fame?.[f.track.value] || 0; };
+    show(); fillSet();
+    f.addEventListener('change', e => { if (e.target.name === 'setv') return; show(); if (e.target.name === 'track') fillSet(); });
     m.el.querySelector('.cancel').onclick = m.close;
     m.el.querySelector('.set-fame').onclick = async () => {
       const k = f.track.value, v = Math.max(0, Math.min(100, Math.trunc(+f.setv.value || 0)));
@@ -1339,6 +1345,14 @@ export function mount(root, ctx, param) {
     } catch (e) { toast(e.message, { error: true }); }
   }
 
+  /** A move that needs no roll (Self target): show "[Name]: [Move]" on the display. */
+  function showUsed(text, rec) {
+    const shown = rec && root.querySelector(`.lcd[data-for="${CSS.escape(rec)}"]`);
+    if (rec) state.last[rec] = { n: '✓', text };
+    if (shown) { shown.hidden = false; shown.innerHTML = `<span class="n">✓</span><span>${esc(text)}</span>`; }
+    else toast(text);
+  }
+
   function bindEditing(scope) {
     scope.addEventListener('focusout', () => setTimeout(() => { if (pending) draw(); }, 0));
     scope.addEventListener('change', async e => {
@@ -1402,6 +1416,7 @@ export function mount(root, ctx, param) {
       const b = e.target.closest('button');
       if (!b) return;
       if (b.matches('.roll-btn')) { if (b.dataset.roll) rollNow(b.dataset.roll, b.dataset.why, b.closest('[data-rec]')?.dataset.rec); return; }
+      if (b.matches('.use-move')) { showUsed(b.dataset.why, b.closest('[data-rec]')?.dataset.rec); return; }
       const stepper = b.matches('.plus, .minus') && b.closest('[data-step]');
       if (stepper) {
         const r = recOf(b); if (!r) return;

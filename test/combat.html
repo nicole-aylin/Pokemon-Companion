@@ -34,10 +34,13 @@ t('the type chart: vulnerable and resistant add up, immunity wins', () => {
   eq(B.matchup('Fire', { types: ['Grass'], tera: true, teraType: 'Water' }).net, -1, 'a Tera Water Pokemon resists Fire');
   eq(B.matchup('Stellar', { types: ['Grass'], tera: true, teraType: 'Water' }).vuln, 1, 'and is weak to Stellar');
 });
-t('stages are halved, rounding up, and stay within ±12', () => {
-  eq([1, 2, 3, 4, 5, -1, -2, -3].map(B.halveStage), [1, 1, 2, 2, 3, -1, -1, -2]);
-  eq(B.addStage(11, 4), 12);
-  eq(B.addStage(0, -6), -3);
+t('🏠 stages add as written (Rules/Data is already halved) and stay within ±12', () => {
+  eq(B.addStage(0, 2), 2, 'a +2 stage adds 2');
+  eq(B.addStage(1, -3), -2);
+  eq(B.addStage(0, -6), -6, 'not halved again');
+  eq(B.addStage(11, 4), 12, 'at most +12');
+  eq(B.addStage(-10, -5), -12, 'at least −12');
+  eq(B.addStage(undefined, '1'), 1, 'a missing stage counts as 0');
 });
 t('damage: Base + STAB + half Rank, then crit, vulnerability and resistance (min 1)', () => {
   const a = mon({ rank: 5 }), d = mon({ types: ['Normal'] });
@@ -239,6 +242,30 @@ t('themed maps: water costs double without Swimming, lava needs Flying, and the 
   eq(M.distances(5, 1, lava, { x: 0, y: 0 }, { fly: true })[4], 4, 'Levitating crosses lava');
   eq(M.movementOf('Walking, Swimming'), { swim: true, climb: false, fly: false, label: 'Walking, Swimming' }, 'Walking, Swimming');
   eq(M.movementOf('Levitating').fly, true, 'Levitating flies over'); eq(M.movementOf('Walking. Swimming').swim, true, 'a full stop instead of a comma');
+});
+t('held items add damage: type boosters, gems, Life Orb, Muscle Band, Wise Glasses, Expert Belt, Thick Club, Punching Glove', () => {
+  const d = mon({ types: ['Normal'] });
+  const bite = { name: 'Bite', type: 'Dark', category: 'Physical', base: 2, target: 'Single Target', text: '' };
+  const plain = B.damage(mon(), d, bite).total;
+  eq(B.damage(mon({ heldItem: 'Black Glasses' }), d, bite).total, plain + 1, 'Black Glasses on a Dark move');
+  eq(B.damage(mon({ heldItem: 'black glasses' }), d, bite).total, plain + 1, 'any case');
+  eq(B.damage(mon({ heldItem: 'Black Glasses' }), d, tackle).total, B.damage(mon(), d, tackle).total, 'Black Glasses on a Normal move');
+  eq(B.damage(mon({ heldItem: 'Charcoal' }), d, ember).total, B.damage(mon(), d, ember).total + 1, 'Charcoal on Ember');
+  eq(B.damage(mon({ heldItem: 'Dark Gem' }), d, bite).total, plain + 2, 'Dark Gem');
+  eq(B.damage(mon({ heldItem: 'Elemental Gem (Dark)' }), d, bite).total, plain + 2, 'Elemental Gem (Dark)');
+  eq(B.damage(mon({ heldItem: 'Life Orb' }), d, bite).total, plain + 2, 'Life Orb');
+  eq(B.damage(mon({ heldItem: 'Muscle Band' }), d, bite).total, plain + 1, 'Muscle Band on a Physical move');
+  eq(B.damage(mon({ heldItem: 'Muscle Band' }), d, ember).total, B.damage(mon(), d, ember).total, 'Muscle Band on a Special move');
+  eq(B.damage(mon({ heldItem: 'Wise Glasses' }), d, ember).total, B.damage(mon(), d, ember).total + 1, 'Wise Glasses');
+  const grass = mon({ types: ['Grass'] });
+  eq(B.damage(mon({ heldItem: 'Expert Belt' }), grass, ember).total, B.damage(mon(), grass, ember).total + 1, 'Expert Belt, super effective');
+  eq(B.damage(mon({ heldItem: 'Expert Belt' }), d, ember).total, B.damage(mon(), d, ember).total, 'Expert Belt, neutral');
+  eq(B.damage(mon({ heldItem: 'Thick Club', species: 'Cubone' }), d, tackle).total, B.damage(mon(), d, tackle).total + 2, 'Thick Club on Cubone');
+  eq(B.damage(mon({ heldItem: 'Thick Club' }), d, tackle).total, B.damage(mon(), d, tackle).total, 'Thick Club on anyone else');
+  const punch = { name: 'Mach Punch', type: 'Fighting', category: 'Physical', base: 2, target: 'Single Target', text: '' };
+  eq(B.damage(mon({ heldItem: 'Punching Glove' }), d, punch).total, B.damage(mon(), d, punch).total + 1, 'Punching Glove');
+  eq(B.damage(mon({ heldItem: 'Black Glasses' }), mon({ types: ['Fairy'] }), bite).steps.some(([l]) => /Black Glasses/.test(l)), true, 'the step is listed');
+  eq(B.damage(mon({ heldItem: 'Life Orb' }), d, { ...tackle, category: 'Status', base: 0 }).total, 0, 'no damage from a status move');
 });
 document.getElementById('sum').textContent = `${pass} passed, ${fail} failed`;
 </script></body></html>

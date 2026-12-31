@@ -528,6 +528,40 @@ export function hitResult(att, def, m) {
  * then vulnerability (+1 each) and resistance (−1 each, to a minimum of 1). Immunity is no damage.
  * Returns { total, steps: [[label, n]], immune, note }.
  */
+// ------------------------------------------------------------------ held items that add damage (Data/Items-*.md)
+/** Type-boosting held items: a move of this type done by the holder deals +1 damage. */
+export const TYPE_BOOST_ITEMS = {
+  'Black Belt': 'Fighting', 'Black Glasses': 'Dark', 'Charcoal': 'Fire', 'Dragon Fang': 'Dragon', 'Hard Stone': 'Rock',
+  'Magnet': 'Electric', 'Metal Coat': 'Steel', 'Miracle Seed': 'Grass', 'Mystic Water': 'Water', 'NeverMeltIce': 'Ice',
+  'Poison Barb': 'Poison', 'Sharp Beak': 'Flying', 'Silk Scarf': 'Normal', 'Silver Powder': 'Bug', 'Soft Sand': 'Ground',
+  'Spell Tag': 'Ghost', 'Twisted Spoon': 'Psychic',
+};
+/** The Punching Glove's list of punching moves. */
+export const PUNCHING_MOVES = ['Bullet Punch', 'Comet Punch', 'Dizzy Punch', 'Double Iron Bash', 'Drain Punch', 'Dynamic Punch', 'Fire Punch',
+  'Focus Punch', 'Hammer Arm', 'Ice Hammer', 'Ice Punch', 'Mach Punch', 'Mega Punch', 'Meteor Mash', 'Plasma Fists', 'Power-Up Punch',
+  'Shadow Punch', 'Sky Uppercut', 'Surging Strikes', 'Thunder Punch', 'Wicked Blow'];
+const norm = s => String(s || '').toLowerCase().replace(/[^a-z]/g, '');
+/**
+ * The damage a held item adds to a damaging move: [[label, n], …]. `superEffective` is for the Expert Belt
+ * (pass null to leave it out, as when the target isn't known). `holder` needs heldItem and species.
+ */
+export function heldItemDamage(holder, m, superEffective = null) {
+  const item = String(holder?.heldItem || '').trim();
+  if (!item || m.category === 'Status' || !(m.base > 0)) return [];
+  const n = norm(item), lbl = x => `${item}${x ? ` (${x})` : ''}`;
+  const boost = Object.entries(TYPE_BOOST_ITEMS).find(([k]) => norm(k) === n);
+  if (boost) return boost[1] === m.type ? [[lbl(`${m.type} move`), 1]] : [];
+  const gem = /^(\w+)\s*gem$/i.exec(item) || /gem\s*\((\w+)\)$/i.exec(item);   // "Fire Gem" or "Elemental Gem (Fire)"
+  if (gem) return norm(gem[1]) === norm(m.type) ? [[lbl('used up on a hit'), 2]] : [];
+  if (n === 'lifeorb') return [[lbl('1 damage to the holder each Round'), 2]];
+  if (n === 'muscleband') return m.category === 'Physical' ? [[lbl('Physical move'), 1]] : [];
+  if (n === 'wiseglasses') return m.category === 'Special' ? [[lbl('Special move'), 1]] : [];
+  if (n === 'thickclub') return m.category === 'Physical' && /^(cubone|marowak)/i.test(holder.species || '') ? [[lbl('Physical move'), 2]] : [];
+  if (n === 'punchingglove') return PUNCHING_MOVES.some(x => norm(x) === norm(m.name)) ? [[lbl('punching move'), 1]] : [];
+  if (n === 'expertbelt') return superEffective ? [[lbl('super effective'), 1]] : [];
+  return [];
+}
+
 export function damage(a, t, m, battle = {}, { crit = false } = {}) {
   if (m.category === 'Status' || !(m.base > 0)) return { total: 0, steps: [], immune: false, note: 'No damage: a status move' };
   const steps = [['Base Damage', m.base]];
@@ -547,6 +581,7 @@ export function damage(a, t, m, battle = {}, { crit = false } = {}) {
   if (m.category === 'Physical' && (a.status || []).includes('Burned')) steps.push(['Burned', -1]);
   const mu = matchup(m.type, t);
   if (mu.immune) return { total: 0, steps, immune: true, note: `${defTypes(t).join('/')} is immune to ${m.type}` };
+  steps.push(...heldItemDamage(a, m, mu.net > 0));
   if (mu.vuln) steps.push([`Vulnerable${mu.vuln > 1 ? ` ×${mu.vuln}` : ''}`, mu.vuln]);
   if (mu.resist) steps.push([`Resistant${mu.resist > 1 ? ` ×${mu.resist}` : ''}`, -mu.resist]);
   if (w === 'Strong Winds' && defTypes(t).includes('Flying') && CHART[m.type]?.Flying === 2) steps.push(['Strong Winds', -1]);

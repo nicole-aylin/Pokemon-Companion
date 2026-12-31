@@ -14,6 +14,15 @@
 // Collections named private_<email> belong to one player (private notes); the owner can read them
 // too. Changes to one are recorded in that same collection, as entries marked `_h`, so a private
 // note never shows up in the shared history either.
+//
+// Loading (reads): each document loaded from Firestore is a read, and Spark allows 50,000 a day.
+// So a collection is loaded only once something needs it: open(colls) loads the ones the whole app
+// uses, and need(colls) the ones a screen uses (app.js asks before showing it). Once loaded, a
+// collection stays watched until the campaign closes, so moving between screens costs nothing.
+// Reading a collection nobody asked for (all() or get()) starts loading it and tells the
+// onLate() listeners when it arrives, so the screen can be drawn again with it. Writing to one
+// that hasn't arrived is refused (NotLoadedError), since the change may have been made from
+// what looked like an empty collection and would overwrite what's saved.
 import { newId } from './backend.js';
 
 // Shared with every member of the campaign
@@ -73,6 +82,14 @@ export const latestLimit = coll => LATEST[coll] || (isWhisperColl(coll) ? WHISPE
 let lastAt = 0;
 const stamp = () => (lastAt = Math.max(Date.now(), lastAt + 1));
 
+/** A write to a collection that hasn't loaded yet: nothing was saved. */
+export class NotLoadedError extends Error {
+  constructor(coll) {
+    super('That part of the campaign is still loading, so nothing was saved. Try again in a moment.');
+    this.name = 'NotLoadedError'; this.coll = coll;
+  }
+}
+
 const clone = v => (v === undefined || v === null ? v ?? null : JSON.parse(JSON.stringify(v)));
 const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
@@ -85,7 +102,10 @@ export class Campaign {
     this.listeners = new Set();
     this.unsubs = [];
     this.pendingHistory = new Map(); // `${coll}/${docId}` -> { entry, timer }
-    this.loaded = new Set();
+    this.loaded = new Set();     // collections that have arrived at least once
+    this.watching = new Set();   // collections with a listener
+    this.late = new Set();       // onLate() listeners
+    this.lateColls = new Set();  // collections read before anything asked for them
     this.complete = new Set();   // capped collections whose older documents have all been fetched
   }
 
@@ -114,27 +134,75 @@ export class Campaign {
     return cal?.current || this.record.config?.calendar?.current || this.record.config?.calendar?.start || '';
   }
 
-  open() {
-    for (const c of this.readable) {
+  /**
+   * Starts watching `colls` (default: every collection this person can read). Returns this
+   * campaign, so `new Campaign(...).open()` still works.
+   */
+  open(colls = this.readable) {
+    this._flushOnLeave ||= () => this.flushHistory();
+    window.addEventListener('pagehide', this._flushOnLeave);
+    this.watch(colls);
+    return this;
+  }
+
+  /** Starts listeners for the readable collections among `colls` that have none yet. */
+  watch(colls) {
+    const can = new Set(this.readable);
+    for (const c of colls) {
+      if (!can.has(c) || this.watching.has(c)) continue;
+      this.watching.add(c);
       if (latestLimit(c)) {
         // the newest n, plus any older ones already fetched with loadOlder()
         this.unsubs.push(this.backend.watchLatest(this.id, c, latestLimit(c), map => {
           const old = this.data.get(c);
           const floor = Math.min(...[...map.values()].map(v => v?.updated || v?.at || Infinity));
           for (const [id, v] of old) if (!map.has(id) && (v?.updated || v?.at || 0) < floor) map.set(id, v);
-          this.keepPending(c, map);
-          this.data.set(c, map); this.loaded.add(c); this.emit(c);
+          this.arrived(c, map);
         }));
         continue;
       }
-      this.unsubs.push(this.backend.watch(this.id, c, map => {
-        this.keepPending(c, map);
-        this.data.set(c, map); this.loaded.add(c); this.emit(c);
-      }));
+      this.unsubs.push(this.backend.watch(this.id, c, map => this.arrived(c, map)));
     }
-    this._flushOnLeave = () => this.flushHistory();
-    window.addEventListener('pagehide', this._flushOnLeave);
-    return this;
+  }
+
+  arrived(c, map) {
+    const first = !this.loaded.has(c);
+    this.keepPending(c, map);
+    this.data.set(c, map); this.loaded.add(c); this.emit(c);
+    if (first && this.lateColls.has(c)) this.late.forEach(cb => cb(c));
+  }
+
+  /** Loads `colls` (the readable ones) if they aren't already. Resolves (with this) once all have arrived. */
+  need(colls) {
+    const can = new Set(this.readable);
+    const want = [...new Set(colls)].filter(c => can.has(c));
+    this.watch(want);
+    return new Promise(resolve => {
+      const check = () => { if (want.every(c => this.loaded.has(c))) { off(); resolve(this); } };
+      const off = this.onChange(check);
+      check();
+    });
+  }
+
+  /** Whether `coll` has arrived (one this person can't read counts as arrived: it's empty to them). */
+  isLoaded(coll) { return this.loaded.has(coll) || !this.readable.includes(coll); }
+
+  /** cb(coll) when a collection that was read before anything asked for it arrives. Returns an off function. */
+  onLate(cb) { this.late.add(cb); return () => this.late.delete(cb); }
+
+  /** A read of a collection that isn't being watched: start loading it. */
+  touch(coll) {
+    if (this.watching.has(coll) || !this.readable.includes(coll)) return;
+    this.lateColls.add(coll);
+    console.warn(`store: ${coll} was read before it was asked for; loading it now`);
+    this.watch([coll]);
+  }
+
+  /** Throws NotLoadedError (and starts loading it) if `coll` hasn't arrived. */
+  mustBeLoaded(coll) {
+    if (this.isLoaded(coll)) return;
+    this.touch(coll);
+    throw new NotLoadedError(coll);
   }
 
   /** History entries still in their merge window aren't saved yet: keeps them on screen. */
@@ -142,31 +210,27 @@ export class Campaign {
     for (const p of this.pendingHistory.values()) if (historyCollFor(p.entry.coll) === c) map.set(p.entry.id, p.entry);
   }
 
-  /** Resolves (with this campaign) once every collection has arrived at least once. */
-  whenLoaded() {
-    return new Promise(resolve => {
-      const check = () => { if (this.readable.every(c => this.loaded.has(c))) { off(); resolve(this); } };
-      const off = this.onChange(check);
-      check();
-    });
-  }
+  /** Loads every collection this person can read; resolves (with this campaign) once all have arrived. */
+  whenLoaded() { return this.need(this.readable); }
 
   close() {
     this.flushHistory();
     this.unsubs.forEach(u => u && u());
     this.unsubs = [];
+    this.watching.clear();
     window.removeEventListener('pagehide', this._flushOnLeave);
   }
 
   onChange(cb) { this.listeners.add(cb); return () => this.listeners.delete(cb); }
   emit(coll) { this.listeners.forEach(cb => cb(coll)); }
 
-  all(coll) { return [...(this.data.get(coll) || new Map()).values()]; }
-  get(coll, id) { return clone(this.data.get(coll)?.get(id)); }
+  all(coll) { this.touch(coll); return [...(this.data.get(coll) || new Map()).values()]; }
+  get(coll, id) { this.touch(coll); return clone(this.data.get(coll)?.get(id)); }
 
   // ------------------------------------------------------------ writes with history
   /** Saves a document. `{ history: false }` skips the history entry, for housekeeping nobody would undo. */
   async put(coll, obj, label = '', { history = true } = {}) {
+    this.mustBeLoaded(coll);
     if (!obj.id) obj.id = newId();
     const before = this.get(coll, obj.id) ?? null;
     const after = clone({ ...obj, updated: Date.now() });
@@ -178,6 +242,7 @@ export class Campaign {
   }
 
   async del(coll, id, label = '') {
+    this.mustBeLoaded(coll);
     const before = this.get(coll, id);
     if (before === null || before === undefined) return;
     this.data.get(coll)?.delete(id);
@@ -222,6 +287,7 @@ export class Campaign {
    * lot instead of one each. A bulk entry can't be undone from the history screen.
    */
   async putMany(coll, docs, label) {
+    this.mustBeLoaded(coll);
     const list = docs.map(d => clone({ ...d, id: d.id || newId(), updated: Date.now() }));
     for (const d of list) this.data.get(coll)?.set(d.id, d);
     this.emit(coll);
@@ -239,6 +305,7 @@ export class Campaign {
 
   /** Deletes many documents at once, with one history entry for the lot (or none, without a label). */
   async delMany(coll, ids, label) {
+    this.mustBeLoaded(coll);
     for (const id of ids) this.data.get(coll)?.delete(id);
     this.emit(coll);
     for (const id of ids) await this.backend.remove(this.id, coll, id);
@@ -269,14 +336,15 @@ export class Campaign {
   /**
    * Owner only: deletes documents saved before `before` (ms), for everyone, fetching them in
    * pages so ones never loaded go too. `pick(doc)` says which go (default: all). Resolves with
-   * how many went.
+   * how many went. `after` (ms): only documents saved at or after it are fetched, so a scan
+   * that ran before needn't read again what it already kept (each document fetched is a read).
    */
-  async removeOlder(coll, before, pick = () => true, onProgress) {
+  async removeOlder(coll, before, pick = () => true, onProgress, { after = 0 } = {}) {
     if (!this.isOwner) throw new Error('Only the campaign owner can delete these.');
     let gone = 0;
     const when = v => v?.updated || v?.at || 0;
     for (let at = before; ;) {
-      const page = await this.backend.fetchOlder(this.id, coll, at, 400);
+      const page = await this.backend.fetchOlder(this.id, coll, at, 400, after);
       if (!page.size) break;
       const ids = [...page].filter(([, v]) => pick(v)).map(([id]) => id);
       if (ids.length) await this.backend.removeMany(this.id, coll, ids);
@@ -366,6 +434,7 @@ export class Campaign {
    */
   async undo(entry, { force = false } = {}) {
     if (!this.canUndo(entry)) throw new Error('Only the campaign owner can undo this change.');
+    this.mustBeLoaded(entry.coll);
     const current = this.get(entry.coll, entry.docId) ?? null;
     if (same(stripMeta(current), stripMeta(entry.before))) return 'nothing';
     if (!force &&!same(stripMeta(current), stripMeta(entry.after))) return 'conflict';

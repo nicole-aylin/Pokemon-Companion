@@ -21,6 +21,7 @@ h1 { font-size: 1.35rem; margin: 0 0 .75rem; }
 h2 { font-size: 1.1rem; margin: 0 0 .5rem; }
 p { line-height: 1.45; }
 .muted { color: var(--muted); }
+input::placeholder, textarea::placeholder { color: var(--muted); opacity: .75; }
 .small { font-size: .85rem; }
 .neg { color: var(--danger); }
 .note { background: var(--accent-soft); border-radius: var(--radius); padding: .6rem .8rem; font-size: .9rem; }
@@ -248,6 +249,7 @@ label.file-pick { display: block; margin-top: .6rem; font-weight: 500; }
 .tab-body .row input:not([type=checkbox]), .tab-body .row select, .sheet-body .row select { width: auto; }
 input.pts { width: 4.5rem !important; }
 input:disabled, select:disabled, textarea:disabled { opacity: .85; background: transparent; }
+.attack-form select[name="tgt"]:disabled { opacity: .5; color: var(--muted); cursor: not-allowed; }
 .stat-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr)); gap: .4rem .8rem; }
 .stat-grid .row { gap: .3rem; flex-wrap: nowrap; }
 .stat-grid select { flex: 1; }
@@ -2289,3 +2291,11 @@ button.primary.ch-go:hover { background: var(--dex-deep); }
 /* Rumors: hearing a rumor (GM) | the rumors heard */
 @media (min-width: 1000px) { .rumor-dash:not(.solo) { grid-template-columns: minmax(300px, .8fr) minmax(0, 1.2fr); } }
 .rumor-dash { align-items: start; min-height: 0 !important; }
+
+/* a town's reference image (views/region-view.js), under the GM-only notes */
+.ref-img-block { margin-top: 12px; }
+.ref-img { margin: 0 0 8px; }
+.ref-img-open { display: block; padding: 0; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; background: var(--card); cursor: zoom-in; max-width: 100%; }
+.ref-img img { display: block; max-width: 100%; max-height: 360px; height: auto; object-fit: contain; }
+.ref-img.big img { max-height: 80vh; margin: 0 auto; }
+.ref-img-pick { cursor: pointer; }

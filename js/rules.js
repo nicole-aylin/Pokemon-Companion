@@ -37,7 +37,7 @@ const cache = new Map(); // campaign id -> { stamp, data }
 /** The campaign's rules as { built, entries }. Throws NoRulesError if none are loaded. */
 export async function load(camp) {
   if (!camp) throw new NoRulesError();
-  await camp.whenLoaded();
+  await (camp.need ? camp.need(['rules']) : camp.whenLoaded?.());
   const manifest = rulesInfo(camp);
   if (!manifest) throw new NoRulesError();
   const parts = camp.all('rules').filter(p => p.id !== 'manifest');

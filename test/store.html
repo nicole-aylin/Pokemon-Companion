@@ -428,5 +428,79 @@ await t('describing an entry', () => {
   eq(St.describe({ coll: 'pokemon', before: {}, after: {} }), 'Changed pokemon');
 });
 
+// ------------------------------------------------------------ loading only what's needed (reads)
+/** A backend whose listeners answer only when told to (arrive), and that counts them. */
+function slowBackend(email) {
+  const b = fakeBackend(email);
+  b.started = [];
+  b.pending = new Map();
+  b.watch = (cid, coll, cb) => { b.started.push(coll); b.pending.set(coll, cb); return () => {}; };
+  b.watchLatest = (cid, coll, n, cb) => b.watch(cid, coll, cb);
+  b.arrive = (coll, docs = []) => b.pending.get(coll)(new Map(docs.map(d => [d.id, d])));
+  return b;
+}
+const lazyCampaign = (b, colls) => {
+  const c = new St.Campaign(b, { id: 'c1', ownerEmail: OWNER, members: [PLAYER], config: {} });
+  c.open(colls); open.push(c); return c;
+};
+
+await t('open(colls) watches only those; need() adds more once, and resolves when they arrive', async () => {
+  const b = slowBackend(OWNER), c = lazyCampaign(b, ['meta']);
+  eq(b.started, ['meta']);
+  let done = false;
+  const p = c.need(['pokemon', 'trainers', 'meta']).then(() => { done = true; });
+  c.need(['pokemon']);
+  eq(b.started, ['meta', 'pokemon', 'trainers'], 'each collection is watched once');
+  b.arrive('meta'); b.arrive('pokemon');
+  await Promise.resolve();
+  eq(done, false, 'trainers is still loading');
+  b.arrive('trainers', [{ id: 't1', name: 'Ash' }]);
+  await p;
+  eq([done, c.get('trainers', 't1').name, c.isLoaded('trainers'), c.isLoaded('notes')], [true, 'Ash', true, false]);
+});
+
+await t('a player never loads the GM collections, even when asked', async () => {
+  const b = slowBackend(PLAYER), c = lazyCampaign(b, []);
+  c.need(['gm_notes', 'notes']);
+  eq(b.started, ['notes']);
+  eq(c.isLoaded('gm_notes'), true, "one they can't read counts as loaded (it's empty to them)");
+});
+
+await t('reading a collection nobody asked for loads it, and onLate tells when it arrives', async () => {
+  const b = slowBackend(OWNER), c = lazyCampaign(b, []);
+  const late = [];
+  c.onLate(coll => late.push(coll));
+  eq(c.all('notes'), []);
+  eq(b.started, ['notes']);
+  b.arrive('notes', [{ id: 'n1' }]);
+  eq([late, c.all('notes').length], [['notes'], 1]);
+  c.need(['pokemon']); b.arrive('pokemon');
+  eq(late, ['notes'], 'one that was asked for first is not late');
+});
+
+await t('writing to a collection that has not arrived is refused, and saves nothing', async () => {
+  const b = slowBackend(OWNER), c = lazyCampaign(b, []);
+  let err = null;
+  try { await c.put('pokemon', { id: 'p1', nickname: 'Pip' }, 'x'); } catch (e) { err = e; }
+  eq([err?.name, b.sets.length, b.started], ['NotLoadedError', 0, ['pokemon']]);
+  for (const f of [() => c.del('pokemon', 'p1'), () => c.putMany('pokemon', [{ id: 'p2' }]), () => c.delMany('pokemon', ['p1'])]) {
+    err = null; try { await f(); } catch (e) { err = e; } eq(err?.name, 'NotLoadedError');
+  }
+  b.arrive('pokemon');
+  await c.put('pokemon', { id: 'p1', nickname: 'Pip' }, 'x');
+  eq(b.sets.filter(s => s[0] === 'pokemon').length, 1, 'once it has arrived the write goes ahead');
+  // rolls and chat only add, so they never need to load first
+  await c.addRoll({ text: '1d20' });
+  eq(b.sets.some(s => s[0] === 'rolls'), true);
+});
+
+await t('whenLoaded() loads everything this person can read', async () => {
+  const b = slowBackend(PLAYER), c = lazyCampaign(b, ['meta']);
+  const p = c.whenLoaded();
+  eq(new Set(b.started).size, c.readable.length);
+  for (const coll of c.readable) b.arrive(coll);
+  eq((await p) === c, true);
+});
+
 document.getElementById('sum').textContent = `${pass} passed, ${fail} failed`;
 </script></body></html>

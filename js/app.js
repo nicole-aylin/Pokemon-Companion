@@ -39,39 +39,58 @@ import { tidy } from './housekeeping.js';
 // belongs to one of them (navAs). A tab with `sections` shows them as tabs along the top of each of
 // its screens. Dice, Oracle and Rules aren't tabs: header buttons open them over the current screen.
 const VIEWS = {
-  team: { label: 'Team', icon: '☺', mod: teamView, needsCampaign: true },
-  battles: { label: 'Battle', icon: '⚔', mod: battleView, needsCampaign: true, sections: ['encounters', 'battles', 'contests'], tabLabel: 'Battles' },
-  calendar: { label: 'Calendar', icon: '▦', mod: calendarView, needsCampaign: true, sections: ['calendar', 'travel', 'notes'], tabLabel: 'Calendar' },
-  region: { label: 'World', icon: '⌖', mod: regionView, needsCampaign: true, sections: ['region', 'map', 'story', 'marts'], tabLabel: 'Region' },
-  campaigns: { label: 'Campaigns', icon: '◫', mod: campaignsView, needsCampaign: false, sections: ['campaigns', 'history'] },
+  team: { label: 'Team', icon: '☺', mod: teamView, needsCampaign: true, needs: ['breeding', 'eggs', 'ledger', 'locations', 'notes', 'pokemon', 'rules', 'seen', 'trainers'] },
+  battles: { label: 'Battle', icon: '⚔', mod: battleView, needsCampaign: true, sections: ['encounters', 'battles', 'contests'], tabLabel: 'Battles', needs: ['battles', 'biomes', 'encounters', 'gm_npcs', 'ledger', 'npcs', 'pokemon', 'trainers'] },
+  calendar: { label: 'Calendar', icon: '▦', mod: calendarView, needsCampaign: true, sections: ['calendar', 'travel', 'notes'], tabLabel: 'Calendar', needs: ['activities', 'biomes', 'days', 'eggs', 'journeys', 'ledger', 'notes', 'pokemon', 'rolls', 'trainers'] },
+  region: { label: 'World', icon: '⌖', mod: regionView, needsCampaign: true, sections: ['region', 'map', 'story', 'marts'], tabLabel: 'Region', needs: ['biomes', 'gm_lists', 'gm_locations', 'gm_notes', 'gm_npcs', 'locations', 'notes', 'npcs', 'regions', 'rules', 'swarms'] },
+  campaigns: { label: 'Campaigns', icon: '◫', mod: campaignsView, needsCampaign: false, sections: ['campaigns', 'history'], needs: ['trainers'] },
   // reached from those
-  encounters: { label: 'Wild', mod: encountersView, needsCampaign: true, hidden: true, navAs: 'battles' },
-  contests: { label: 'Contests', mod: contestsView, needsCampaign: true, hidden: true, navAs: 'battles' },
+  encounters: { label: 'Wild', mod: encountersView, needsCampaign: true, hidden: true, navAs: 'battles', needs: ['biomes', 'encounters', 'gm_locations', 'ledger', 'locations', 'pokemon', 'rules', 'swarms', 'trainers'] },
+  contests: { label: 'Contests', mod: contestsView, needsCampaign: true, hidden: true, navAs: 'battles', needs: ['contests', 'locations', 'npcs', 'pokemon', 'trainers'] },
   // only where there's a map to see: a campaign that has one, or (owner only, to load it) a Tasmere
   // campaign, the one region with a map file
-  map: { label: 'Map', mod: mapView, needsCampaign: true, hidden: true, navAs: 'region', when: c => !!c.get('meta', 'map') || (c.isOwner && mapView.hasMapFile(c)) },
-  story: { label: 'Story', mod: storyView, needsCampaign: true, hidden: true, navAs: 'region' },
-  marts: { label: 'Shopping', mod: martsView, needsCampaign: true, hidden: true, navAs: 'region' },
-  rumors: { label: 'Rumors', mod: rumorsView, needsCampaign: true, hidden: true, navAs: 'region', section: 'story' },
-  npcgen: { label: 'Random NPC', mod: npcgenView, needsCampaign: true, hidden: true, navAs: 'region', section: 'story' },
-  history: { label: 'History', mod: historyView, needsCampaign: true, hidden: true, navAs: 'campaigns' },
-  setup: { label: 'New campaign', mod: setupView, needsCampaign: false, hidden: true, navAs: 'campaigns', section: 'campaigns' },
-  bag: { label: 'Bag', mod: { mount: (root, ctx) => teamView.mount(root, ctx, '@bag') }, needsCampaign: true, hidden: true, navAs: 'team' },
-  breeding: { label: 'Breeding', mod: { mount: (root, ctx, param) => teamView.mount(root, ctx, `@breeding/${param || ''}`) }, needsCampaign: true, hidden: true, navAs: 'team' },
-  notes: { label: 'Notes', mod: notesView, needsCampaign: true, hidden: true, navAs: 'calendar' },
-  travel: { label: 'Travel', mod: travelView, needsCampaign: true, hidden: true, navAs: 'calendar' },
-  trades: { label: 'Trades', mod: tradesView, needsCampaign: true, hidden: true, navAs: 'region', section: 'region' },
+  map: { label: 'Map', mod: mapView, needsCampaign: true, hidden: true, navAs: 'region', when: c => !!c.get('meta', 'map') || (c.isOwner && mapView.hasMapFile(c)), needs: ['gm_locations', 'gm_notes', 'journeys', 'locations', 'regions'] },
+  story: { label: 'Story', mod: storyView, needsCampaign: true, hidden: true, navAs: 'region', needs: ['countdowns', 'gm_countdowns', 'gm_locations', 'gm_notes', 'gm_npcs', 'gm_threads', 'locations', 'notes', 'npcs', 'pokemon', 'rumors', 'threads', 'trainers'] },
+  marts: { label: 'Shopping', mod: martsView, needsCampaign: true, hidden: true, navAs: 'region', needs: ['biomes', 'breeding', 'gm_locations', 'gm_stock', 'journeys', 'ledger', 'locations', 'marts', 'rules', 'stock', 'trainers'] },
+  rumors: { label: 'Rumors', mod: rumorsView, needsCampaign: true, hidden: true, navAs: 'region', section: 'story', needs: ['biomes', 'gm_locations', 'gm_notes', 'gm_npcs', 'gm_rumors', 'locations', 'npcs', 'pokemon', 'rumors', 'swarms', 'threads'] },
+  npcgen: { label: 'Random NPC', mod: npcgenView, needsCampaign: true, hidden: true, navAs: 'region', section: 'story', needs: ['gm_locations', 'gm_npcs', 'locations', 'npcs', 'pokemon', 'rules', 'rumors', 'threads', 'trainers'] },
+  history: { label: 'History', mod: historyView, needsCampaign: true, hidden: true, navAs: 'campaigns', needs: ['gm_history', 'history', 'pokemon'] },
+  setup: { label: 'New campaign', mod: setupView, needsCampaign: false, hidden: true, navAs: 'campaigns', section: 'campaigns', needs: ['biomes', 'marts', 'rules'] },
+  bag: { label: 'Bag', mod: { mount: (root, ctx) => teamView.mount(root, ctx, '@bag') }, needsCampaign: true, hidden: true, navAs: 'team', needs: ['breeding', 'eggs', 'ledger', 'locations', 'notes', 'pokemon', 'rules', 'seen', 'trainers'] },
+  breeding: { label: 'Breeding', mod: { mount: (root, ctx, param) => teamView.mount(root, ctx, `@breeding/${param || ''}`) }, needsCampaign: true, hidden: true, navAs: 'team', needs: ['activities', 'breeding', 'days', 'eggs', 'ledger', 'notes', 'pokemon', 'rules', 'trainers'] },
+  notes: { label: 'Notes', mod: notesView, needsCampaign: true, hidden: true, navAs: 'calendar', needs: ['gm_locations', 'gm_npcs', 'locations', 'notes', 'npcs', 'pokemon', 'trainers'] },
+  travel: { label: 'Travel', mod: travelView, needsCampaign: true, hidden: true, navAs: 'calendar', needs: ['activities', 'biomes', 'days', 'gm_locations', 'journeys', 'locations', 'stock', 'trainers'] },
+  trades: { label: 'Trades', mod: tradesView, needsCampaign: true, hidden: true, navAs: 'region', section: 'region', needs: ['ledger', 'pokemon', 'trainers'] },
 };
 // The pop-ups the header opens over the current screen. Their old addresses (#dice, #oracle,
 // #lookup/<search>) open them too. A pop-up that `keep`s stays open when the screen changes (the chat
 // is a side panel on wide screens).
 const POPUPS = {
-  chat: { label: 'Chat', icon: '✉', mod: chatView, needsCampaign: true, keep: true, about: 'Chat: talk in and out of character' },
-  dice: { label: 'Dice', icon: '⚄', mod: diceView, needsCampaign: true, about: 'Dice: roll, and the roll log' },
-  oracle: { label: 'Oracle', icon: '◎', mod: oracleView, needsCampaign: true, about: 'Oracle: the 1d20 oracle' },
-  lookup: { label: 'Rules', icon: '❖', mod: lookupView, needsCampaign: false, about: 'Rules: look up the rules and data' },
+  chat: { label: 'Chat', icon: '✉', mod: chatView, needsCampaign: true, keep: true, about: 'Chat: talk in and out of character', needs: ['gm_locations', 'gm_npcs', 'handouts', 'locations', 'npcs', 'pokemon', 'reactions', 'rolls', 'rules', 'seen', 'trainers'] },
+  dice: { label: 'Dice', icon: '⚄', mod: diceView, needsCampaign: true, about: 'Dice: roll, and the roll log', needs: ['pokemon', 'rolls', 'trainers'] },
+  oracle: { label: 'Oracle', icon: '◎', mod: oracleView, needsCampaign: true, about: 'Oracle: the 1d20 oracle', needs: ['locations', 'notes', 'npcs', 'pokemon', 'rolls', 'threads', 'trainers'] },
+  lookup: { label: 'Rules', icon: '❖', mod: lookupView, needsCampaign: false, about: 'Rules: look up the rules and data', needs: ['pokemon', 'rules', 'trainers'] },
 };
 const CURRENT = 'utt:current';
+
+// ---------------------------------------------------------------- what each screen loads
+// Each document loaded is a Firestore read (Spark: 50,000 a day), so a campaign loads only what
+// the open screens use (store.js need()). CORE is what the whole app uses: the header's date
+// (meta), the chat's unread count, and trades to settle. A screen lists more in NEEDS; any it
+// reads without listing are loaded when first read, the screen is drawn again, and this browser
+// remembers them for that screen (LEARNED), so next time they load before it's shown.
+// A collection named here that this person can't read (gm_ for a player) is skipped.
+const CORE = camp => ['meta', 'trades', 'chat', ...camp.privateColls, ...camp.whisperColls];
+const LEARNED = 'utt:needs';
+const learned = () => { try { return JSON.parse(localStorage.getItem(LEARNED)) || {}; } catch { return {}; } };
+function learn(name, coll) {
+  const all = learned();
+  // private_ and whispers_ are already in CORE (and are named after people): not kept
+  if (/^(private|whispers)_/.test(coll) || (all[name] || []).includes(coll)) return;
+  (all[name] ||= []).push(coll);
+  try { localStorage.setItem(LEARNED, JSON.stringify(all)); } catch { /* only costs a redraw */ }
+}
+const needsOf = (name, def) => [...(def?.needs || []), ...(learned()[name] || [])];
 
 const ctx = {
   backend: null,
@@ -123,7 +142,9 @@ function openCampaign(id, { quiet = false, view = 'team' } = {}) {
   if (!rec) return;
   closePopup();   // a pop-up belongs to the campaign it was opened in
   ctx.campaign?.close();
-  ctx.campaign = new Campaign(ctx.backend, rec).open();
+  ctx.campaign = new Campaign(ctx.backend, rec);
+  ctx.campaign.open(CORE(ctx.campaign));
+  ctx.campaign.onLate(coll => lateArrival(ctx.campaign, coll));
   ctx.campaign.onChange(coll => {
     safeUpdate(mounted, coll); safeUpdate(popup, coll);
     if (coll === 'meta') refreshSections();
@@ -131,16 +152,25 @@ function openCampaign(id, { quiet = false, view = 'team' } = {}) {
   });
   // finish my part of any accepted trade (moving my Pokemon), whichever screen is open
   const camp = ctx.campaign;
-  camp.whenLoaded().then(() => {
-    const settle = () => { if (ctx.campaign === camp) settleMine(camp).catch(e => console.error('trade', e)); };
+  camp.need(CORE(camp)).then(() => {
+    // settling moves Pokemon, items and Pokedex entries, so everything loads first; only when
+    // there's an accepted trade, which is rare
+    const settle = async () => {
+      if (ctx.campaign !== camp || !camp.all('trades').some(t => t.status === 'accepted')) return;
+      await camp.whenLoaded();
+      if (ctx.campaign === camp) settleMine(camp).catch(e => console.error('trade', e));
+    };
     settle();
     camp.onChange(coll => { if (coll === 'trades') settle(); });
     // old chat and rolls already on Discord, and finished battles, are tidied on the owner's device
     if (camp.isOwner) setTimeout(() => { if (ctx.campaign === camp) tidy(camp).catch(e => console.error('housekeeping', e)); }, 4000);
-    // wild Pokemon lists are the GM's: move any still on players' records into gm_lists
+    // wild Pokemon lists are the GM's: move any still on players' records into gm_lists. It runs
+    // once the World screen (or anything else) has loaded the places, biomes and lists.
     if (camp.isOwner) {
+      const LISTS = ['history', 'gm_history', 'gm_lists', 'biomes', 'locations', 'gm_locations'];
       let busy = false, again = false, t;
       const secure = async () => {
+        if (ctx.campaign !== camp || !LISTS.every(c => camp.isLoaded(c))) return;
         if (busy) { again = true; return; }
         busy = true;
         try {
@@ -152,7 +182,7 @@ function openCampaign(id, { quiet = false, view = 'team' } = {}) {
       };
       secure();
       // an undo or a copied setup can put a full list back on a shared record
-      camp.onChange(coll => { if (['biomes', 'locations', 'gm_locations', 'history'].includes(coll)) { clearTimeout(t); t = setTimeout(secure, 400); } });
+      camp.onChange(coll => { if (LISTS.includes(coll)) { clearTimeout(t); t = setTimeout(secure, 400); } });
     }
   });
   localStorage.setItem(CURRENT, id);
@@ -213,9 +243,45 @@ function route() {
   root.className = 'view-root';
   holder.replaceChildren(...sectionTabs(name), root);
   holder.dataset.view = name;
-  mounted = { name, param, root, view: safeMount(VIEWS[name].mod, root, param) };
+  mounted = { name, param, root, view: {} };
   renderNav(name);
   window.scrollTo(0, 0);
+  whenReady(name, VIEWS[name], root, () => { if (mounted?.root === root) mounted.view = safeMount(VIEWS[name].mod, root, param); });
+}
+
+/** Mounts once the screen's collections have arrived (at once if they already have). */
+function whenReady(name, def, root, mountFn) {
+  const camp = ctx.campaign;
+  const needs = camp ? needsOf(name, def) : [];
+  if (!needs.every(c => camp.isLoaded(c))) {
+    root.innerHTML = '<p class="muted loading">Loading…</p>';
+    camp.need(needs).then(() => { if (ctx.campaign === camp) { root.replaceChildren(); mountFn(); } });
+    return;
+  }
+  mountFn();
+}
+
+// A collection a screen read without asking (store.js onLate) has arrived: remember it for the
+// screen and pop-up that are open, and draw them again with it.
+let lateTimer = null;
+function lateArrival(camp, coll) {
+  if (camp !== ctx.campaign) return;
+  if (mounted) learn(mounted.name, coll);
+  if (popup) learn(popup.name, coll);
+  clearTimeout(lateTimer);
+  lateTimer = setTimeout(() => {
+    if (camp !== ctx.campaign) return;
+    if (mounted) {
+      mounted.view.unmount?.();
+      mounted.root.replaceChildren();
+      mounted.view = safeMount(VIEWS[mounted.name].mod, mounted.root, mounted.param);
+    }
+    if (popup) {
+      popup.view.unmount?.();
+      popup.root.replaceChildren();
+      popup.view = safeMount(POPUPS[popup.name].mod, popup.root, popup.param);
+    }
+  }, 150);
 }
 
 // ---------------------------------------------------------------- when a screen breaks
@@ -272,7 +338,9 @@ function openPopup(name, param = '') {
   m.el.classList.add('popup-modal', `${name}-modal`);
   if (p.keep) m.el.classList.add('keep-open');
   const body = m.el.querySelector('.modal-body');
-  popup = { name, close: m.close, root: body, view: safeMount(p.mod, body, param) };
+  const me = { name, param, close: m.close, root: body, view: {} };
+  popup = me;
+  whenReady(name, p, body, () => { if (popup === me) me.view = safeMount(p.mod, body, param); });
   renderHeader();
 }
 function closePopup() { popup?.close(); }

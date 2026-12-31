@@ -218,6 +218,19 @@ await t('tapping a stat rolls it and logs the roll', async () => {
   app.noErrors();
 });
 
+await t('a Self-target move shows "[Name]: [Move]" on the display, and opens no sheet', async () => {
+  const s = seedNow(); s.pokemon[0].moves = ['Thunder Shock', 'Agility', '', ''];
+  app = await startApp({ hash: 'team/t1', seed: s });
+  await pokemonTab();
+  const btn = await app.waitFor(() => [...app.$$(`${within('pokemon:p1')} .move-keys button`)].find(b => /Agility/.test(b.textContent)), { what: 'the Agility button' });
+  ok(btn.matches('.use-move') && !btn.matches('.open-pk'), btn.className);
+  await app.click(btn);
+  const lcd = await app.waitFor(() => { const l = app.$(`.lcd[data-for="pokemon:p1"]`); return l && !l.hidden && l; });
+  ok(/Pip: Agility/.test(lcd.textContent), lcd.textContent);
+  ok(!app.dialog(), 'a dialog opened');
+  app.noErrors();
+});
+
 await t('Pokedex: Mark seen, Mark caught and Not caught', async () => {
   await app.click('[data-tab="dex"]');
   const name = 'Charmander';

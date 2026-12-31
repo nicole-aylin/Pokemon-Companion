@@ -62,6 +62,42 @@ SAGE = ROOT / "RPG-Sage-Macros"
 SAGE_FILES = ["Encounters.md", "Item-Tables.md"]
 SAGE_STEM, SAGE_KIND = "sage-tables", "table"
 
+# The rule chapters (Rules/01-....md to Rules/14-....md), so the app's Rules panel can show a
+# section and the screens can link to it instead of repeating the rule. Each ## and ### heading
+# becomes one row: Rule (the heading) and Text (the Markdown under it, up to the next heading).
+CHAPTERS = ROOT / "Rules"
+RULES_STEM, RULES_KIND = "rules-chapters", "rule"
+HEADING = re.compile(r"^(#{1,3})\s+(.*?)\s*$")
+
+
+def parse_chapters(paths: list[Path]) -> dict:
+    tables = []
+    for path in paths:
+        title, rows, cur, body = path.stem, [], None, []
+
+        def close():
+            text = "\n".join(body).strip()
+            if cur and text and not SKIP_SECTION.search(cur):
+                rows.append({"Rule": cur, "Text": text})
+
+        in_code = False
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if line.lstrip().startswith("```"):
+                in_code = not in_code
+            m = None if in_code else HEADING.match(line)
+            if m and len(m.group(1)) == 1:
+                title = clean(m.group(2))
+                continue
+            if m:
+                close()
+                cur, body = clean(m.group(2)).replace("🏠", "").strip(), []
+                continue
+            body.append(line)
+        close()
+        if rows:
+            tables.append({"section": title, "columns": ["Rule", "Text"], "rows": rows})
+    return {"title": "Rules", "source": "Rules/01 to Rules/14", "tables": tables}
+
 
 class TableError(Exception):
     pass
@@ -196,6 +232,11 @@ def main() -> int:
             built[SAGE_STEM] = parse_sage([SAGE / f for f in SAGE_FILES])
         except TableError as e:
             problems.append(str(e))
+    chapters = sorted(p for p in CHAPTERS.glob("[0-9][0-9]-*.md"))
+    if chapters:
+        built[RULES_STEM] = parse_chapters(chapters)
+    else:
+        problems.append("No rule chapters found in Rules/")
     if problems:
         print("Nothing was written. Fix these first:\n")
         for p in problems:
@@ -206,7 +247,8 @@ def main() -> int:
     built_on = date.today().isoformat()
     files, parts = [], []
     for name, data in built.items():
-        kind, stem = (SAGE_KIND, SAGE_STEM) if name == SAGE_STEM else (FILES[name], Path(name).stem.lower())
+        kind, stem = ((SAGE_KIND, SAGE_STEM) if name == SAGE_STEM else (RULES_KIND, RULES_STEM) if name == RULES_STEM
+                      else (FILES[name], Path(name).stem.lower()))
         rows = sum(len(t["rows"]) for t in data["tables"])
         meta = {"file": stem, "kind": kind, "title": data["title"], "source": data["source"]}
         # split into parts by size, a table's rows at a time

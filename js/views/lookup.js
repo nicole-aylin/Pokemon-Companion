@@ -1,7 +1,7 @@
 // Rules lookup (feature 14): search moves, abilities, items, the dex, archetypes and apps.
 // The rules data lives in the open campaign (js/rules.js), so the lookup needs a campaign open.
 // The campaign's setting decides which dex and item list show (Tasmere or Standard).
-import { esc, md, toast } from '../ui.js';
+import { esc, md, mdBlock, toast } from '../ui.js';
 import { load, search, FILTERS, NoRulesError, saveRulesFile } from '../rules.js';
 import { teraOn, TYPES } from '../characters.js';
 import { typeLoz } from '../icons.js';
@@ -47,21 +47,25 @@ export function mount(root, ctx, param = '') {
     $('.chips').innerHTML = `<button class="chip ${state.label ? '' : 'on'}" data-l="">All${state.q ? ` · ${every.length}` : ''}</button>`
       + FILTERS.map(f => `<button class="chip ${state.label === f ? 'on' : ''}" data-l="${f}">${PLURAL[f] || f + 's'}${state.q && counts.get(f) ? ` · ${counts.get(f)}` : ''}</button>`).join('');
     const hits = (state.label ? every.filter(e => e.label === state.label) : every).slice(0, 80);
+    if (state.exact) { const i = hits.findIndex(e => e.key === state.exact); if (i >= 0) state.open = i; state.exact = null; }
     if (state.open >= hits.length) state.open = 0;
     $('.results').innerHTML = hits.length ? hits.map((e, i) => `<button class="lk-hit ${state.open === i ? 'on' : ''}" data-i="${i}" aria-pressed="${state.open === i}">
         <span class="grow"><strong>${esc(e.name)}</strong><span class="small">${esc(subOf(e))}</span></span><span class="lbl">${esc(e.label)}</span></button>`).join('')
-      : `<p class="muted">Nothing matches "${esc(state.q)}".</p>`;
+      : state.label === 'Rule' && !data.entries.some(e => e.label === 'Rule')
+        ? `<p class="muted">This campaign's rules data is older than the rule chapters. ${camp.isOwner ? 'Load the new' : 'The campaign owner can load the new'} <code>App-Import/rules-data.json</code> on the Campaigns screen.</p>`
+        : `<p class="muted">Nothing matches "${esc(state.q)}".</p>`;
     const e = hits[state.open];
-    $('.lk-detail').innerHTML = e ? detail(e) : '<p class="muted">Search for a Pokemon, move, ability, item, Archetype or App.</p>';
+    $('.lk-detail').innerHTML = e ? detail(e) : '<p class="muted">Search for a rule, Pokemon, move, ability, item, Archetype or App.</p>';
   }
 
   function detail(e) {
     const rows = e.columns.slice(1).filter(c => e.row[c] && e.row[c] !== '-' && !/^(type|types|type \d)$/i.test(c));
-    const cells = rows.filter(c => short(e.row[c])), long = rows.filter(c => !short(e.row[c]));
+    const cells = e.kind === 'rule' ? [] : rows.filter(c => short(e.row[c])), long = rows.filter(c => !short(e.row[c]));
     const ts = typesOf(e);
     return `<div class="lk-head"><div class="grow"><div class="lbl">${esc(e.label)} · ${esc(e.section)}</div><h2 class="g">${esc(e.name)}</h2></div>${ts.length ? typeLoz(ts, { big: true }) : ''}</div>
       ${cells.length ? `<div class="lk-cells">${cells.map(c => `<div class="wl-cell"><span class="lbl">${esc(c)}</span><strong>${md(e.row[c])}</strong></div>`).join('')}</div>` : ''}
-      ${long.map(c => `<div class="wl-cell lk-long"><span class="lbl">${esc(c)}</span><div>${md(e.row[c])}</div></div>`).join('')}
+      ${e.kind === 'rule' ? `<div class="lk-rule">${mdBlock(e.row.Text)}</div>`
+        : long.map(c => `<div class="wl-cell lk-long"><span class="lbl">${esc(c)}</span><div>${md(e.row[c])}</div></div>`).join('')}
       <span class="spacer-v"></span>
       <div class="small lk-src">Source: ${esc(e.source)}, ${esc(e.section)}</div>`;
   }
@@ -108,7 +112,12 @@ export function mount(root, ctx, param = '') {
   });
 
   // #lookup/<name>: open with that search (used by links from notes)
-  if (param) { state.q = decodeURIComponent(param); $('.q').value = state.q; }
+  // #lookup/Rule:<heading>: open at that section of the rule chapters
+  if (param) {
+    const q = decodeURIComponent(param), rule = q.match(/^Rule:(.*)$/);
+    state.q = rule ? rule[1] : q; $('.q').value = state.q;
+    if (rule) { state.label = 'Rule'; state.exact = rule[1].toLowerCase(); }
+  }
   refresh();
   $('.q').focus();
   return { update: coll => { if (coll === 'rules') refresh(); } };

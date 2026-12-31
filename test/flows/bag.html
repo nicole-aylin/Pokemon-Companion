@@ -35,11 +35,17 @@ await t('the Bag shows the money and items from the ledger', async () => {
   app.noErrors();
 });
 
-await t('Use and +1 on an item add a ledger entry each', async () => {
+await t('Throw on a Poke Ball adds a ledger entry, and the ledger form opens when asked', async () => {
+  ok(/Throw/.test(app.$('.quick-item[data-item="Pokeball"]')?.textContent || ''), 'a Poke Ball\'s button says Throw');
+  ok(!app.$('.plus1'), 'no +1 buttons');
   await app.click('.quick-item[data-q="-1"]');
   await app.waitFor(() => sum('t1', 'Pokeball') === 2);
   eq([newest().reason, newest().by], ['used', ME]);
-  await app.click('.quick-item[data-q="1"]');
+  ok(!form(), 'the ledger form starts hidden');
+  await app.click('.open-ledger');
+  await app.waitFor(() => form());
+  await mode('gain');
+  await add('Pokeball', 1, 'found');
   await app.waitFor(() => sum('t1', 'Pokeball') === 3);
   app.noErrors();
 });
@@ -132,7 +138,7 @@ await t('Trade with someone… opens the Trades screen for this trainer', async 
 // ------------------------------------------------------------------ Breeding
 await t('Breeding: add a found Egg, and it shows on the trainer', async () => {
   app = await startApp({ seed: seed(), hash: 'breeding/t1' });
-  await app.click('.shop-mode[data-m="found"]');
+  await app.waitFor(() => app.$('[data-tab="box"].on'), { what: '#breeding opens the Box tab' });
   await app.click('.found-egg');
   const f = app.dialog().querySelector('form');
   app.fill(f.species, 'Eevee');

@@ -203,6 +203,8 @@ t('item price from Cost, Price or TM Price', () => {
   eq(C.itemPrice({ 'TM Price': '₽2000' }), 2000);
   eq(C.itemPrice({ Cost: '-' }), null);
   eq(C.itemPrice(null), null);
+  eq(C.itemPrice({ Cost: '2000 - 10000' }), 2000);   // a range: its low end
+  eq(C.itemPrice({ Cost: '25 - 300' }), 25);
 });
 
 t('item names find their family row: Gems, Incense and Coloured Shards', () => {

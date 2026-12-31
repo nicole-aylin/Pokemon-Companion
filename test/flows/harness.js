@@ -89,7 +89,7 @@ export const BASIC = () => ({
 
 // ------------------------------------------------------------------ the app
 let frame = null;
-export async function startApp({ seed = BASIC(), config = {}, hash = 'team', rules = true, setting = 'standard' } = {}) {
+export async function startApp({ seed = BASIC(), config = {}, hash = 'team', rules = true, setting = 'standard', player = false } = {}) {
   frame?.remove();
   seedCampaign(seed, config, setting);
   await seedRules(rules);
@@ -100,7 +100,7 @@ export async function startApp({ seed = BASIC(), config = {}, hash = 'team', rul
   await new Promise((resolve, reject) => {
     frame.onload = resolve;
     setTimeout(() => reject(new Error('the app did not load in 15 seconds')), 15000);
-    frame.src = `../../index.html?local#${hash}`;
+    frame.src = `../../index.html?local${player ? '&player' : ''}#${hash}`;   // player: as a player sees it (backend.js)
   });
   const w = frame.contentWindow, doc = frame.contentDocument;
   const errors = [];

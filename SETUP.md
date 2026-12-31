@@ -297,11 +297,25 @@ On the **Story** screen: the **People** tab and the **Rumors** tab (`#rumors`).
 
 **Firestore rules:** whispers now have their own collection (`whispers_<player email>`), which needs the updated `firestore.rules`. Publish it (step 4 above) **before** pushing the app: until then, sending a whisper fails with a permission error.
 
-**Firestore index exemption (saves storage).** Firestore indexes every field, and each document's data sits in one big `json` field nobody searches, so that index is wasted storage. `firestore.indexes.json` switches it off for every collection. Publish it once, from the `app` folder, with the Firebase CLI (`npx firebase login` first if you haven't):
+**Firestore index exemption (optional, saves storage).** Firestore indexes every field, and each document's data sits in one big `json` field nobody searches, so that index is wasted storage. `firestore.indexes.json` switches it off for every collection. The app works the same without it: Firestore only indexes the first 1,500 bytes of a long text field, so the saving is small, and a campaign stays well inside the free 1 GiB. Skip it unless storage use gets close to that.
 
-```
-npx firebase deploy --only firestore:indexes --project pokemon-companion-381bf
-```
+To publish it, you need the Firebase CLI. Either:
+
+- **Without Node.js:** download the standalone Windows version of the Firebase CLI (one `firebase.exe`; search "Firebase CLI standalone binary" on firebase.google.com). Run `firebase login` once, then, from the `app` folder:
+
+  ```
+  firebase deploy --only firestore:indexes --project pokemon-companion-381bf
+  ```
+
+- **With Node.js:** from the `app` folder, run `npx firebase-tools login` once, then:
+
+  ```
+  npx firebase-tools deploy --only firestore:indexes --project pokemon-companion-381bf
+  ```
+
+  Write `firebase-tools`, not `firebase`: with `npx`, `firebase` is the JavaScript library, which has no command and fails with "could not determine executable to run".
+
+To check it went through, open **Firestore → Indexes → Single field** in the console: the exemptions list shows each collection with the field `json`. Run the deploy again whenever a new collection is added to the file.
 
 If it asks whether to delete indexes that aren't in the file, answer **No**. Each player's `private_<email>` and `whispers_<email>` collections have names the file can't list; to cover them too, add the same exemption in the console (**Firestore → Indexes → Single field → Add exemption**: collection ID `whispers_<their email>`, field `json`, every index off). This is optional: those collections are small.
 
@@ -322,7 +336,7 @@ The **Breeding** screen (`#breeding`), from the **Eggs** card on a trainer's Pok
 - **The pinned scene:** **📌 Set the scene** at the top of the chat. Where, weather and time, who's there, and what's happening (Markdown), dated today in the game. Anyone can change or clear it, and it's saved as `meta/scene`, so the History screen can undo a change. Fold it away with its title bar; it opens again when the scene changes.
 - **Handouts:** the 🖼 button in the message box sends a picture (a letter, a map, a poster) as a message, to everyone or as a whisper, as the message box is set. It's shrunk to 1600 pixels across and saved as a WebP of at most 1 MB, in the sprite bucket at `handouts/<campaign>/<all or the player's email>/<id>.webp`. The **Handouts** filter lists them all by in-game day, and keeps them after the chat's old messages are tidied away. Only the campaign owner can remove one. In this-browser-only mode the picture is kept in the record, at most 1024 pixels and 300 KB.
 
-**Rules:** these need the updated `firestore.rules` and `storage.rules`. Publish both (step 4 above, and **Storage → Rules**) **before** pushing the app: until then, reacting, read markers and handouts fail with a permission error. Deploy `firestore.indexes.json` again too, for the three new collections.
+**Rules:** these need the updated `firestore.rules` and `storage.rules`. Publish both (step 4 above, and **Storage → Rules**) **before** pushing the app: until then, reacting, read markers and handouts fail with a permission error. If you use the index exemption, deploy `firestore.indexes.json` again too, for the three new collections.
 
 ## Daily recap
 

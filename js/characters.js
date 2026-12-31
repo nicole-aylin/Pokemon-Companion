@@ -475,7 +475,9 @@ export class ItemMap extends Map {
 /** Item price from an items row: the first of Cost / Price, as a number, or null. */
 export function itemPrice(row) {
   const v = row?.Cost ?? row?.Price ?? row?.['TM Price'];
-  const n = +String(v ?? '').replace(/[^\d.]/g, '');
+  // the first number only: a range like "2000 - 10000" is priced at its low end
+  const m = String(v ?? '').match(/\d[\d,]*(?:\.\d+)?/);
+  const n = m ? +m[0].replace(/,/g, '') : 0;
   return n ? n : null;
 }
 

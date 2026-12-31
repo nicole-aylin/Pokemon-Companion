@@ -10,7 +10,7 @@
 // combatant's Health and conditions go back to its sheet as they change, from any device that can
 // change that sheet; the others wait for one that can (the player's, or the owner's). Every roll
 // goes to the roll log.
-import { esc, md, modal, toast, confirmBox, holdWhileTyping } from '../ui.js';
+import { esc, md, modal, toast, confirmBox, holdWhileTyping, help, menu } from '../ui.js';
 import { newId } from '../backend.js';
 import { roll, formatResult } from '../dice.js';
 import { load as loadRules, settingOf } from '../rules.js';
@@ -39,7 +39,7 @@ export function mount(root, ctx, param = '') {
   const R = { moves: new Map(), dex: new Map(), items: new C.ItemMap(), archetypes: new Map() };
   const [head, encParam] = String(param || '').split('/');
   const id = head && head !== 'new' ? head : '';
-  const view = { sel: null, last: {}, mapHidden: false, stagesOpen: new Set() };   // the combatant shown in the middle panel, the last stat roll of each, and the map folded away
+  const view = { sel: null, last: {}, mapHidden: false, stagesOpen: new Set(), fxOpen: '' };   // the combatant shown in the middle panel, the last stat roll of each, and the map folded away
 
   const battle = () => (id ? camp.get('battles', id) : null);
   const canEdit = rec => camp.canEdit(rec);
@@ -182,30 +182,38 @@ export function mount(root, ctx, param = '') {
     const all = camp.all('battles').sort((a, b) => (b.at || 0) - (a.at || 0));
     const live = all.filter(b => b.status !== 'done'), done = all.filter(b => b.status === 'done');
     const encs = camp.all('encounters').filter(e => e.status === 'open' && e.wild.some(w => !w.outcome) && !live.some(b => b.encounterId === e.id));
-    const mini = c => { const pct = c.maxHealth ? Math.max(0, Math.min(100, c.health / c.maxHealth * 100)) : 0;
-      return `<div class="bl-c ${B.fainted(c) || c.fled ? 'out' : ''}">${avatar({ species: B.isPokemon(c) && c.species, gender: (c.ref?.coll === 'pokemon' ? camp.get('pokemon', c.ref.id)?.gender : c.gender), label: c.name, bg: B.isPokemon(c) ? typeFill(B.defTypes(c)) : '#23262d', cls: 'sm', upload: spriteOf(c) })}
-        <span class="grow"><span class="bl-name"><strong>${esc(c.name)}</strong><span class="small">${esc(c.health)}/${esc(c.maxHealth)}</span></span><span class="bar thin ${pct <= 50 ? 'low' : ''}"><span style="width:${pct}%"></span></span></span></div>`; };
-    const side = (b, k) => b.combatants.filter(c => c.side === k && (c.inBattle || c.kind === 'trainer' || B.fainted(c)));
+    const today = camp.today();
+    const day = d => (d && d !== today ? D.shortDate(d) : '');
+    // battles with the same name get the place they're at, then a number, so each can be told apart
+    const placeOf = b => { const e = b.encounterId ? camp.get('encounters', b.encounterId) : null; return e?.placeName || ''; };
+    const baseOf = b => [b.title || 'A battle', placeOf(b)].filter(Boolean).join(' · ');
+    const count = new Map(), seen = new Map(), nameOf = new Map();
+    for (const b of live) count.set(baseOf(b), (count.get(baseOf(b)) || 0) + 1);
+    for (const b of [...live].reverse()) {   // oldest first: the first one started is #1
+      const base = baseOf(b), n = (seen.get(base) || 0) + 1;
+      seen.set(base, n);
+      nameOf.set(b.id, count.get(base) > 1 ? `${base} #${n}` : base);
+    }
+    const hp = c => (mine(c) ? ` ${c.health}/${c.maxHealth}` : B.fainted(c) ? ' (fainted)' : '');
     const card = b => { const now = b.phase === 'turns' && b.turn ? byCid(b, b.turn) : null;
-      return `<a class="scr bt-card" href="#battles/${esc(b.id)}">
-        <div class="lbl">${esc(`Round ${b.round} · ${PHASES[b.phase] || ''}${b.weather?.key ? ` · ${b.weather.key}` : ''}`)}</div>
-        <h2 class="g">${esc(b.title)}</h2>
-        <div class="small">${esc([D.shortDate(b.gameDate || ''), now ? `${now.name}'s turn` : ''].filter(Boolean).join(' · '))}</div>
-        <div class="bl-sides"><div><div class="lbl">Party</div>${side(b, 'party').map(mini).join('')}</div><div><div class="lbl">Enemy</div>${side(b, 'enemy').map(mini).join('')}</div></div>
-        <span class="primary bl-go">Open the battle</span></a>`; };
-    return `<div class="st-bar"><span class="g bl-title">Battles</span><span class="spacer"></span><button class="primary new-battle">New battle</button></div>
-      <div class="battles-dash">
-        <section class="bl-live">${live.length ? live.map(card).join('') : `<section class="scr bl-empty"><div class="lbl">Going on</div><h2 class="g">No battle going on</h2>
-          <p class="muted">Turn order, Health, conditions, stages, weather and damage, round by round (Rules/06, 07, 13, 14). Start one with New battle, or from an encounter.</p></section>`}</section>
-        <section class="scr bl-side">
-          <div class="lbl">Ready to battle · open encounters</div>
-          ${encs.length ? encs.map(e => `<a class="key bl-enc" href="#battles/new/${esc(e.id)}"><strong>${esc(e.title || 'Encounter')}</strong><span class="sub">${esc(e.wild.filter(w => !w.outcome).map(w => `${w.species} R${w.rank}`).join(', '))}</span></a>`).join('')
-            : '<p class="muted small">No open encounters. They come from the <a href="#encounters/open">Wild</a> screen.</p>'}
-          <div class="lbl" style="margin-top:6px">Past battles · ${done.length}</div>
+      const foes = b.combatants.filter(c => c.side === 'enemy' && B.isPokemon(c) && (c.inBattle || B.fainted(c)));
+      const ready = foes.length > 0 && foes.every(c => B.fainted(c) || c.fled || !c.inBattle);
+      return `<a class="scr bt-card ${ready ? 'ready' : ''}" href="#battles/${esc(b.id)}">
+        <div class="row tight"><h2 class="g grow">${esc(nameOf.get(b.id))}</h2>${ready ? '<span class="att-pill warn">Ready to end</span>' : ''}</div>
+        <div class="small">${esc([day(b.gameDate), `Round ${b.round}`, ready ? 'every enemy is down' : now ? `${now.name}'s turn` : PHASES[b.phase] || '', b.weather?.key].filter(Boolean).join(' · '))}</div>
+        <div class="small muted">${esc(foes.map(c => `${c.name}${hp(c)}`).join(', ') || 'No enemy yet')}</div></a>`; };
+    const side = encs.length || done.length;
+    return `<div class="st-bar"><span class="spacer"></span><button class="primary new-battle">New battle</button></div>
+      <div class="battles-dash ${side ? '' : 'no-side'}">
+        <section class="bl-live">${live.length ? live.map(card).join('') : `<section class="scr bl-empty"><h2 class="g">No battle going on</h2>
+          <p class="muted">Start one with New battle, or from an encounter.</p></section>`}</section>
+        ${side ? `<section class="scr bl-side">
+          ${encs.length ? `<div class="lbl">Ready to battle · open encounters</div>${encs.map(e => `<a class="key bl-enc" href="#battles/new/${esc(e.id)}"><strong>${esc(e.title || 'Encounter')}</strong><span class="sub">${esc(e.wild.filter(w => !w.outcome).map(w => `${w.species} R${w.rank}`).join(', '))}</span></a>`).join('')}` : ''}
+          ${done.length ? `<div class="lbl" style="margin-top:6px">Past battles · ${done.length}</div>
           <div class="bl-past">${done.slice(0, 30).map(b => `<a class="bl-past-row" href="#battles/${esc(b.id)}"><span class="grow"><strong>${esc(b.title)}</strong>
             <span class="small muted">${esc([D.shortDate(b.gameDate || ''), b.slim ? b.summary : b.combatants.filter(c => B.isPokemon(c)).map(c => c.name).join(', ')].filter(Boolean).join(' · '))}</span></span>
-            <span class="att-pill">${esc(b.result?.label || 'Ended')}</span></a>`).join('') || '<p class="muted small">None yet.</p>'}</div>
-        </section>
+            <span class="att-pill">${esc(b.result?.label || 'Ended')}</span></a>`).join('')}</div>` : ''}
+        </section>` : ''}
       </div>`;
   }
 
@@ -215,31 +223,43 @@ export function mount(root, ctx, param = '') {
     const now = b.phase === 'turns' ? byCid(b, b.turn) : null;
     const inB = order.filter(c => !B.fainted(c));
     const out = b.combatants.filter(c => !c.inBattle || c.joinNext || B.fainted(c));
-    if (!byCid(b, view.sel)) view.sel = null;
+    // the middle card shows a combatant or a phase (phase:priority, phase:crowd); a new phase shows its own card
+    if (view.phaseSeen !== `${b.round}:${b.phase}`) { if (String(view.sel).startsWith('phase:')) view.sel = null; view.phaseSeen = `${b.round}:${b.phase}`; }
+    const crowdOn = !!b.crowd?.on;
+    if (view.sel === 'phase:crowd' && !crowdOn) view.sel = null;
+    const phaseSel = done ? '' : String(view.sel).startsWith('phase:') ? view.sel.slice(6)
+      : view.sel ? '' : b.phase === 'priority' ? 'priority' : b.phase === 'crowd' && crowdOn ? 'crowd' : '';
+    if (!phaseSel && !byCid(b, view.sel)) view.sel = null;
     const sel = byCid(b, view.sel) || now || inB[0] || b.combatants[0];
+    const phaseRow = (key, label, sub) => `<li><button class="order-row pick-phase phase-row ${phaseSel === key ? 'sel' : ''} ${b.phase === key ? 'cur' : ''}" data-phase="${key}" aria-pressed="${phaseSel === key}">
+      <span class="init g" aria-hidden="true">${key === 'priority' ? '⚡' : '📣'}</span><span class="grow"><span class="order-name"><strong>${label}</strong><span class="small muted">${sub}</span></span></span></button></li>`;
+    const declared = b.combatants.filter(c => c.priority && c.inBattle && !B.fainted(c)).length;
+    const fans = crowdOn ? spectators(b) : [];
     const w = b.weather;
     return `<div class="battle-dash${b.map && !view.mapHidden ? ' with-map' : ''}">
     <section class="scr bt-head">
       <div class="row wrap"><a href="#battles" class="back" aria-label="All battles">←</a><h1>${esc(b.title)}</h1>
         ${done ? `<span class="pill dark">${esc(b.result?.label || 'Ended')}</span>` : `<span class="pill dark">Round ${esc(b.round)} · ${PHASES[b.phase]}</span>`}
+        ${done ? '' : fieldChips(b)}
         <span class="spacer"></span>
-        ${b.map ? `<button class="small map-toggle" aria-expanded="${!view.mapHidden}">${view.mapHidden ? 'Show the map' : 'Hide the map'}</button>` : done ? '' : '<button class="small map-new" title="A square grid to move Pokemon and trainers on">Use a battle map</button>'}</div>
+        ${b.map ? `<button class="small map-toggle" aria-expanded="${!view.mapHidden}">${view.mapHidden ? 'Show the map' : 'Hide the map'}</button>` : done ? '' : '<button class="small map-new" title="A square grid to move Pokemon and trainers on">Use a battle map</button>'}
+        ${!done && camp.isOwner ? menu('⋯', '<button class="danger-text del-battle">Delete the battle</button>', { label: 'More', right: true }) : ''}</div>
       ${done ? resultHtml(b) : phaseHtml(b, now)}
     </section>
     ${b.map && !view.mapHidden ? mapHtml(b, sel, now) : ''}
     <section class="scr bt-order"><div class="lbl">${done ? 'At the end' : 'Turn order'}</div>
-      <ol class="plain order-list">${inB.map(c => orderRow(b, c, sel)).join('') || '<li class="muted small">No one is in battle.</li>'}</ol>
-      ${out.length ? `<div class="lbl">Not in battle</div><ol class="plain order-list">${out.map(c => orderRow(b, c, sel)).join('')}</ol>` : ''}
+      <ol class="plain order-list">${done ? '' : phaseRow('priority', 'Priority Phase', b.phase === 'priority' ? (declared ? `${declared} declared` : 'now') : declared ? `${declared} declared` : 'done this round')}
+        ${inB.map(c => orderRow(b, c, phaseSel ? { cid: '' } : sel)).join('') || '<li class="muted small">No one is in battle.</li>'}
+        ${crowdOn && !done ? phaseRow('crowd', 'Crowd Phase', b.phase === 'crowd' ? 'cheer now' : fans.length ? `${fans.length} in the crowd` : 'no one in the crowd') : ''}</ol>
+      ${out.length ? `<div class="lbl">Not in battle</div><ol class="plain order-list">${out.map(c => orderRow(b, c, phaseSel ? { cid: '' } : sel)).join('')}</ol>` : ''}
       ${done ? '' : `<div class="row bt-add">${camp.isOwner ? '<button class="add-foe small">Add Pokemon</button>' : ''}<button class="add-trainer small">Add trainer</button></div>`}
     </section>
-    ${sel ? focusHtml(b, sel, now) : '<section class="scr bt-focus"><p class="muted">No one in this battle yet.</p></section>'}
+    ${phaseSel === 'priority' ? priorityCard(b) : phaseSel === 'crowd' ? `<section class="scr bt-focus phase-card">${crowdHtml(b)}</section>`
+      : sel ? focusHtml(b, sel, now) : '<section class="scr bt-focus"><p class="muted">No one in this battle yet.</p></section>'}
     <section class="scr bt-side">
       ${limitNotes(b)}
       <div class="lbl">Log</div>
-      ${(b.log || []).length ? `<ol class="plain battle-log">${[...b.log].reverse().slice(0, 80).map(l => `<li><span class="muted">R${esc(l.round)}</span> ${esc(logText(l.text))}</li>`).join('')}</ol>` : '<p class="muted small">Nothing yet.</p>'}
-      ${done ? '' : fieldHtml(b)}
-      ${b.crowd?.on && !done ? crowdHtml(b) : ''}
-      ${done || !camp.isOwner ? '' : '<div class="row"><span class="spacer"></span><button class="danger small del-battle">Delete battle</button></div>'}
+      ${logHtml(b)}
     </section>
     </div>`;
   }
@@ -304,19 +324,18 @@ export function mount(root, ctx, param = '') {
         ? `${avatar({ species: B.isPokemon(c) && c.species, gender: gender(c), label: c.name, bg: B.isPokemon(c) ? typeFill(B.defTypes(c)) : '#23262d', cls: 'gm-av', upload: spriteOf(c) })}${own ? `<span class="gm-hp ${pct <= 50 ? 'low' : ''}"><span style="width:${pct}%"></span></span>` : ''}`
         : ''}</button>`);
     }
-    const it = c => (c.kind === 'trainer' ? 'their' : 'its');
     const note = !sel || done ? '' : !B.onMap(sel) ? `${esc(sel.name)} isn't on the map.`
       : !canMove(sel) ? `${esc(sel.name)} is moved by ${sel.ref?.coll ? 'their player or ' : ''}the GM.`
       : turn ? `<strong>${esc(sel.name)}</strong>: ${left} of ${B.moveSpeed(sel)} squares left this turn${sel.sprint ? ' (Sprinting)' : ''}${mvLabel(mv) ? ` · ${esc(mvLabel(mv))}` : ''}. Tap a square to move.`
-      : `<strong>${esc(sel.name)}</strong>: not ${it(sel)} turn, so a move is free (pushed, or setting up). Tap a square.`;
+      : `<strong>${esc(sel.name)}</strong>: free move (pushed or setting up). Tap a square.`;
     return `<section class="scr bt-map">
-      <div class="row wrap gm-bar"><span class="lbl">Battle map · ${b.map.theme && M.THEMES[b.map.theme] ? `${esc(M.THEMES[b.map.theme].label)} · ` : ''}${w} × ${h}</span><span class="small gm-note">${note}</span><span class="spacer"></span>
-        ${done ? '' : `<select class="map-theme small" aria-label="Map theme"><option value="">Plain grid</option>${Object.entries(M.THEMES).map(([k, t]) => `<option value="${k}" ${b.map.theme === k ? 'selected' : ''}>${esc(t.label)}</option>`).join('')}</select>
-        ${b.map.theme ? '<button class="small map-reroll" title="A new layout of the same theme">Reroll</button>' : ''}
-        <label class="small gm-size">Size <input type="number" class="map-w pts" min="${B.MAP_MIN}" max="${B.MAP_MAX}" value="${w}" aria-label="Map width" inputmode="numeric"> × <input type="number" class="map-h pts" min="${B.MAP_MIN}" max="${B.MAP_MAX}" value="${h}" aria-label="Map height" inputmode="numeric"></label>
-        <button class="small danger map-del">Remove the map</button>`}</div>
+      <div class="row wrap gm-bar"><span class="small gm-note">${note}</span><span class="spacer"></span>
+        ${help(ter ? 'Diagonals cost 1, then 2, in turn. Water costs double without Swimming. Trees, rock and buildings need Climbing; lava, Flying or Levitating. The rest is scenery.' : 'Diagonals cost 1, then 2, in turn.')}
+        ${done ? '' : menu('⚙ Map', `<label class="small">Theme <select class="map-theme" aria-label="Map theme"><option value="">Plain grid</option>${Object.entries(M.THEMES).map(([k, t]) => `<option value="${k}" ${b.map.theme === k ? 'selected' : ''}>${esc(t.label)}</option>`).join('')}</select></label>
+          <label class="small gm-size">Size <input type="number" class="map-w pts" min="${B.MAP_MIN}" max="${B.MAP_MAX}" value="${w}" aria-label="Map width" inputmode="numeric"> × <input type="number" class="map-h pts" min="${B.MAP_MIN}" max="${B.MAP_MAX}" value="${h}" aria-label="Map height" inputmode="numeric"></label>
+          ${b.map.theme ? '<button class="map-reroll" title="A new layout of the same theme">Lay it out again</button>' : ''}
+          <button class="danger-text map-del">Remove the map</button>`, { label: `Map settings: ${b.map.theme && M.THEMES[b.map.theme] ? `${M.THEMES[b.map.theme].label}, ` : ''}${w} × ${h}`, right: true, cls: 'gm-set' })}</div>
       <div class="gm-wrap"><div class="gm-grid floor-${esc(M.THEMES[b.map.theme]?.floor || 'plain')} ${turn ? 'moving' : ''}" style="--gw:${w};--gh:${h}" role="group" aria-label="Battle map">${cells.join('')}</div></div>
-      ${ter ? '<p class="muted small gm-key">Diagonals cost 1, then 2, in turn. Water costs double without Swimming. Trees, rock and buildings need Climbing; lava, Flying or Levitating. The rest is scenery.</p>' : '<p class="muted small gm-key">Diagonals cost 1, then 2, in turn.</p>'}
     </section>`;
   }
   /** A tap on a square: a token there is selected; an empty one is where the selected token moves. */
@@ -399,9 +418,10 @@ export function mount(root, ctx, param = '') {
     const mark = k => !nat || nat.up === nat.down ? '' : nat.up === k ? ' ▲' : nat.down === k ? ' ▼' : '';
     const kind = sheet?.companion?.kind || 'friendship';
     const chips = [
-      nat ? `<span class="chip-i"><strong>${esc(sheet.nature)}</strong> <span class="nat-up">▲ ${SH[nat.up]}</span> <span class="nat-down">▼ ${SH[nat.down]}</span></span>` : '',
+      // the nature's ▲ and ▼ show on the stat tiles below; the chip names it (and says them on hover)
+      nat ? `<span class="chip-i" ${nat.up !== nat.down ? `title="${esc(`${sheet.nature}: ▲ ${SH[nat.up]}, ▼ ${SH[nat.down]}`)}"` : ''}><strong>${esc(sheet.nature)}</strong></span>` : '',
       sheet ? (() => { const cp = +sheet.companion?.points || 0, mx = C.COMPANION[kind], ed = !done && canEdit(sheet), lbl = `${kind[0].toUpperCase()}${kind.slice(1)}`;
-        return `<span class="chip-i cp-chip">${ed ? `<button class="icon cp-step" data-d="-1" ${cp <= 0 ? 'disabled' : ''} aria-label="${lbl} −1">−</button>` : ''}${lbl} <strong>${cp}/${esc(mx)}</strong>${ed ? `<button class="icon cp-step" data-d="1" ${cp >= mx ? 'disabled' : ''} aria-label="${lbl} +1">+</button>` : ''}</span>`; })() : '',
+        return `<span class="chip-i cp-chip" title="${esc(lbl)}">${ed ? `<button class="icon cp-step" data-d="-1" ${cp <= 0 ? 'disabled' : ''} aria-label="${lbl} −1">−</button>` : ''}<span aria-hidden="true">${kind === 'friendship' ? '♡' : esc(lbl)}</span><span class="sr-only">${lbl}</span> <strong>${cp}/${esc(mx)}</strong>${ed ? `<button class="icon cp-step" data-d="1" ${cp >= mx ? 'disabled' : ''} aria-label="${lbl} +1">+</button>` : ''}</span>`; })() : '',
       c.heldItem ? `<span class="chip-i">${esc(c.heldItem)}</span>` : '',
       c.tera ? `<span class="chip-i">💎 Tera ${esc(c.teraType)}</span>` : '', c.boss ? '<span class="chip-i">Boss</span>' : '',
       c.dirty ? '<span class="chip-i muted" title="Its sheet is updated from its player\'s device or the owner\'s">Sheet not updated yet</span>' : '',
@@ -443,9 +463,8 @@ export function mount(root, ctx, param = '') {
         <div class="lcd" data-for="${esc(c.cid)}" aria-live="polite" ${last ? '' : 'hidden'}>${last ? `<span class="n">${esc(last.n)}</span><span>${esc(last.text)}</span>` : ''}</div>` : ''}
       ${moves.length && !done && c.inBattle && !B.fainted(c) ? `<div class="move-keys four">${moves.slice(0, 6).map(m => { const mv = moveOf(m);
         const pp = B.ppOf(c, mv), out = pp && pp.left <= 0, wait = !actNow(b, c);
-        return `<button class="key attack ${out ? 'spent' : ''}" data-move="${esc(m)}" ${out || wait ? 'disabled' : ''} title="${esc(out ? `${m}: no PP left. It comes back with rest (Rules/06).` : wait ? `${m}: ${waitWhy(b, c)}` : m)}"><strong>${esc(m)}</strong><span class="sub">${mv.type ? `${typeLoz([mv.type])} ${categoryIcon(mv.category)}${mv.base ? ` <span class="dmg" title="Base Damage">${uiIcon('sword', 12)}${esc(mv.base)}</span>` : ''}${pp ? ` <span class="pp" title="PP left">PP ${pp.left}/${pp.max}</span>` : ''}` : 'Pick from the list'}</span></button>`; }).join('')}</div>` : ''}
-      <span class="spacer-v"></span>
-      ${done ? '' : actionsHtml(b, c)}
+        return `<button class="key attack ${out ? 'spent' : ''}" data-move="${esc(m)}" ${out || wait ? 'disabled' : ''} title="${esc(out ? `${m}: no PP left. It comes back with rest (Rules/06).` : wait ? `${m}: ${waitWhy(b, c)}` : `Use ${m}`)}"><strong>${esc(m)}</strong><span class="sub">${mv.type ? `${typeLoz([mv.type])} ${categoryIcon(mv.category)}${mv.base ? ` <span class="dmg" title="Base Damage">${uiIcon('sword', 12)}${esc(mv.base)}</span>` : ''}${pp ? ` <span class="pp" title="PP left">PP ${pp.left}/${pp.max}</span>` : ''}` : 'Pick from the list'}</span></button>`; }).join('')}</div>` : ''}
+      ${(acts => acts ? `<div class="bt-acts">${acts}</div>` : '')(done ? '' : actionsHtml(b, c, moves))}
     </section>`;
   }
 
@@ -484,15 +503,16 @@ export function mount(root, ctx, param = '') {
       const used = u ? archUsed(c, n, u.per) : 0, left = u ? Math.max(0, u.max - used) : 0;
       const canUse = !done && (u?.per === 'battle' || canEdit(t));
       const per = u ? { battle: 'this battle', day: 'today', session: 'this session' }[u.per] : '';
-      return `<div class="arch-card"><strong>${esc(n)}</strong>
-        ${row.Description ? `<p class="small muted">${md(row.Description)}</p>` : ''}
-        <p class="small"><strong>Battle:</strong> ${md(row['Battle Ability'] || '')}</p>
-        ${u ? `<div class="row wrap arch-uses" data-arch="${esc(n)}" data-per="${esc(u.per)}">
-          <span class="badge ${left ? 'safe' : 'unsafe'}">${left}/${esc(u.max)} uses left ${per}</span>
+      // one line: the archetype, its Battle Ability's name and the uses; the rules text is behind the "?"
+      // (the flavour text is on the character sheet)
+      const text = String(row['Battle Ability'] || '');
+      const ability = (text.match(/^\s*([^-–:.]{2,40}?)\s+[-–:]\s/) || [])[1] || '';
+      return `<div class="row wrap arch-line" ${u ? `data-arch="${esc(n)}" data-per="${esc(u.per)}"` : ''}>
+        <strong>${esc(n)}</strong>${ability ? ` <span class="muted">· ${esc(ability)}</span>` : ''} ${text ? help(`Battle: ${text}${u ? ` (Max: ${u.how})` : ''}`) : ''}
+        ${u ? `<span class="spacer"></span><span class="arch-ctl"><span class="badge ${left ? 'safe' : 'unsafe'}" title="${esc(`${left} of ${u.max} uses left ${per}. Max: ${u.how}`)}">${left}/${esc(u.max)} left${u.per === 'battle' ? '' : ` ${per}`}</span>
           <button class="arch-use small" ${canUse && left ? '' : 'disabled'}>Use it</button>
-          <button class="link small arch-undo" ${canUse && used ? '' : 'disabled'}>Undo a use</button>
-          ${u.per === 'session' ? `<button class="link small arch-reset" ${canUse && used ? '' : 'disabled'}>New session</button>` : ''}
-          <span class="muted small">Max: ${esc(u.how)}</span></div>` : ''}</div>`;
+          ${canUse && used ? `<button class="arch-undo small" title="Undo a use">↶ Undo</button>` : ''}
+          ${u.per === 'session' && canUse && used ? `<button class="arch-reset small" title="Reset the uses for a new session">New session</button>` : ''}</span>` : ''}</div>`;
     }).join('')}</div>`;
   }
   /** Adds by (1 or −1) to the uses of a trainer's archetype ability; by 0 resets a per-session count. */
@@ -517,24 +537,24 @@ export function mount(root, ctx, param = '') {
     const t = tSheet(c), mineT = !t || canEdit(t), last = view.last[c.cid];
     const wild = wildTargets(b).length, foes = otherTrainers(b, c).length, flee = B.fleeTarget(b, c);
     const now = actNow(b, c);
-    const key = (cls, name, sub, on = true) => `<button class="key ${cls}" ${on && now ? '' : 'disabled'} ${now ? '' : `title="${esc(waitWhy(b, c))}"`}><strong>${name}</strong><span class="sub">${sub}</span></button>`;
+    // plain buttons, the most used first; what each does is in its tooltip
+    const key = (cls, name, sub, on = true) => `<button class="${cls}" ${on ? '' : 'disabled'} title="${esc(sub)}">${name}</button>`;
     const short = ex => ex.replace('! ', ' ').replace(/ \+ /g, '+');
-    return `<div><div class="lbl" style="margin-bottom:6px">Roll a stat · die + Trainer Level</div>
-        <div class="roll-keys five">${C.TRAINER_STATS.map(([k, l]) => { const ex = tStatExpr(c, k);
-          return `<button class="key t-stat" data-k="${k}" data-l="${esc(l)}" ${ex ? '' : 'disabled'} title="${esc(`${l}: ${ex || 'no die yet'}`)}"><span class="lbl">${k}</span><strong>${esc(ex ? short(ex) : '–')}</strong></button>`; }).join('')}</div>
-        <div class="roll-keys two" style="margin-top:6px">${['Athletics', 'Subtlety'].map(k =>
-          `<button class="key t-roll" data-skill="${k}" title="${esc(tExpr(c, k))}"><span class="lbl">${k} (PHY)</span><strong>${esc(short(tExpr(c, k)))}</strong></button>`).join('')}</div>
+    const acts = [
+      key('t-throw', 'Throw Ball…', wild ? 'At a wild Pokemon' : 'No wild Pokemon in this battle', wild && mineT),
+      key('t-item', 'Use Item…', 'On one of your Pokemon', mineT && !!t),
+      key('t-attack', 'Attack a trainer…', foes ? 'Athletics vs Athletics or Subtlety' : 'No other trainer in battle', !!foes),
+      key(`t-hide ${c.hiding ? 'on' : ''}`, c.hiding ? 'Stop hiding' : 'Hide', 'Cover, or Advantage on staying unseen'),
+      key('t-sprint', 'Sprint', 'Move your speed again'),
+      key(`dodge ${c.dodge ? 'on' : ''}`, c.dodge ? 'Stop the Dodge Dance' : 'Dodge Dance', 'Advantage on defending rolls'),
+      key('t-flee', 'Flee', flee === null ? 'No opponent to outrun' : `Athletics vs ${flee} (their best Speed + Rank)`)];
+    return `<div><div class="lbl" style="margin-bottom:6px">Roll · die + Trainer Level</div>
+        <div class="roll-keys seven">${C.TRAINER_STATS.map(([k, l]) => { const ex = tStatExpr(c, k);
+          return `<button class="key t-stat" data-k="${k}" data-l="${esc(l)}" ${ex ? '' : 'disabled'} title="${esc(`${l}: ${ex || 'no die yet'}`)}"><span class="lbl">${k}</span><strong>${esc(ex ? short(ex) : '–')}</strong></button>`; }).join('')}${['Athletics', 'Subtlety'].map(k =>
+          `<button class="key t-roll" data-skill="${k}" title="${esc(`${k} (Physique): ${tExpr(c, k)}`)}"><span class="lbl">${k}</span><strong>${esc(short(tExpr(c, k)))}</strong></button>`).join('')}</div>
         <div class="lcd" data-for="${esc(c.cid)}" aria-live="polite" ${last ? '' : 'hidden'}>${last ? `<span class="n">${esc(last.n)}</span><span>${esc(last.text)}</span>` : ''}</div></div>
-      <div><div class="lbl" style="margin-bottom:6px">Trainer Action · one each turn, after moving</div>
-        <div class="tr-acts">
-          ${key(`dodge ${c.dodge ? 'on' : ''}`, c.dodge ? 'Stop the Dodge Dance' : 'Dodge Dance', 'Advantage on defending rolls')}
-          ${key(`t-hide ${c.hiding ? 'on' : ''}`, c.hiding ? 'Stop hiding' : 'Hide', 'Cover, or Advantage on staying unseen')}
-          ${key('t-sprint', 'Sprint', 'Move your speed again')}
-          ${key('t-throw', 'Throw Ball…', wild ? 'At a wild Pokemon' : 'No wild Pokemon in this battle', wild && mineT)}
-          ${key('t-item', 'Use Item…', 'On one of your Pokemon', mineT && !!t)}
-          ${key('t-attack', 'Attack a trainer…', 'Athletics vs Athletics or Subtlety', !!foes)}
-          ${key('t-flee', 'Flee', flee === null ? 'No opponent to outrun' : `Athletics vs ${flee} (their best Speed + Rank)`)}
-        </div></div>`;
+      <div class="tr-acts-box"><div class="lbl" style="margin-bottom:6px">Trainer Action · one each turn, after moving ${help('Throw Ball, Use Item and Attack a trainer open a dialog. Hover a button to see what it does.')}</div>
+        ${now ? `<div class="row wrap tr-acts">${acts.join('')}</div>` : `<p class="muted small" style="margin:0">${esc(b.phase === 'turns' ? `Trainer Action on ${c.name}'s turn.` : waitWhy(b, c))}</p>`}</div>`;
   }
   function showRoll(cid, r, text) {
     view.last[cid] = { n: r.total, text };
@@ -635,44 +655,59 @@ export function mount(root, ctx, param = '') {
       const sos = b.combatants.some(c => c.side === 'enemy' && !c.trainerCid && B.isPokemon(c) && c.inBattle && !B.fainted(c)) && b.sosFailed !== b.round;
       const can = [teraOn() && 'Terastallization', 'priority moves (tick <em>Priority</em>)', 'swaps', sos && 'SOS calls'].filter(Boolean);
       return `<p class="small">Declare ${can.length > 1 ? `${can.slice(0, -1).join(', ')} and ${can.at(-1)}` : can[0]}, then begin Turn Order (Rules/07).</p>
-        ${fieldNow(b)}<div class="row wrap"><button class="primary begin-turns">Begin Turn Order</button>${endBtn()}</div>`;
+        <div class="row wrap"><button class="primary begin-turns">Begin Turn Order</button>${endBtn()}</div>`;
     }
     if (b.phase === 'turns') {
       const next = B.nextUp({ ...b, acted: [...(b.acted || []), b.turn] });
-      return `<p>${now ? `<strong>${esc(now.name)}'s turn.</strong> ${now.kind === 'trainer' ? 'Move up to their Physique die in squares, and take a Trainer Action.' : 'Move up to its movement speed, then a Pokemon Action: a move, Dodge, Flee, Hide or Sprint.'}` : 'Everyone has acted.'}</p>
-        ${fieldNow(b)}<div class="row wrap"><button class="primary end-turn">${next ? `End turn: ${esc(next.name)} next` : 'End turn: Cleanup Phase'}</button>
+      // on the map, the map's own line says how far they can move; here, only whose turn it is
+      const onMapNow = now && b.map && !view.mapHidden && B.onMap(now);
+      return `<p>${now ? `<strong>${esc(now.name)}'s turn.</strong> ${onMapNow ? '' : now.kind === 'trainer' ? 'Move up to their Physique die in squares, and take a Trainer Action.' : 'Move up to its movement speed, then a Pokemon Action: a move, Dodge, Flee, Hide or Sprint.'}` : 'Everyone has acted.'}</p>
+        <div class="row wrap"><button class="primary end-turn">${next ? `End turn: ${esc(next.name)} next` : 'End turn: Cleanup Phase'}</button>
 ${endBtn()}</div>`;
     }
     return `<p class="small">Each player not battling may Cheer for a Pokemon in battle (Rules/07). Then the next round starts.</p>
-      ${fieldNow(b)}<div class="row wrap"><button class="primary next-round">Next round</button>${endBtn()}</div>`;
+      <div class="row wrap"><button class="primary next-round">Next round</button>${endBtn()}</div>`;
   }
 
-  function fieldHtml(b) {
+  /** The weather, the terrain and the crowd, as chips in the header: each opens to change it, since
+   *  moves change them often mid-fight. The chip says what it is and how many rounds are left. */
+  function fieldChips(b) {
     const w = b.weather, t = b.terrain;
-    return `<section class="card field"><h2>The field</h2><form class="row wrap field-form">
-      <label class="small">Weather <select name="weather"><option value="">None</option>${B.BATTLE_WEATHER.map(k => `<option value="${k}" ${w?.key === k ? 'selected' : ''}>${FIELD_ICON[k]} ${k}</option>`).join('')}</select></label>
-      <label class="small">Rounds left <input name="wRounds" type="number" min="0" max="20" class="pts" value="${esc(w?.rounds ?? '')}" placeholder="–" inputmode="numeric"></label>
-      <label class="small">Terrain <select name="terrain"><option value="">None</option>${B.TERRAINS.map(k => `<option value="${k}" ${t?.key === k ? 'selected' : ''}>${FIELD_ICON[k]} ${k}</option>`).join('')}</select></label>
-      <label class="small">Rounds left <input name="tRounds" type="number" min="0" max="20" class="pts" value="${esc(t?.rounds ?? '')}" placeholder="–" inputmode="numeric"></label>
-      <label class="check small"><input type="checkbox" name="crowd" ${b.crowd?.on ? 'checked' : ''}> Crowd cheers</label></form>
-      <p class="muted small">${b.dayWeather ? `The day's weather makes it ${esc(b.dayWeather)} until a move replaces it (Rules/14). ` : ''}A move's weather or terrain counts down at each Cleanup Phase; leave Rounds empty for no end. What they do shows at the top.</p></section>`;
+    const how = `${b.dayWeather ? `The day's weather makes it ${b.dayWeather} until a move replaces it (Rules/14). ` : ''}A move's weather or terrain counts down at each Cleanup Phase; leave Rounds left empty for no end.`;
+    const chip = (key, x, rounds, empty, label, sel, rName, note) => `<details class="menu fx-chip ${x?.key ? 'on' : ''}" data-fx="${key}" ${view.fxOpen === key ? 'open' : ''}>
+      <summary class="key" title="${esc(x?.key ? `${x.key}: ${note(x.key)}` : label)}">${x?.key ? `${FIELD_ICON[x.key] || ''} ${esc(x.key)}${x.rounds ? ` <span class="muted">· ${esc(x.rounds)}</span>` : ''}` : `<span class="muted">${empty}</span>`}</summary>
+      <div class="menu-body"><label class="small">${label} ${sel}</label>
+        <label class="small">Rounds left <input name="${rName}" type="number" min="0" max="20" class="pts" value="${esc(rounds ?? '')}" placeholder="–" inputmode="numeric"></label>
+        ${x?.key && note(x.key) ? `<p class="small muted">${esc(note(x.key))}</p>` : ''}</div></details>`;
+    return `<form class="field-form fx-chips row tight">
+      ${chip('w', w, w?.rounds, 'No weather', 'Weather', `<select name="weather"><option value="">None</option>${B.BATTLE_WEATHER.map(k => `<option value="${k}" ${w?.key === k ? 'selected' : ''}>${FIELD_ICON[k]} ${k}</option>`).join('')}</select>`, 'wRounds', weatherNote)}
+      ${chip('t', t, t?.rounds, 'No terrain', 'Terrain', `<select name="terrain"><option value="">None</option>${B.TERRAINS.map(k => `<option value="${k}" ${t?.key === k ? 'selected' : ''}>${FIELD_ICON[k]} ${k}</option>`).join('')}</select>`, 'tRounds', terrainNote)}
+      <label class="key fx-crowd ${b.crowd?.on ? 'on' : ''}" title="For gym and major battles (Rules/07): players not battling get 3 Cheer Points (+1 each round) to cheer a Pokemon on in the Crowd Phase: +1 to its next attack or defence roll, 1 Health back, or 1 Friendship Point."><input type="checkbox" name="crowd" ${b.crowd?.on ? 'checked' : ''}> Crowd cheers</label>
+      ${help(how)}</form>`;
+  }
+
+  /** The log, newest first, a divider for each round, without the lines that only mark a phase. */
+  const MARKER = /^(Round \d+ begins|Turn Order begins|Cleanup: nothing to resolve|[^.]+'s turn)\.$/;
+  function logHtml(b) {
+    const rows = [];
+    let round = null;
+    for (const l of [...(b.log || [])].reverse().slice(0, 120)) {
+      if (MARKER.test(l.text)) continue;
+      if (l.round !== round) { round = l.round; rows.push(`<li class="log-round">Round ${esc(round)}</li>`); }
+      rows.push(`<li>${esc(logText(l.text))}</li>`);
+      if (rows.length > 90) break;
+    }
+    return rows.length ? `<ol class="plain battle-log">${rows.join('')}</ol>` : '<p class="muted small">Nothing yet.</p>';
   }
   /** Icons for battle weather and terrain (Rules/14), matching the travel weather where they overlap. */
   const FIELD_ICON = { 'Harsh Sunlight': '☀️', Rain: '🌧️', Sandstorm: '🏜️', Hail: '🧊', 'Strong Winds': '🌬️', 'Extremely Harsh Sunlight': '🔥',
     'Heavy Rain': '⛈️', 'Electric Terrain': '⚡', 'Grassy Terrain': '🌿', 'Misty Terrain': '🌸', 'Psychic Terrain': '🔮' };
-  const fieldIcon = k => `<span class="fx-icon" aria-hidden="true">${FIELD_ICON[k] || '❔'}</span>`;
   const terrainNote = k => ({
     'Electric Terrain': 'Electric moves +2 damage; no one can fall Asleep.',
     'Grassy Terrain': 'Grass moves +2 damage; everyone heals 1 at the end of each round.',
     'Misty Terrain': 'Dragon moves deal half; no Asleep, Burned, Confused, Frozen, Paralyzed or Poisoned.',
     'Psychic Terrain': 'Psychic moves +2 damage; enemy single-target Priority moves can\'t hit.',
   }[k] || '');
-  /** What the weather and terrain are doing right now, for the top of the screen. */
-  function fieldNow(b) {
-    const fx = [[b.weather, weatherNote], [b.terrain, terrainNote]].filter(([x]) => x?.key);
-    if (!fx.length) return '';
-    return `<ul class="plain fx-now">${fx.map(([x, note]) => `<li>${fieldIcon(x.key)}<span><strong>${esc(x.key)}</strong>${x.rounds ? ` <span class="muted">· ${esc(x.rounds)} round${x.rounds > 1 ? 's' : ''} left</span>` : ''} ${esc(note(x.key))}</span></li>`).join('')}</ul>`;
-  }
   const weatherNote = k => ({
     'Harsh Sunlight': 'Fire +2 damage, Water −2; no Freezing; Thunder and Hurricane at Disadvantage.',
     Rain: 'Water +2 damage, Fire −2; Thunder and Hurricane need no roll.',
@@ -695,14 +730,20 @@ ${endBtn()}</div>`;
    *  a Pokemon is its trainer's action, so it also works on the trainer's turn. */
   const actNow = (b, c, trainerToo = false) => b.phase === 'priority' || (b.phase === 'turns' && (b.turn === c.cid || (trainerToo && c.trainerCid && b.turn === c.trainerCid)));
   const waitWhy = (b, c) => b.phase === 'turns' ? `Wait for ${c.name}'s turn` : 'Not during the Cleanup Phase';
-  function actionsHtml(b, c) {
+  /** The Pokemon Actions besides a move (the move buttons are the moves themselves), under the
+   *  moves (they're used less often): Dodge, Hide, Sprint, Return, Flee. "Use a move…" only when it has no move buttons. */
+  function actionsHtml(b, c, moves = []) {
     const btn = [];
     const now = actNow(b, c), swapNow = actNow(b, c, true);
     const off = ok => ok ? '' : `disabled title="${esc(waitWhy(b, c))}"`;
     const live = c.inBattle && !c.fled && !c.joinNext;
     if (B.isPokemon(c) && live && !B.fainted(c)) {
-      btn.push(`<button class="attack" ${off(now)}>Use a move…</button>`);
+      if (!moves.length || moves.length > 6) btn.push(`<button class="attack" ${off(now)}>${moves.length ? 'Another move…' : 'Use a move…'}</button>`);
       btn.push(`<button class="dodge" ${off(now)}>${c.dodge ? 'Stop dodging' : 'Dodge'}</button>`);
+      if (b.phase === 'turns') {
+        btn.push(`<button class="t-hide" ${off(now)}>${c.hiding ? 'Stop hiding' : 'Hide'}</button>`);
+        btn.push(`<button class="t-sprint" ${off(now && !c.sprint)}>${c.sprint ? 'Sprinting' : 'Sprint'}</button>`);
+      }
       if (b.phase === 'priority') btn.push(`<label class="check small"><input type="checkbox" class="prio" ${c.priority ? 'checked' : ''}> Priority</label>`);
       // 🏠 Rules/07: a wild Pokemon (no trainer) can call SOS as a free Priority action; a failed call ends the chain this round
       if (b.phase === 'priority' && c.side === 'enemy' && !c.trainerCid && b.sosFailed !== b.round) btn.push('<button class="sos" title="50% chance another Pokemon comes to its defense (Rules/07)">SOS call</button>');
@@ -711,18 +752,30 @@ ${endBtn()}</div>`;
     if (B.isPokemon(c) && c.inBattle) btn.push(`<button class="return" ${off(swapNow || B.fainted(c))} ${B.fainted(c) ? '' : 'title="A voluntary swap uses both the trainer\'s and the Pokemon\'s action (Rules/07)"'}>Return</button>`);
     if (B.isPokemon(c) && !c.inBattle && !c.fled && !c.outcome && !B.fainted(c)) btn.push(`<button class="primary send-out" ${off(swapNow)}>Send out</button>`);
     if (B.isPokemon(c) && c.inBattle && !c.fled) btn.push(`<button class="fled" ${off(now)}>Flee</button>`);
-    return `<div class="row wrap bt-actions">${btn.join('')}</div>`;
+    return btn.length ? `<div class="row wrap bt-actions">${btn.join('')}</div>` : '';
   }
 
+  /** The Priority Phase card (from its row in Turn Order): who declares a priority move this round. */
+  function priorityCard(b) {
+    const now = b.phase === 'priority';
+    const who = b.combatants.filter(c => B.isPokemon(c) && c.inBattle && !c.fled && !B.fainted(c));
+    return `<section class="scr bt-focus phase-card">
+      <div class="pk-head"><div class="grow"><div class="lbl ${now ? 'acting-lbl' : ''}">${now ? 'Now · ' : ''}Round ${esc(b.round)}</div><h2>Priority Phase</h2></div></div>
+      <p class="small" style="margin:0">${now ? 'Tick each Pokemon using a priority move this round: it acts before Turn Order. Swaps, SOS calls and Terastallization are declared now too, from each one\'s card.' : 'Priority was declared at the start of this round.'} ${help('Rules/07: priority moves resolve before Turn Order, highest priority first.')}</p>
+      <ul class="plain prio-list">${who.map(c => `<li class="row" data-cid="${esc(c.cid)}">
+        <label class="check"><input type="checkbox" class="prio" ${c.priority ? 'checked' : ''} ${now && mine(c) ? '' : 'disabled'}> <strong>${esc(c.name)}</strong></label>
+        <span class="muted small">${esc(c.side === 'party' ? 'Party' : c.kind === 'wild' ? 'Wild' : 'Enemy')}</span></li>`).join('') || '<li class="muted small">No Pokemon in battle.</li>'}</ul>
+    </section>`;
+  }
   function crowdHtml(b) {
     const fans = spectators(b);
-    if (!fans.length) return '<section class="card"><h2>Crowd</h2><p class="muted small">Every trainer is battling, so no one is in the crowd.</p></section>';
+    if (!fans.length) return '<div class="pk-head"><div class="grow"><h2>Crowd Phase</h2></div></div><p class="muted small">Every trainer is battling, so no one is in the crowd.</p>';
     const targets = b.combatants.filter(c => B.isPokemon(c) && c.inBattle && !B.fainted(c));
-    return `<section class="card"><h2>Crowd</h2><p class="muted small">Each player not battling starts with ${esc(B.CHEER_START)} Cheer Points and gets 1 back at the end of each round (Rules/07). Cheers happen in the Crowd Phase.</p>
+    return `<div><div class="pk-head"><div class="grow"><div class="lbl ${b.phase === 'crowd' ? 'acting-lbl' : ''}">${b.phase === 'crowd' ? 'Now · ' : ''}Round ${esc(b.round)}</div><h2>Crowd Phase</h2></div></div><p class="muted small">Each player not battling starts with ${esc(B.CHEER_START)} Cheer Points and gets 1 back at the end of each round (Rules/07). Cheers happen in the Crowd Phase.</p>
       <table class="crowd"><tbody>${fans.map(t => `<tr data-tid="${esc(t.id)}"><td>${esc(t.name)}</td><td><span class="badge">${b.crowd.points?.[t.id] ?? B.CHEER_START} points</span></td>
         <td>${b.phase === 'crowd' ? `<select class="cheer small" aria-label="Cheer"><option value="">Cheer…</option>${B.CHEERS.map(ch => `<option value="${esc(ch.key)}" ${(b.crowd.points?.[t.id] ?? B.CHEER_START) < ch.cost ? 'disabled' : ''}>${esc(ch.label)} (${esc(ch.cost)})</option>`).join('')}</select>
           <select class="cheer-for small" aria-label="For">${targets.map(c => `<option value="${esc(c.cid)}">${esc(c.name)}</option>`).join('')}</select><button class="small do-cheer">Cheer</button>` : '<span class="muted small">In the Crowd Phase</span>'}</td></tr>`).join('')}</tbody></table>
-      <ul class="muted small">${B.CHEERS.map(ch => `<li>${esc(ch.label)} (${esc(ch.cost)}): ${esc(ch.text)}</li>`).join('')}</ul></section>`;
+      <ul class="muted small">${B.CHEERS.map(ch => `<li>${esc(ch.label)} (${esc(ch.cost)}): ${esc(ch.text)}</li>`).join('')}</ul></div>`;
   }
   const spectators = b => trainers().filter(t => !b.combatants.some(c => c.kind === 'trainer' && c.ref?.id === t.id));
 
@@ -732,7 +785,43 @@ ${endBtn()}</div>`;
     return `<p><strong>${esc(r.label || 'Ended')}</strong>${r.exp ? `: a ${esc(r.exp.difficulty)} battle (the enemy's best Rank ${r.exp.best}, the party's average ${r.exp.avg}${r.exp.extra ? `, ${r.exp.extra} extra enemy Pokemon` : ''}), ${r.exp.yield} EXP each.` : '.'}</p>
       ${awards.length ? `<ul class="small">${awards.map(a => `<li>${esc(a.name)}: ${a.exp ? `${a.exp} EXP` : '1 Fatigue'} ${a.done ? '✓' : '<span class="muted">(waiting for their player\'s device or the owner\'s)</span>'}</li>`).join('')}</ul>` : ''}
       ${r.prize ? `<p class="small">${esc(r.prize)}</p>` : ''}
-      ${camp.isOwner ? '<div class="row wrap"><button class="small reopen">Reopen</button><span class="spacer"></span><button class="danger small del-battle">Delete</button></div>' : ''}`;
+      <div class="row wrap">${stickerOwed(b) ? `<button class="primary small add-sticker">Register the win for a sticker…</button>` : ''}
+        ${(r.stickers || []).length ? `<span class="small">✓ Sticker: ${esc(r.stickers.map(s => `${s.who} (${s.ace})`).join(', '))}</span>` : ''}
+        <a class="key small" href="#encounters/loot">Roll loot</a>
+        ${camp.isOwner ? `<span class="spacer"></span><button class="small reopen">Reopen</button>${menu('⋯', '<button class="danger-text del-battle">Delete the battle</button>', { label: 'More', right: true })}` : ''}</div>`;
+  }
+
+  // ---------------------------------------------------------------- the Social Media Sticker, after a win against a trainer
+  const foeTrainersOf = b => b.combatants.filter(c => c.kind === 'trainer' && c.side === 'enemy');
+  /** A won trainer battle where a party trainer this person can change hasn't registered a sticker yet. */
+  const stickerOwed = b => b.result?.outcome === 'won' && foeTrainersOf(b).length > 0
+    && b.combatants.some(c => c.kind === 'trainer' && c.side === 'party' && c.ref?.coll === 'trainers' && canEdit(camp.get('trainers', c.ref.id)) && !(b.result.stickers || []).some(s => s.tid === c.ref.id));
+  function stickerDialog() {
+    const b = battle();
+    const winners = b.combatants.filter(c => c.kind === 'trainer' && c.side === 'party' && c.ref?.coll === 'trainers').map(c => camp.get('trainers', c.ref.id))
+      .filter(t => t && canEdit(t) && !(b.result.stickers || []).some(s => s.tid === t.id));
+    const foes = foeTrainersOf(b);
+    // their Ace: the highest-Rank Pokemon the beaten trainer sent out
+    const ace = b.combatants.filter(c => c.side === 'enemy' && B.isPokemon(c) && c.used && foes.some(f => f.cid === c.trainerCid)).sort((x, y) => (y.rank || 0) - (x.rank || 0))[0];
+    const m = modal('Social Media Sticker', `<form class="form">
+      <p class="muted small">Register the win with the League for a sticker based on the beaten trainer's Ace.</p>
+      <label>Winner <select name="t">${winners.map(t => `<option value="${esc(t.id)}">${esc(t.name)}</option>`).join('')}</select></label>
+      <div class="two"><label>Their Ace <input name="ace" value="${esc(ace?.species || '')}" placeholder="Pokemon" maxlength="60" required autocomplete="off"></label>
+        <label>Trainer beaten <input name="from" value="${esc(foes.map(f => f.name).join(' and '))}" maxlength="60" required></label></div>
+      <div class="row end"><button type="button" class="cancel">Cancel</button><button class="primary">Add sticker</button></div></form>`);
+    const f = m.el.querySelector('form');
+    m.el.querySelector('.cancel').onclick = m.close;
+    f.onsubmit = async ev => {
+      ev.preventDefault();
+      const t = camp.get('trainers', f.t.value);
+      if (!t) return;
+      const name = findSpecies(f.ace.value) || f.ace.value.trim();
+      const sticker = { name, from: f.from.value.trim(), date: b.gameDate || C.gameDate(camp) };
+      await camp.put('trainers', { ...t, stickers: [...(t.stickers || []), sticker] }, `Sticker: ${name} (beat ${sticker.from})`);
+      await change(x => { x.result.stickers = [...(x.result.stickers || []), { tid: t.id, who: t.name, ace: name }]; }, 'Battle: a sticker');
+      m.close();
+      toast(`${t.name} got a ${name} sticker.`);
+    };
   }
 
   // ---------------------------------------------------------------- a new battle
@@ -1312,6 +1401,7 @@ ${endBtn()}</div>`;
     if (btn.matches('.next-round')) { btn.disabled = true; return change(b => newRound(b), 'Battle: next round'); }
     if (btn.matches('.end-battle')) return endDialog();
     if (btn.matches('.attack') && cid) return attackDialog(cid, btn.dataset.move || '');
+    if (btn.matches('.pick-phase')) { view.sel = `phase:${btn.dataset.phase}`; draw(); if (matchMedia('(max-width: 899px)').matches) root.querySelector('.bt-focus')?.scrollIntoView({ behavior: 'smooth' }); return; }
     if (btn.matches('.pick-c') && cid) { view.sel = cid; draw(); if (matchMedia('(max-width: 899px)').matches) root.querySelector('.bt-focus')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
     if (btn.matches('.stage-reset') && cid) return change(b => { const c = byCid(b, cid); c.stages = B.emptyStages(); addLog(b, `${c.name}'s stages are reset.`); }, 'Battle: stages reset');
     if (btn.matches('.stat-roll') && cid) {
@@ -1354,7 +1444,7 @@ ${endBtn()}</div>`;
     if (btn.matches('.t-sprint') && cid) return change(b => { const c = byCid(b, cid); c.sprint = true; addLog(b, `${c.name} Sprints: moves their speed again (an Athletics check if the way is hard).`); }, 'Battle: Sprint');
     if (btn.matches('.t-throw') && cid) return throwAt(cid);
     if (btn.matches('.arch-use, .arch-undo, .arch-reset') && cid) {
-      const box = btn.closest('.arch-uses');
+      const box = btn.closest('.arch-line');
       return useArch(cid, box.dataset.arch, box.dataset.per, btn.matches('.arch-use') ? 1 : btn.matches('.arch-undo') ? -1 : 0);
     }
     if (btn.matches('.t-item') && cid) return itemDialog(cid);
@@ -1368,6 +1458,7 @@ ${endBtn()}</div>`;
     }
     if (btn.matches('.add-foe')) return addFoeDialog();
     if (btn.matches('.add-trainer')) return addTrainerDialog();
+    if (btn.matches('.add-sticker')) return stickerDialog();
     if (btn.matches('.reopen')) return change(b => { b.status = 'active'; addLog(b, 'The battle is reopened.'); }, 'Battle reopened');
     if (btn.matches('.del-battle')) {
       if (!await confirmBox('Delete the battle', 'Delete this battle and its log? The sheets keep their Health, and the rolls stay in the roll log.', { yes: 'Delete', danger: true })) return;
@@ -1408,8 +1499,10 @@ ${endBtn()}</div>`;
     if (btn.matches('.fled')) return change(b => { const c = byCid(b, cid); c.fled = true; c.inBattle = false; addLog(b, `${c.name} flees.`); }, 'Battle: fled');
   });
 
+  root.addEventListener('submit', e => { if (e.target.matches('.field-form')) e.preventDefault(); });   // Enter in Rounds left just saves it
   // a folded Stages panel stays as it was left when the screen redraws
-  root.addEventListener('toggle', e => { const d = e.target; if (d.matches?.('.stage-fold')) d.open ? view.stagesOpen.add(d.dataset.fold) : view.stagesOpen.delete(d.dataset.fold); }, true);
+  root.addEventListener('toggle', e => { const d = e.target; if (d.matches?.('.stage-fold')) d.open ? view.stagesOpen.add(d.dataset.fold) : view.stagesOpen.delete(d.dataset.fold);
+    if (d.matches?.('.fx-chip')) { if (d.open) view.fxOpen = d.dataset.fx; else if (view.fxOpen === d.dataset.fx) view.fxOpen = ''; } }, true);
   root.addEventListener('change', async e => {
     const el = e.target;
     const cid = el.closest('[data-cid]')?.dataset.cid;
@@ -1466,7 +1559,12 @@ ${endBtn()}</div>`;
 
   draw();
   loadData().then(() => {
-    if (head === 'new') newBattleDialog(encParam || '');
+    // the app draws a screen again when data it read late arrives: replace the dialog the last draw
+    // opened from this address instead of stacking a second one on it
+    if (head === 'new') {
+      document.querySelectorAll('.new-battle-form').forEach(f => f.closest('.modal-wrap')?.remove());
+      newBattleDialog(encParam || '');
+    }
     catchUp();
   });
   return {

@@ -109,7 +109,7 @@ await t("rolling the weather: 2d6 from yesterday's hex (the centre if none), log
   eq(camp.get('days', '2026-12-31').weather.key, 'rain');
   const [r] = camp.rolls;
   eq([r.expr, r.result.total, r.gameDate, r.weather], ['2d6', 7, '2026-12-31', true]);
-  eq(r.why, "Weather for Thu 31 Dec (Brindle): Shore's own flower, Summer, 2d6 7 → S → Rain");
+  eq(r.why, "Weather for Thu 31 Dec 2026 (Brindle): Shore's own flower, Summer, 2d6 7 → S → Rain");
 });
 
 await t("tomorrow moves on from today's hex", async () => {

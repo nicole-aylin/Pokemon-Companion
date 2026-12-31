@@ -105,5 +105,16 @@ await t('loading a rules file replaces stale parts and writes the manifest', asy
   eq(after.entries.map(e => e.name).includes('Pikachu'), true);
 });
 
+await t('rule chapters: one Rule entry per section, and a link that opens it', async () => {
+  const rules = { id: 'rules-chapters-1', file: 'rules-chapters', part: 1, kind: 'rule', source: 'Rules/01 to Rules/14',
+    tables: [{ section: 'Creating a Player Character', columns: ['Rule', 'Text'], rows: [{ Rule: 'Honour', Text: 'Spend 1 to reroll one of your own dice.' }] }] };
+  const data = await R.load(fakeCamp([rules], manifest([{ file: 'rules-chapters', parts: 1, rows: 1 }])));
+  const [e] = R.search(data, 'honour', { label: 'Rule' });
+  eq([e.label, e.name, e.section], ['Rule', 'Honour', 'Creating a Player Character']);
+  eq(R.FILTERS[0], 'Rule');
+  const a = new DOMParser().parseFromString(R.rulesLink('Fame Track', '?', 'info-tip'), 'text/html').querySelector('a');
+  eq([a.getAttribute('href'), a.className, a.textContent], ['#lookup/Rule:Fame%20Track', 'rules-link info-tip', '?']);
+});
+
 await done();
 </script></body></html>

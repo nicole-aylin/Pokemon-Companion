@@ -5,7 +5,7 @@
 // #encounters/open                the open encounters (the first tab, and the default)
 // #encounters/roll                roll an encounter (the Roll tab)
 // #encounters/place/<loc:id|biome:id>   the Roll tab, with a place picked (from the Region screen)
-// #encounters/loot                item drops and stickers
+// #encounters/loot                item drops (stickers are on the Battle screen, when a trainer battle ends)
 //
 // Only the GM (the campaign owner) rolls encounters and adds wild Pokemon: the wild lists are
 // theirs (gm_lists, region.js), and players can't read them. Every roll goes to the shared roll
@@ -13,7 +13,7 @@
 // stays on the GM's screen until they save it, which shares it with everyone in the Open tab. Any
 // member can then track it; a ball can only be thrown by a trainer the person can edit (their own,
 // or any for the owner), because the catch adds a Pokemon to that trainer.
-import { esc, modal, toast, confirmBox, attempt, holdWhileTyping } from '../ui.js';
+import { esc, modal, toast, confirmBox, attempt, holdWhileTyping, help, menu } from '../ui.js';
 import { newId } from '../backend.js';
 import { roll } from '../dice.js';
 import { load as loadRules, settingOf } from '../rules.js';
@@ -29,6 +29,8 @@ import { throwDialog } from '../catching.js';
 
 const TABS = [['open', 'Open'], ['roll', 'Roll'], ['loot', 'Loot']];
 const COL_LABEL = Object.fromEntries(COLUMNS);
+/** A roll table's name for people: "InterestingItem" → "Interesting Item". */
+const tableName = n => String(n || '').replace(/([a-z])([A-Z])/g, '$1 $2');
 
 export function mount(root, ctx, param = '') {
   const camp = ctx.campaign;
@@ -38,7 +40,7 @@ export function mount(root, ctx, param = '') {
   const R = { dex: new Map(), items: new C.ItemMap(), moves: new Map(), tables: new Map(), loaded: false, noRules: false };
   // 🏠 the ingredient tables are left out unless the campaign's Crafting option is on
   const skip = () => E.skippedTables(C.craftingOn(camp));
-  const chainStep = c => `${c.table} ${c.roll}${c.skipped ? ' (ingredient, rerolled)' : ''}`;
+  const chainStep = c => `${tableName(c.table)} ${c.roll}${c.skipped ? ' (ingredient, rerolled)' : ''}`;
 
   const [head, ...rest] = String(param || '').split('/');
   const state = {
@@ -47,6 +49,7 @@ export function mount(root, ctx, param = '') {
     party: null,            // Set of trainer ids, or null for everyone
     draft: null,            // the encounter being rolled
     loot: [],               // item results waiting to go into a bag
+    lootHolder: '',         // whose bag they go to, unless a row says otherwise
     lootTable: 'InterestingItem', lootTimes: 1,
     sel: head === 'open' ? rest[0] || '' : '',   // the open encounter shown
   };
@@ -185,7 +188,7 @@ export function mount(root, ctx, param = '') {
   async function genWild(d, species, count, rank) {
     const row = R.dex.get(species);
     for (let i = 0; i < count; i++) {
-      const { wild, log } = await logged(`New wild ${species}, Rank ${rank}${count > 1 ? ` (${i + 1} of ${count})` : ''}${where(d)}`, r => E.generate(row, rank, r, { tera: C.teraOn(camp) }));
+      const { wild, log } = await logged(`a new wild Pokemon: ${species}, Rank ${rank}${count > 1 ? ` (${i + 1} of ${count})` : ''}${where(d)}`, r => E.generate(row, rank, r, { tera: C.teraOn(camp) }));
       wild.log = log;
       d.wild.push(wild);
     }
@@ -270,9 +273,13 @@ export function mount(root, ctx, param = '') {
   // ---------------------------------------------------------------- drawing
   function draw(force = false) {
     if (!force && held()) return;
-    const nOpen = encounters().filter(e => e.status === 'open').length;
-    root.innerHTML = `<div class="st-bar wild-bar"><span class="chips" role="tablist">${TABS.map(([k, l]) => `<button class="chip tab ${state.tab === k ? 'on' : ''}" data-tab="${k}" role="tab" aria-selected="${state.tab === k}">${l}${k === 'open' ? ` · ${nOpen}` : ''}</button>`).join('')}</span>
-      <span class="spacer"></span><button class="key settings">${camp.isOwner ? 'Settings' : 'Table settings'}</button></div>
+    // one level: the open encounters, with Roll and Loot as steps reached from them (and back)
+    const bar = state.tab === 'open'
+      ? `${camp.isOwner ? `<span class="bar-lbl">New encounter:</span><button class="primary tab" data-tab="roll">Roll</button><button class="key add-wild-enc">By hand</button>` : ''}
+        <span class="spacer"></span><button class="key tab" data-tab="loot">Loot</button><button class="key settings">${camp.isOwner ? 'Settings' : 'Table settings'}</button>`
+      : `<button class="key tab" data-tab="open">← Encounters</button><span class="g bl-title">${state.tab === 'roll' ? 'Roll an encounter' : 'Loot'}</span>
+        <span class="spacer"></span>${state.tab === 'roll' ? `<button class="key settings">${camp.isOwner ? 'Settings' : 'Table settings'}</button>` : ''}`;
+    root.innerHTML = `<div class="st-bar wild-bar">${bar}</div>
     ${R.noRules ? '<p class="egg-note small">This campaign has no rules data, so there are no roll tables, dex or items. The owner can load it on the Rules screen.</p>'
       : R.loaded && !R.tables.size ? '<p class="egg-note small">The campaign\'s rules data is older than the roll tables. The owner can rebuild it (python app/tools/build_data.py) and load App-Import/rules-data.json again on the Rules screen.</p>' : ''}
     ${state.tab === 'roll' ? rollTab() : state.tab === 'open' ? openTab() : lootTab()}
@@ -289,25 +296,25 @@ export function mount(root, ctx, param = '') {
     const ids = partyIds();
     const avg = partyAvg();
     const s = S();
-    return `<div class="wild-dash roll"><section class="scr enc-setup"><div class="lbl">Roll an encounter</div>
-      <div class="two">
-        <label>Where <select class="place" aria-label="Place">
+    const dc = pl?.dc ?? s.dc;
+    return `<div class="wild-dash roll"><section class="scr enc-setup">
+      <label>Where <select class="place" aria-label="Place">
           <option value="">Pick a route or biome…</option>
           ${all.map(x => `<option value="${esc(x.value)}" ${x.value === state.place ? 'selected' : ''}>${esc(x.name)}${x.hidden ? ' 🔒' : ''}</option>`).join('')}</select></label>
-        <label>Encounter DC <input type="number" class="dc" min="1" max="30" value="${esc(pl?.dc ?? s.dc)}" inputmode="numeric"></label>
-      </div>
+      <details class="dc-edit"><summary>Encounter DC <strong>${esc(dc)}</strong> · <span class="link">change</span></summary>
+        <label class="small">For this roll <input type="number" class="dc pts" min="1" max="30" value="${esc(dc)}" inputmode="numeric"></label>
+        <span class="small muted">The default is in Settings.</span></details>
       ${pl ? `<p class="small muted">${pl.swarm ? `<span class="badge warn">Swarm</span> ${esc(pl.swarm.species)} replaces this route's list.` : pl.lists ? `Wild list: ${pl.source === 'route' ? 'this route\'s own' : pl.source === 'biome' ? `the ${esc(pl.biome?.name || 'biome')} biome's` : 'the biome\'s'}.` : '<span class="warn-text">This place has no wild Pokemon list. Give it a biome on the Region screen.</span>'}
         ${pl.hidden ? ' <span class="badge warn">🔒 Hidden</span> The roll log says "a hidden place".' : ''}</p>` : ''}
       <fieldset class="choices party"><legend>Party <span class="muted small">(average Rank ${avg ?? '—'})</span></legend>
         <div class="row wrap">${trainers().map(t => `<label class="check"><input type="checkbox" class="party-t" value="${esc(t.id)}" ${ids.has(t.id) ? 'checked' : ''}> ${esc(t.name)}</label>`).join('') || '<span class="muted small">No trainers yet: Rank comes out as if the party were Rank 1.</span>'}</div></fieldset>
-      ${(() => { const w = weatherOn(camp, camp.today()); return `<p class="small">${w ? `Today: ${esc(weatherLine(w))}.` : '<span class="muted">Today\'s weather isn\'t rolled yet</span> (<a href="#travel">Travel</a>).'}</p>`; })()}
+      ${(() => { const w = weatherOn(camp, camp.today()); return `<p class="small">${w ? `Today: ${esc(weatherLine(w))}.` : '<span class="muted">Today\'s weather isn\'t rolled yet</span>' + (camp.isOwner ? ' (<a href="#travel">Travel</a>)' : '') + '.'}</p>`; })()}
       <div class="row wrap"><button class="primary roll-all" ${R.tables.size ? '' : 'disabled'}>Roll an encounter</button>
         <button class="wild-only" ${pl?.lists || pl?.swarm ? '' : 'disabled'}>Wild Pokemon only</button>
+        ${help('"Roll an encounter" makes the DC check, then Who (d12), What, Where, Why and Reaction (d10 each), an interesting item (d100), the 2d6 difficulty and, for a Pokemon, which one and its sheet. "Wild Pokemon only" skips to the Pokemon with the rarity d6. Each roll can be rerolled with ↻ before you save the encounter for everyone.')}
         <span class="spacer"></span>${state.draft ? '<button class="clear-draft small">Clear</button>' : ''}</div>
-      <span class="spacer-v"></span>
-      <p class="lcd small-lcd">"Roll an encounter" makes the DC check, then Who (d12), What, Where, Why and Reaction (d10 each), an interesting item (d100), the 2d6 difficulty and, for a Pokemon, which one and its sheet. "Wild Pokemon only" skips to the Pokemon with the rarity d6.</p>
     </section>
-    ${state.draft ? draftCard(state.draft) : '<section class="scr enc-draft empty"><div class="lbl">The encounter</div><p class="muted">Pick a place and roll. Each roll shows here, with ↻ to reroll it, before you save the encounter for everyone.</p></section>'}</div>`;
+    ${state.draft ? draftCard(state.draft) : ''}</div>`;
   }
 
   function stepRow(key, st, { reroll = true } = {}) {
@@ -347,20 +354,20 @@ export function mount(root, ctx, param = '') {
     const list = encounters();
     const open = list.filter(e => e.status === 'open');
     const past = list.filter(e => e.status !== 'open').slice(0, 12);
-    const e = open.find(x => x.id === state.sel) || open[0] || null;
+    // encounters with no wild Pokemon left go to a dimmed group at the bottom, ready to end
+    const live = open.filter(x => x.wild.some(w => !w.outcome)), spent = open.filter(x => !x.wild.some(w => !w.outcome));
+    const e = open.find(x => x.id === state.sel) || live[0] || open[0] || null;
+    const pick = x => { const left = x.wild.filter(w => !w.outcome);
+      return `<button class="key pick-enc ${x === e ? 'sel' : ''} ${left.length ? '' : 'spent'}" data-id="${esc(x.id)}" aria-pressed="${x === e}"><strong>${esc(encTitle(x))}</strong>
+        <span class="sub">${esc([x.gameDate && x.gameDate !== camp.today() ? shortDate(x.gameDate) : '', left.length ? `${left.length} wild` : 'Nothing left', left.map(w => w.species).slice(0, 3).join(', ')].filter(Boolean).join(' · '))}</span></button>`; };
     const listHtml = `<section class="scr wl-list"><div class="lbl">Open encounters</div>
-      ${open.map(x => { const left = x.wild.filter(w => !w.outcome);
-        return `<button class="key pick-enc ${x === e ? 'sel' : ''}" data-id="${esc(x.id)}" aria-pressed="${x === e}"><strong>${esc(encTitle(x))}</strong>
-          <span class="sub">${esc([shortDate(x.gameDate || ''), `${left.length} wild`, left.map(w => w.species).slice(0, 3).join(', ')].filter(Boolean).join(' · '))}</span></button>`; }).join('')
-        || `<p class="muted small">No open encounters. ${camp.isOwner ? 'Roll one, or add a wild Pokemon by hand.' : 'The GM rolls them.'}</p>`}
+      ${live.map(pick).join('') || (spent.length ? '' : `<p class="muted small">No open encounters. ${camp.isOwner ? 'Roll one, or make one by hand.' : 'The GM rolls them.'}</p>`)}
+      ${spent.length ? `<div class="lbl wl-spent-lbl">Nothing left · ready to end</div>${spent.map(pick).join('')}` : ''}
       ${past.length ? `<details class="wl-past"><summary class="lbl">Past encounters · ${past.length}</summary>${past.map(x => `<div class="wl-past-row"><span class="grow"><strong>${esc(encTitle(x))}</strong>
         <span class="small muted">${esc(shortDate(x.gameDate || ''))} · ${x.wild.map(w => `${esc(w.species)}${w.outcome ? ` (${esc(w.outcome)})` : ''}`).join(', ') || 'no Pokemon'}</span></span>
         <button class="small-key reopen" data-id="${esc(x.id)}">Reopen</button></div>`).join('')}</details>` : ''}
-      <span class="spacer-v"></span>
-      <p class="lcd small-lcd">Only the GM rolls encounters. Saved ones show here for everyone.</p>
-      ${camp.isOwner ? `<button class="key add-wild-enc">Add a wild Pokemon by hand</button><button class="primary tab" data-tab="roll">Roll an encounter</button>` : ''}
     </section>`;
-    return `<div class="wild-dash">${listHtml}${e ? encCard(e) : '<section class="wl-main"><section class="scr wl-empty"><div class="lbl">Wild</div><h1 class="g">No encounter open</h1><p class="muted">Open encounters show here, with their wild Pokemon to battle and catch.</p></section></section>'}</div>`;
+    return `<div class="wild-dash ${e && hasSide(e) ? '' : 'no-side'}">${listHtml}${e ? encCard(e) : '<section class="wl-main"><section class="scr wl-empty"><div class="lbl">Encounters</div><h1 class="g">No encounter open</h1><p class="muted">Open encounters show here, with their wild Pokemon to battle and catch.</p></section></section>'}</div>`;
   }
 
   const encTitle = e => `${e.title || 'Encounter'}${e.placeName ? ` · ${e.hidden && camp.isOwner ? findPlace(camp, e.placeId)?.name || e.placeName : e.placeName}` : ''}`;
@@ -369,23 +376,26 @@ export function mount(root, ctx, param = '') {
     const left = e.wild.filter(w => !w.outcome);
     const exp = e.band ? E.EXP[e.band.exp] : null;
     const pl = e.placeId ? findPlace(camp, e.placeId) : null;
+    const canDel = camp.isOwner || e.by === me;
+    const side = hasSide(e) ? `<section class="scr wl-side"><div class="lbl">The rolls</div>
+      ${e.steps?.length ? `<ol class="plain enc-steps">${e.steps.map(st => stepRow(st.key, st, { reroll: false })).join('')}</ol>` : ''}
+      ${e.weather?.battle || e.weather?.obscure ? `<p class="small wl-cell"><span class="lbl">Weather</span>${esc(weatherOf(e.weather.key).icon)} ${esc(e.weather.label)}: the battle starts in ${e.weather.battle ? `<strong>${esc(e.weather.battle)}</strong>` : 'no weather'}${e.weather.obscure ? `, with ${esc(e.weather.obscure)} Obscurement` : ''} (Rules/14).</p>` : ''}
+      ${e.band && exp ? `<p class="small wl-cell"><span class="lbl">Difficulty · ${esc(e.band.label)}</span>${esc(e.band.exp)} battle: ${esc(exp[0])} EXP on a win, ${esc(exp[1])} on a loss or draw, +${esc(exp[2])} for each enemy Pokemon beyond the party's (Rules/05).</p>` : ''}
+    </section>` : '';
     return `<section class="wl-main enc" data-id="${esc(e.id)}">
       <div class="scr wl-head"><div class="grow"><div class="lbl">${esc([pl?.kind, e.hidden ? '🔒 Hidden place' : ''].filter(Boolean).join(' · ') || 'Encounter')}</div>
         <h1 class="g">${esc(encTitle(e))}</h1>
-        <div class="small">${esc([shortDate(e.gameDate || ''), e.weather?.label, `${left.length} of ${e.wild.length} wild Pokemon left`].filter(Boolean).join(' · '))}</div></div>
-        ${left.length ? `<a class="key primary-key" href="#battles/new/${esc(e.id)}">Open the battle</a>` : ''}</div>
+        <div class="small">${esc([e.gameDate && e.gameDate !== camp.today() ? shortDate(e.gameDate) : '', e.weather?.label, e.wild.length ? `${left.length} of ${e.wild.length} wild Pokemon left` : 'No wild Pokemon yet', e.steps?.length ? '' : 'made by hand'].filter(Boolean).join(' · '))}</div></div>
+        <div class="row wrap tight wl-acts">
+          ${camp.isOwner ? `<button class="key add-wild" data-id="${esc(e.id)}">Add a Pokemon to this encounter</button>` : ''}
+          ${left.length ? `<a class="key primary-key" href="#battles/new/${esc(e.id)}">Open the battle</a>` : ''}
+          <button class="key close-enc ${left.length ? '' : 'primary'}" data-id="${esc(e.id)}">${left.length ? 'End the encounter' : 'End it: nothing left'}</button>
+          ${canDel ? menu('⋯', `<button class="danger-text del-enc" data-id="${esc(e.id)}">Delete the encounter</button>`, { label: 'More', right: true }) : ''}</div></div>
       <div class="wild-grid">${e.wild.length ? e.wild.map(w => wildRow(e, w)).join('') : '<p class="scr muted small wl-none">No wild Pokemon in this encounter.</p>'}</div>
-    </section>
-    <section class="scr wl-side"><div class="lbl">The encounter</div>
-      ${e.steps?.length ? `<ol class="plain enc-steps">${e.steps.map(st => stepRow(st.key, st, { reroll: false })).join('')}</ol>` : '<p class="muted small">Added by hand: no encounter rolls.</p>'}
-      ${e.weather?.battle || e.weather?.obscure ? `<p class="small wl-cell"><span class="lbl">Weather</span>${esc(weatherOf(e.weather.key).icon)} ${esc(e.weather.label)}: the battle starts in ${e.weather.battle ? `<strong>${esc(e.weather.battle)}</strong>` : 'no weather'}${e.weather.obscure ? `, with ${esc(e.weather.obscure)} Obscurement` : ''} (Rules/14).</p>` : ''}
-      ${e.band && exp ? `<p class="small wl-cell"><span class="lbl">Difficulty · ${esc(e.band.label)}</span>${esc(e.band.exp)} battle: ${esc(exp[0])} EXP on a win, ${esc(exp[1])} on a loss or draw, +${esc(exp[2])} for each enemy Pokemon beyond the party's (Rules/05).</p>` : ''}
-      <span class="spacer-v"></span>
-      ${camp.isOwner ? `<button class="key add-wild" data-id="${esc(e.id)}">Add a wild Pokemon</button>` : ''}
-      <div class="row"><button class="key grow close-enc" data-id="${esc(e.id)}">${left.length ? 'End the encounter' : 'Done'}</button>
-        ${camp.isOwner || e.by === me ? `<button class="key danger-text del-enc" data-id="${esc(e.id)}">Delete</button>` : ''}</div>
-    </section>`;
+    </section>${side}`;
   }
+  /** Whether an encounter has rolls, weather or a difficulty to show beside it. */
+  const hasSide = e => !!(e.steps?.length || e.weather?.battle || e.weather?.obscure || (e.band && E.EXP[e.band.exp]));
 
   function wildRow(e, w) {
     const max = +w.maxHealth || C.pokemonMaxHealth(w);
@@ -395,7 +405,10 @@ export function mount(root, ctx, param = '') {
     const done = !!w.outcome;
     const by = w.caughtBy ? camp.get('trainers', w.caughtBy) : null;
     const cell = (l, v) => `<div class="wl-cell"><span class="lbl">${l}</span><strong>${v}</strong></div>`;
-    const status = (w.status || []).length ? w.status.map(x => `<span class="st-chip">${esc(x)}${done ? '' : ` <button class="icon w-unstatus" data-s="${esc(x)}" aria-label="Remove ${esc(x)}">×</button>`}</span>`).join(' ') : cur <= 0 ? 'Fainted' : 'None';
+    // the status cell is its own control: the conditions it has, each with ×, and a list to add one
+    const chips = (w.status || []).map(x => `<span class="st-chip">${esc(x)}${done ? '' : ` <button class="icon w-unstatus" data-s="${esc(x)}" aria-label="Remove ${esc(x)}">×</button>`}</span>`).join(' ');
+    const status = done ? chips || (cur <= 0 ? 'Fainted' : 'None')
+      : `${chips}${cur <= 0 && !chips ? 'Fainted ' : ''}<select class="w-status add-chip" aria-label="Add a status condition"><option value="">${chips ? '+ Add' : 'None · add…'}</option>${C.STATUSES.filter(x => !(w.status || []).includes(x)).map(x => `<option>${esc(x)}</option>`).join('')}</select>`;
     const extra = [w.size, w.randomSkill && `Skills: ${w.speciesSkill || '—'}, ${w.randomSkill}`, w.teraType && `Tera ${w.teraType}`, w.eggMoves && `${w.eggMoves} egg move${w.eggMoves > 1 ? 's' : ''}`].filter(Boolean);
     return `<article class="scr wild wild-card ${done ? 'done' : ''} ${cur <= 0 && !done ? 'out' : ''}" data-e="${esc(e.id)}" data-w="${esc(w.wid)}">
       <div class="wc-head">${avatar({ species: w.species, gender: w.gender, bg: typeFill(w.types || []), cls: 'big' })}
@@ -410,12 +423,13 @@ export function mount(root, ctx, param = '') {
       <div class="wc-cells">${cell('Catch die', esc(w.catchDie || '?'))}${cell('Status', status)}${cell('Nature', esc(w.nature || '–'))}${cell('Ability', esc(w.ability || '–'))}</div>
       ${extra.length ? `<div class="small muted">${esc(extra.join(' · '))}</div>` : ''}
       ${movesHtml(w, done)}
-      ${done ? '' : `<div class="small ${hm.cannot ? 'warn-text' : ''}">${hm.cannot ? 'Above 75% Health it can\'t be caught. Weaken it first.' : cur <= 0 ? `Fainted: catch it before the battle ends, or it is defeated. Catch modifier +${hm.mod}.` : `Health ${Math.round(hm.pct)}%: catch modifier +${hm.mod}.`}</div>
-      <div class="row wrap tight"><select class="w-status add-chip" aria-label="Add a status condition"><option value="">+ Status</option>${C.STATUSES.filter(x => !(w.status || []).includes(x)).map(x => `<option>${esc(x)}</option>`).join('')}</select>
-        <label class="check small"><input type="checkbox" class="w-boss" ${w.boss ? 'checked' : ''}> Boss (+2)</label></div>
+      ${done ? '' : `<label class="check small"><input type="checkbox" class="w-boss" ${w.boss ? 'checked' : ''}> Boss (+2)</label>
       <span class="spacer-v"></span>
-      <div class="row wc-foot"><button class="primary grow throw">Throw a ball</button><button class="key out" data-o="fled">Fled</button><button class="key out" data-o="defeated">Defeated</button>
-        <button class="icon-key rm-wild" aria-label="Take ${esc(w.species)} out of the encounter" title="Take it out of the encounter">×</button></div>`}
+      <div class="row wc-foot"><button class="primary grow throw" ${hm.cannot ? `title="Above 75% Health it can't be caught. Weaken it first."` : ''}>Throw a ball
+          <span class="sub">${hm.cannot ? 'too healthy to catch' : cur <= 0 ? `fainted · catch +${hm.mod}` : `catch +${hm.mod}`}</span></button>
+        ${menu('End ▾', `<button class="out" data-o="fled">Fled</button><button class="out" data-o="defeated">Defeated</button>
+          <button class="rm-wild">Take it out of the encounter</button>`, { label: `How ${w.species} leaves the encounter`, right: true })}</div>
+      ${cur <= 0 ? '<div class="small muted">Fainted: catch it before the battle ends, or it is defeated.</div>' : ''}`}
     </article>`;
   }
 
@@ -427,9 +441,11 @@ export function mount(root, ctx, param = '') {
       const set = ms.filter(Boolean);
       return `<div class="wc-moves"><span class="lbl">Moves</span>${set.length ? `<div class="small">${set.map(esc).join(' · ')}</div>` : '<div class="small muted">None picked.</div>'}</div>`;
     }
-    return `<div class="wc-moves"><span class="lbl">Moves</span><div class="wc-move-grid">${ms.map((m, i) => `<label class="wc-move">
-        <input class="w-move" data-i="${i}" list="dl-enc-moves" value="${esc(m)}" placeholder="Move ${i + 1}" maxlength="60" autocomplete="off" aria-label="${esc(w.species)} move ${i + 1}">
-        <span class="small muted">${esc(info(m))}</span></label>`).join('')}</div></div>`;
+    // the moves it has, and one empty box for the next (not four empty boxes for a Pokemon with none yet)
+    const next = ms.findIndex(x => !x);
+    return `<div class="wc-moves"><span class="lbl">Moves${ms.some(Boolean) ? '' : ' <span class="muted">· none yet</span>'}</span><div class="wc-move-grid">${ms.map((m, i) => (m || i === next ? `<label class="wc-move">
+        <input class="w-move" data-i="${i}" list="dl-enc-moves" value="${esc(m)}" placeholder="${m ? `Move ${i + 1}` : '+ Add a move'}" maxlength="60" autocomplete="off" aria-label="${esc(w.species)} move ${i + 1}">
+        <span class="small muted">${esc(info(m))}</span></label>` : '')).join('')}</div></div>`;
   }
 
   async function changeWild(eid, wid, fn, label) {
@@ -476,36 +492,31 @@ export function mount(root, ctx, param = '') {
     const skipped = skip().map(n => n.toLowerCase());
     const tables = [...R.tables.values()].filter(t => !['who', 'what', 'where', 'why', 'reaction', ...skipped].includes(t.name.toLowerCase())).sort((a, b) => String(a.name ?? '').localeCompare(String(b.name ?? '')));
     const holders = [...ts.map(t => [t.id, t.name]), ['stash', 'Party stash']];
-    return `<div class="loot-dash">
-    <section class="scr lt-panel"><div class="lbl">Loot</div><h2 class="g">Item drops</h2>
-      <form class="row wrap loot-form"><label>Table <select name="table">${tables.map(t => `<option value="${esc(t.name)}" ${t.name === state.lootTable ? 'selected' : ''}>${esc(t.name.replace(/([a-z])([A-Z])/g, '$1 $2'))} (d${esc(t.sides)})</option>`).join('')}</select></label>
+    const giveTo = holders.some(([id]) => id === state.lootHolder) ? state.lootHolder : holders[0][0];
+    const pick = (cls, cur, label) => `<select class="${cls}" aria-label="${label}">${holders.map(([id, n]) => `<option value="${esc(id)}" ${id === cur ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>`;
+    const many = state.loot.length > 1;
+    const price = l => (R.items.has(l.name) ? (C.itemPrice(R.items.get(l.name)) ? `<span class="lt-price">${P(C.itemPrice(R.items.get(l.name)))}</span>` : '')
+      : E.isKeepsake(l.note) ? '' : `<span class="badge warn small">${E.isPrompt(l.name) ? 'Make it up' : 'Not in the item list'}</span>`);
+    return `<div class="loot-dash one">
+    <section class="scr lt-panel"><h2 class="g">Item drops</h2>
+      <form class="row wrap loot-form"><label>Table <select name="table">${tables.map(t => `<option value="${esc(t.name)}" ${t.name === state.lootTable ? 'selected' : ''}>${esc(tableName(t.name))} (d${esc(t.sides)})</option>`).join('')}</select></label>
         <label>Times <input name="times" type="number" min="1" max="10" value="${esc(state.lootTimes)}" class="pts" inputmode="numeric"></label>
-        <button class="primary" ${tables.length ? '' : 'disabled'}>Roll</button></form>
-      <p class="muted small">Interesting Item names a second table and rolls it. Pickup and Pickup (official) are the ability's tables. Check each result, then add it to a bag.${skipped.length ? ' Crafting is off for this campaign, so the ingredient tables are left out and a roll that lands on one is rolled again.' : ''}</p>
-      ${state.loot.length ? `<ul class="plain loot-list">${state.loot.map((l, i) => `<li class="row wrap" data-i="${i}">
-        <input class="loot-name" value="${esc(l.name)}" list="dl-enc-items" maxlength="60" aria-label="Item">
-        ${l.note ? `<span class="small muted">${esc(l.note)}</span>` : ''}
-        ${R.items.has(l.name) ? (C.itemPrice(R.items.get(l.name)) ? `<span class="small muted">${P(C.itemPrice(R.items.get(l.name)))}</span>` : '') : E.isKeepsake(l.note) ? '' : `<span class="badge warn small" title="Not in the item list">${E.isPrompt(l.name) ? 'Make it up' : 'Not in the item list'}</span>`}
-        <span class="small muted">${esc(l.chain)}</span><span class="spacer"></span>
-        <select class="loot-holder" aria-label="Whose bag">${holders.map(([id, n]) => `<option value="${esc(id)}" ${id === l.holder ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>
-        <button class="small loot-add">Add</button><button class="icon loot-drop" aria-label="Discard">×</button></li>`).join('')}</ul>
-        <div class="row end"><button class="loot-clear small">Clear</button><button class="loot-all primary small">Add all</button></div>` : ''}
-    </section>
-    <section class="scr lt-panel"><div class="lbl">After a trainer battle</div><h2 class="g">Social Media Sticker</h2>
-      <p class="muted small">After a win against a trainer, register it with the League for a sticker based on their Ace.</p>
-      ${ts.length ? `<form class="sticker-form stk-form">
-        <label class="stk-f"><span class="lbl">Winner</span><select name="t">${ts.map(t => `<option value="${esc(t.id)}">${esc(t.name)}</option>`).join('')}</select></label>
-        <label class="stk-f"><span class="lbl">Ace</span><input name="ace" placeholder="Pokemon" list="dl-enc-species" maxlength="60" required autocomplete="off"></label>
-        <label class="stk-f"><span class="lbl">Trainer</span><input name="from" placeholder="Who you beat" maxlength="60" required></label>
-        <label class="stk-f"><span class="lbl">Date</span><input name="date" type="date" value="${esc(C.gameDate(camp))}"></label>
-        <button class="primary stk-add end">Add sticker</button></form>` : ''}
+        <button class="primary" ${tables.length ? '' : 'disabled'}>Roll</button>
+        ${help(`Interesting Item names a second table and rolls it. Pickup and Pickup (official) are the ability's tables. Check each result, then add it to a bag. The rolls also go to the chat.${skipped.length ? ' Crafting is off for this campaign, so the ingredient tables are left out and a roll that lands on one is rolled again.' : ''}`)}</form>
+      ${state.loot.length ? `<ul class="plain loot-list">${state.loot.map((l, i) => `<li data-i="${i}">
+        <div class="row wrap lt-line"><input class="loot-name" value="${esc(l.name)}" list="dl-enc-items" maxlength="60" aria-label="Item">${price(l)}
+          ${many ? `<span class="lt-to">→ ${pick('loot-holder', l.holder, 'Whose bag')}</span>` : ''}
+          <button class="icon loot-drop" aria-label="Leave ${esc(l.name)} out" title="Leave it out">×</button></div>
+        <div class="small muted lt-chain">${esc([l.chain, l.note].filter(Boolean).join(' · '))}</div></li>`).join('')}</ul>
+        <div class="row wrap lt-foot"><label class="small">${many ? 'Give them all to' : 'Give it to'} ${pick('loot-give', giveTo, 'Whose bag')}</label>
+          <span class="spacer"></span><button class="loot-clear small">Clear</button><button class="loot-all primary">Add ${many ? `all ${state.loot.length}` : 'it'}</button></div>` : ''}
     </section></div>`;
   }
 
   async function rollLoot(table, times) {
-    const holder = mine()[0]?.id || 'stash';
+    const holder = state.lootHolder || mine()[0]?.id || 'stash';
     for (let i = 0; i < times; i++) {
-      const chain = await logged(x => `Loot: ${x.map(chainStep).join(' → ')} → ${x[x.length - 1].text}`, r => E.rollTable(R.tables, table, r, { skip: skip() }));
+      const chain = await logged(x => `loot: ${x[x.length - 1].text} (${x.map(chainStep).join(' → ')})`, r => E.rollTable(R.tables, table, r, { skip: skip() }));
       const it = E.resultItem(chain[chain.length - 1].text);
       state.loot.push({ name: it.name || chain[chain.length - 1].text, note: it.note, holder, chain: chain.map(chainStep).join(' → ') });
     }
@@ -526,13 +537,13 @@ export function mount(root, ctx, param = '') {
     const edit = camp.isOwner;
     const dis = edit ? '' : 'disabled';
     const m = modal('Encounter settings', `<form class="form enc-settings">
-      <p class="muted small">An encounter has one Pokemon per player (the GM doesn't count). The Rank option moves their Rank from the party average; the Number option keeps the average and adds or takes away Pokemon (at least 1). ${edit ? 'Changes apply to the next roll.' : 'Only the campaign owner can change them.'}</p>
       <label>Default encounter DC <input name="dc" type="number" min="1" max="30" value="${esc(s.dc)}" ${dis} inputmode="numeric"></label>
-      <div class="wild-wrap"><table class="items"><thead><tr><th>2d6</th><th>Rank option: Ranks ±</th><th>Number option: Pokemon ±</th><th>EXP band</th></tr></thead><tbody>
+      <p class="muted small">How the difficulty roll changes an encounter of one Pokemon per player. Each encounter uses one of the two columns: you pick Rank or Number when you roll it. ${help('Rank moves the Pokemon\'s Rank up or down from the party average. Number keeps the average Rank and adds or takes away Pokemon (at least 1). The GM doesn\'t count as a player.')}${edit ? '' : ' Only the campaign owner can change these.'}</p>
+      <div class="wild-wrap"><table class="items enc-bands"><thead><tr><th>Difficulty (2d6)</th><th>Rank ±</th><th>Pokemon ±</th><th class="muted">EXP band</th></tr></thead><tbody>
         ${s.bands.map((b, i) => `<tr><td>${esc(b.label)} (to ${esc(b.top)})</td>
           <td><input type="number" class="pts" name="rank${i}" value="${esc(b.rankStep)}" min="-5" max="5" ${dis} aria-label="${esc(b.label)} Rank step"></td>
           <td><input type="number" class="pts" name="extra${i}" value="${esc(b.extra)}" min="-5" max="6" ${dis} aria-label="${esc(b.label)} Pokemon more or fewer"></td>
-          <td>${esc(b.exp)}</td></tr>`).join('')}</tbody></table></div>
+          <td class="muted small">${esc(b.exp)}</td></tr>`).join('')}</tbody></table></div>
       <div class="row end"><button type="button" class="cancel">${edit ? 'Cancel' : 'Close'}</button>${edit ? '<button type="button" class="reset">Defaults</button><button class="primary">Save</button>' : ''}</div></form>`);
     const f = m.el.querySelector('form');
     m.el.querySelector('.cancel').onclick = m.close;
@@ -587,7 +598,6 @@ export function mount(root, ctx, param = '') {
       if (b.matches('.rm-wild')) return run(async () => { const x = camp.get('encounters', eid); const w = x.wild.find(y => y.wid === wid); x.wild = x.wild.filter(y => y.wid !== wid); await camp.put('encounters', x, `Encounter: took ${w?.species} out`); });
     }
     const lrow = b.closest('.loot-list li');
-    if (b.matches('.loot-add') && lrow) return run(async () => { const msg = await addLoot(+lrow.dataset.i); if (msg) toast(`Added: ${msg}.`); draw(true); });
     if (b.matches('.loot-drop') && lrow) { state.loot.splice(+lrow.dataset.i, 1); return draw(true); }
     if (b.matches('.loot-clear')) { state.loot = []; return draw(true); }
     if (b.matches('.loot-all')) return run(async () => { const out = []; while (state.loot.length) { const msg = await addLoot(0); if (!msg) state.loot.shift(); else out.push(msg); } toast(`Added ${out.length} item${out.length === 1 ? '' : 's'}.`); draw(true); });
@@ -626,6 +636,8 @@ export function mount(root, ctx, param = '') {
       if (el.matches('.loot-name')) l.name = el.value.trim();
       if (el.matches('.loot-holder')) l.holder = el.value;
     }
+    if (el.matches('.loot-give')) { state.lootHolder = el.value; for (const l of state.loot) l.holder = el.value; return draw(true); }
+    if (el.matches('.dc')) { const s = el.closest('.dc-edit')?.querySelector('summary strong'); if (s) s.textContent = el.value; }
   });
 
   root.addEventListener('submit', e => {
@@ -634,14 +646,6 @@ export function mount(root, ctx, param = '') {
     if (f.matches('.loot-form')) return run(async () => {
       state.lootTable = f.table.value; state.lootTimes = Math.max(1, Math.min(10, +f.times.value || 1));
       await rollLoot(state.lootTable, state.lootTimes); draw(true);
-    });
-    if (f.matches('.sticker-form')) return run(async () => {
-      const t = camp.get('trainers', f.t.value);
-      const ace = [...R.dex.keys()].find(k => k.toLowerCase() === f.ace.value.trim().toLowerCase()) || f.ace.value.trim();
-      const sticker = { name: ace, from: f.from.value.trim(), date: f.date.value || C.gameDate(camp) };
-      await camp.put('trainers', { ...t, stickers: [...(t.stickers || []), sticker] }, `Sticker: ${ace} (beat ${sticker.from})`);
-      toast(`${t.name} got a ${ace} sticker.`);
-      draw(true);
     });
   });
 

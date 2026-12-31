@@ -442,7 +442,7 @@ export function mount(root, ctx, param = '') {
     const waiting = camp.all('trades').filter(x => x.status === 'offered' && (x.npc ? x.a.owner === camp.me.email : x.b.owner === camp.me.email)).length;
     return `<div class="lbl">Here</div>
       ${wildHere && owner ? `<a class="primary big-end rg-go" href="#encounters/place/loc:${esc(p.id)}">Roll an encounter here</a>` : ''}
-      <a class="key" href="#travel">${W.partyPlaceId(camp) === p.id ? `Travel from ${esc(p.name)}` : 'Travel'}</a>
+      ${owner ? `<a class="key" href="#travel">${W.partyPlaceId(camp) === p.id ? `Travel from ${esc(p.name)}` : 'Travel'}</a>` : ''}
       ${p.services && p.services.pokemart !== false ? `<a class="key" href="#marts/${esc(p.id)}">Open the mart</a>` : ''}
       <a class="key" href="#trades">Trades${waiting ? ` · ${waiting} waiting for you` : ''}</a>
       <a class="key" href="#notes/new/place/${esc(p.id)}">+ Note about ${esc(p.name)}</a>

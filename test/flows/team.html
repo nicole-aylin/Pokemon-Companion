@@ -29,9 +29,8 @@ await t("Health − and + change the trainer's Health, within its maximum", asyn
   await app.click(stepper('trainers:t1', 'health', 'minus'));
   await app.waitFor(() => tr().health === 12);
   await app.click(stepper('trainers:t1', 'health', 'plus'));
-  await app.click(stepper('trainers:t1', 'health', 'plus'));   // already at the maximum, 13
   await app.waitFor(() => tr().health === 13);
-  await sleep(100);
+  await app.waitFor(() => stepper('trainers:t1', 'health', 'plus')?.disabled);   // at the maximum, 13: + is off
   eq(tr().health, 13);
   app.noErrors();
 });
@@ -231,13 +230,14 @@ await t('a Self-target move shows "[Name]: [Move]" on the display, and opens no 
   app.noErrors();
 });
 
-await t('Pokedex: Mark seen, Mark caught and Not caught', async () => {
+await t('Pokedex: mark seen from the search, then Mark caught and Not caught', async () => {
   await app.click('[data-tab="dex"]');
   const name = 'Charmander';
-  const tile = await app.waitFor(() => app.$(`.dex-pick[data-s="${name}"]`));
-  ok(tile.classList.contains('unknown'), tile.className);
-  await app.click(tile);
-  await app.click('.dex-mark[data-k="seen"]');
+  await app.waitFor(() => app.$('.dex-filter[data-f="seen"].on'), { what: 'the Pokedex starts on Seen' });
+  ok(!app.$(`.dex-pick[data-s="${name}"]`), 'an unseen species is not listed under Seen');
+  ok(!app.$('.add-dex'), 'no second input');
+  app.fill('.dex-search', name.toLowerCase());
+  await app.click('.dex-found .dex-mark[data-k="seen"]');
   await app.waitFor(() => tr().dex.seen.includes(name));
   await app.click('.dex-mark[data-k="caught"]');
   await app.waitFor(() => tr().dex.caught.includes(name));

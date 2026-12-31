@@ -58,6 +58,22 @@ export function flowerAt(camp, iso, { placeId = partyPlaceId(camp), climate = ''
 }
 
 /**
+ * The flower a day's weather was rolled (or set) on, from the key saved with it, so the screen can
+ * show that flower with the day's hex lit even after the party has moved to another climate.
+ * Returns null if the weather has no flower, or its biome's own flower is gone.
+ */
+export function flowerOfWeather(camp, w) {
+  const key = w?.flower?.key;
+  if (!key) return null;
+  const [kind, id, se] = key.split(':');
+  if (kind === 'biome') {
+    const b = camp.get('biomes', id);
+    return b?.flowers?.[se] ? { cells: b.flowers[se], source: 'biome', key, biome: b, climate: w.climate, season: se } : null;
+  }
+  return { ...T.flowerFor(T.settingsOf(camp), { climate: id, season: se }), climate: id, season: se, biome: null };
+}
+
+/**
  * Rolls a day's weather on the hex flower and saves it on the day: 2d6 from yesterday's hex (the
  * centre if yesterday has none). The hex carries over when the flower changes (a new season or
  * biome), since every flower runs mild at the bottom to harsh at the top. Logs the 2d6.

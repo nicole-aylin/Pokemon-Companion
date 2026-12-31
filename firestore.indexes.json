@@ -142,6 +142,11 @@
       "indexes": []
     },
     {
+      "collectionGroup": "gm_days",
+      "fieldPath": "json",
+      "indexes": []
+    },
+    {
       "collectionGroup": "gm_history",
       "fieldPath": "json",
       "indexes": []
@@ -183,6 +188,11 @@
     },
     {
       "collectionGroup": "gm_rumors",
+      "fieldPath": "json",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "gm_travel",
       "fieldPath": "json",
       "indexes": []
     },

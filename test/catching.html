@@ -129,7 +129,7 @@ await t('an automatic catch joins the team, with Friendship, a note and a dex en
   eq(used(camp).map(e => e.item), ['Master Ball']);
   const [pk] = camp.all('pokemon');
   eq([pk.trainerId, pk.owner, pk.place, pk.species, pk.companion], ['t1', 'me@x', 'team', 'Pikachu', { kind: 'friendship', points: 2 }]);
-  eq(pk.notes, 'Caught in a Master Ball at Route 1, Thu 31 Dec.');
+  eq(pk.notes, 'Caught in a Master Ball at Route 1, Thu 31 Dec 2026.');
   eq(pk.health, 8, 'not healed');
   const w = camp.get('encounters', 'e1').wild[0];
   eq([w.outcome, w.caughtBy, w.pokemonId], ['caught', 't1', pk.id]);

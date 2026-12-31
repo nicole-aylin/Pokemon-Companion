@@ -14,7 +14,8 @@
 //
 // Records:
 //   meta/calendar      { current }   the in-game date (ISO), shared so any player can end a day
-//   days/{iso}         { date, events [{text, by}], ended, end {...} }
+//   days/{iso}         { date, events [{text, by}], planned [{text, by}], ended, end {...} }
+//   gm_days/{iso}      { date, events [{text, by}], planned [{text, by}] }: the GM's secret ones (owner only)
 //   activities/{id}    { date, trainerId, owner, type, night, pokemon [ids], applied [{pid, exp,
 //                        friendship, before, after}], funds, ledgerId, note, by, at }
 import { trainingLimit, COMPANION, speciesInfo } from './characters.js';
@@ -34,10 +35,11 @@ export function longDate(iso) {
   if (!d) return '';
   return `${WEEKDAYS[d.getUTCDay()]} ${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
 }
+/** "Sat 31 Aug 1996": the app's one date format. */
 export function shortDate(iso) {
   const d = realDate(iso);
   if (!d) return '';
-  return `${WEEKDAYS[d.getUTCDay()].slice(0, 3)} ${d.getUTCDate()} ${MONTHS[d.getUTCMonth()].slice(0, 3)}`;
+  return `${WEEKDAYS[d.getUTCDay()].slice(0, 3)} ${d.getUTCDate()} ${MONTHS[d.getUTCMonth()].slice(0, 3)} ${d.getUTCFullYear()}`;
 }
 const SOUTH = ['Summer', 'Summer', 'Autumn', 'Autumn', 'Autumn', 'Winter', 'Winter', 'Winter', 'Spring', 'Spring', 'Spring', 'Summer'];
 const OPPOSITE = { Summer: 'Winter', Winter: 'Summer', Autumn: 'Spring', Spring: 'Autumn' };
@@ -350,3 +352,5 @@ export function chunkLines(header, lines, limit = 1900) {
 }
 
 export const DISCORD_PREFIXES = ['https://discord.com/api/webhooks/', 'https://discordapp.com/api/webhooks/'];
+/** Where a campaign's Discord webhook is kept: on the owner's device only (localStorage). */
+export const WEBHOOK_STORE = cid => `utt:webhook:${cid}`;

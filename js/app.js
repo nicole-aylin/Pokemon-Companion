@@ -9,6 +9,7 @@ import { connect, firebaseEnabled } from './backend.js';
 import { Campaign } from './store.js';
 import { esc } from './ui.js';
 import { shortDate } from './days.js';
+import { uiIcon } from './icons.js';
 import * as mapView from './views/map.js';
 import * as chatView from './views/chat.js';
 import { startSettling } from './trades.js';
@@ -20,15 +21,15 @@ import { startHousekeeping } from './housekeeping.js';
 // belongs to one of them (navAs). A tab with `sections` shows them as tabs along the top of each of
 // its screens. Dice, Oracle and Rules aren't tabs: header buttons open them over the current screen.
 // the Team screen's collections: the Bag is the same screen on another tab
-const TEAM_NEEDS = ['breeding', 'eggs', 'ledger', 'locations', 'notes', 'pokemon', 'rules', 'trainers'];
+const TEAM_NEEDS = ['activities', 'breeding', 'days', 'eggs', 'ledger', 'locations', 'notes', 'pokemon', 'rules', 'trainers'];   // the Box tab holds Breeding too
 const VIEWS = {
   team: { label: 'Team', icon: '☺', load: () => import('./views/team.js'), needsCampaign: true, needs: TEAM_NEEDS },
   battles: { label: 'Battle', icon: '⚔', load: () => import('./views/battle.js'), needsCampaign: true, sections: ['encounters', 'battles', 'contests'], tabLabel: 'Battles', needs: ['battles', 'biomes', 'encounters', 'gm_npcs', 'ledger', 'npcs', 'pokemon', 'trainers'] },
-  calendar: { label: 'Calendar', icon: '▦', load: () => import('./views/calendar.js'), needsCampaign: true, sections: ['calendar', 'travel', 'notes'], tabLabel: 'Calendar', needs: ['activities', 'biomes', 'chat', 'days', 'eggs', 'journeys', 'ledger', 'notes', 'pokemon', 'rolls', 'trainers'] },
+  calendar: { label: 'Calendar', icon: '▦', load: () => import('./views/calendar.js'), needsCampaign: true, sections: ['calendar', 'travel', 'notes'], tabLabel: 'Calendar', needs: ['activities', 'biomes', 'chat', 'days', 'eggs', 'gm_days', 'journeys', 'ledger', 'notes', 'pokemon', 'rolls', 'trainers'] },
   region: { label: 'World', icon: '⌖', load: () => import('./views/region-view.js'), needsCampaign: true, sections: ['region', 'map', 'story', 'marts'], tabLabel: 'Region', needs: ['biomes', 'gm_lists', 'gm_locations', 'gm_notes', 'gm_npcs', 'locations', 'notes', 'npcs', 'regions', 'rules', 'swarms'] },
   campaigns: { label: 'Campaigns', icon: '◫', load: () => import('./views/campaigns.js'), needsCampaign: false, sections: ['campaigns', 'history'], needs: ['trainers'] },
   // reached from those
-  encounters: { label: 'Wild', load: () => import('./views/encounters.js'), needsCampaign: true, hidden: true, navAs: 'battles', needs: ['biomes', 'encounters', 'gm_locations', 'ledger', 'locations', 'pokemon', 'rules', 'swarms', 'trainers'] },
+  encounters: { label: 'Encounters', load: () => import('./views/encounters.js'), needsCampaign: true, hidden: true, navAs: 'battles', needs: ['biomes', 'encounters', 'gm_locations', 'ledger', 'locations', 'pokemon', 'rules', 'swarms', 'trainers'] },
   contests: { label: 'Contests', load: () => import('./views/contests.js'), needsCampaign: true, hidden: true, navAs: 'battles', needs: ['contests', 'locations', 'npcs', 'pokemon', 'trainers'] },
   // only where there's a map to see: a campaign that has one, or (owner only, to load it) a Tasmere
   // campaign, the one region with a map file
@@ -42,14 +43,14 @@ const VIEWS = {
   bag: { label: 'Bag', load: () => import('./views/team.js'), opts: { tab: 'bag' }, needsCampaign: true, hidden: true, navAs: 'team', needs: TEAM_NEEDS },
   breeding: { label: 'Breeding', load: () => import('./views/team.js'), opts: { tab: 'breeding' }, needsCampaign: true, hidden: true, navAs: 'team', needs: ['activities', 'breeding', 'days', 'eggs', 'ledger', 'notes', 'pokemon', 'rules', 'trainers'] },
   notes: { label: 'Notes', load: () => import('./views/notes.js'), needsCampaign: true, hidden: true, navAs: 'calendar', needs: ['gm_locations', 'gm_npcs', 'locations', 'notes', 'npcs', 'pokemon', 'trainers'] },
-  travel: { label: 'Travel', load: () => import('./views/travel.js'), needsCampaign: true, hidden: true, navAs: 'calendar', needs: ['activities', 'biomes', 'days', 'gm_locations', 'journeys', 'locations', 'stock', 'trainers'] },
+  travel: { label: 'Travel', load: () => import('./views/travel.js'), needsCampaign: true, hidden: true, navAs: 'calendar', gmOnly: true, needs: ['activities', 'biomes', 'days', 'gm_locations', 'gm_travel', 'journeys', 'locations', 'pokemon', 'stock', 'trainers'] },
   trades: { label: 'Trades', load: () => import('./views/trades.js'), needsCampaign: true, hidden: true, navAs: 'region', section: 'region', needs: ['ledger', 'pokemon', 'trainers'] },
 };
 // The pop-ups the header opens over the current screen. Their old addresses (#dice, #oracle,
 // #lookup/<search>) open them too. A pop-up that `keep`s stays open when the screen changes (the chat
 // is a side panel on wide screens).
 const POPUPS = {
-  chat: { label: 'Chat', icon: '✉', mod: chatView, needsCampaign: true, keep: true, about: 'Chat: talk in and out of character', needs: ['chat', 'gm_locations', 'gm_npcs', 'handouts', 'locations', 'npcs', 'pokemon', 'reactions', 'rolls', 'rules', 'seen', 'trainers'] },
+  chat: { label: 'Chat', icon: uiIcon('chat', 14), mod: chatView, needsCampaign: true, keep: true, about: 'Chat: talk in and out of character', needs: ['chat', 'gm_locations', 'gm_npcs', 'handouts', 'locations', 'npcs', 'pokemon', 'reactions', 'rolls', 'rules', 'seen', 'trainers'] },
   dice: { label: 'Dice', icon: '⚄', load: () => import('./views/dice-view.js'), needsCampaign: true, about: 'Dice: roll, and the roll log', needs: ['pokemon', 'rolls', 'trainers'] },
   oracle: { label: 'Oracle', icon: '◎', load: () => import('./views/oracle.js'), needsCampaign: true, about: 'Oracle: the 1d20 oracle', needs: ['locations', 'notes', 'npcs', 'pokemon', 'rolls', 'threads', 'trainers'] },
   lookup: { label: 'Rules', icon: '❖', load: () => import('./views/lookup.js'), needsCampaign: false, about: 'Rules: look up the rules and data', needs: ['pokemon', 'rules', 'trainers'] },
@@ -195,6 +196,7 @@ function route() {
   let name = head || (ctx.campaign ? 'team' : 'campaigns');
   if (!VIEWS[name]) name = 'campaigns';
   if (VIEWS[name].needsCampaign && !ctx.campaign) name = 'campaigns';
+  if (VIEWS[name].gmOnly && !ctx.campaign?.isOwner) { name = VIEWS[name].navAs; history.replaceState(null, '', `#${name}`); }   // the GM's screens (Travel)
   mounted?.view.unmount?.();
   if (!POPUPS[popup?.name]?.keep || !ctx.campaign) closePopup();
   document.querySelectorAll('.modal-wrap:not(.keep-open)').forEach(m => m.remove()); // a dialog belongs to the view it came from
@@ -239,15 +241,25 @@ function lateArrival(camp, coll, reader) {
     if (camp !== ctx.campaign) return;
     if (mounted) {
       mounted.view.unmount?.();
-      mounted.root.replaceChildren();
+      mounted.root = freshRoot(mounted.root);
       mounted.view = safeMount(VIEWS[mounted.name], mounted.root, mounted.param);
     }
     if (popup) {
       popup.view.unmount?.();
-      popup.root.replaceChildren();
+      popup.root = freshRoot(popup.root);
       popup.view = safeMount(POPUPS[popup.name], popup.root, popup.param);
     }
   }, 150);
+}
+
+/**
+ * Swaps a view's element for an empty copy before it is mounted again. Mounting into the
+ * old element would keep its event listeners, so every click and submit would run twice.
+ */
+function freshRoot(old) {
+  const root = old.cloneNode(false);
+  old.replaceWith(root);
+  return root;
 }
 
 // ---------------------------------------------------------------- when a screen breaks
@@ -285,7 +297,7 @@ function refreshSections() {
 function sectionTabs(name) {
   const tab = VIEWS[name].sections ? name : VIEWS[name].navAs;
   // a section can show only sometimes (`when`), but the screen that's open always keeps its tab
-  const list = (VIEWS[tab]?.sections || []).filter(k => (!VIEWS[k].needsCampaign || ctx.campaign) && (!VIEWS[k].when || k === name || (ctx.campaign && VIEWS[k].when(ctx.campaign))));
+  const list = (VIEWS[tab]?.sections || []).filter(k => (!VIEWS[k].needsCampaign || ctx.campaign) && (!VIEWS[k].gmOnly || ctx.campaign?.isOwner) && (!VIEWS[k].when || k === name || (ctx.campaign && VIEWS[k].when(ctx.campaign))));
   if (list.length < 2) return [];
   const here = VIEWS[name].section || name;
   const el = document.createElement('nav');
@@ -302,7 +314,7 @@ let popup = null;   // { name, view, close }
 function openPopup(name, param = '') {
   const p = POPUPS[name];
   if (!p || (p.needsCampaign && !ctx.campaign)) return;
-  if (popup?.name === name) return;
+  if (popup?.name === name && (!param || param === popup.param)) return;   // a link to another section opens it afresh
   closePopup();
   const m = modal(p.label, '', { onClose: () => { if (popup?.close === m.close) { popup.view.unmount?.(); popup = null; renderHeader(); } } });
   m.el.classList.add('popup-modal', `${name}-modal`);
@@ -318,13 +330,14 @@ function closePopup() { popup?.close(); }
 function renderHeader() {
   const c = ctx.campaign;
   const waiting = ctx.backend.waiting || 0;
+  // the save status is a light: green when synced, red while syncing or offline. Its words are the hover.
   const status = ctx.backend.status === 'offline'
-    ? `Offline${waiting ? ` · ${waiting} change${waiting > 1 ? 's' : ''} to send` : ''}`
-    : ({ local: 'This browser only', synced: waiting ? 'Saving…' : 'Synced' }[ctx.backend.status] || '');
+    ? `Offline${waiting ? ` · ${waiting} change${waiting > 1 ? 's' : ''} to send` : ''}. Your changes are saved on this device and sent when the connection returns.`
+    : ({ local: 'This browser only', synced: waiting ? 'Syncing' : 'Synced' }[ctx.backend.status] || '');
   document.getElementById('top').innerHTML = `
     <span class="lens" aria-hidden="true"></span><span class="lights" aria-hidden="true"><i></i><i></i><i></i></span>
     <span class="brand-block"><a class="brand" href="#campaigns">Tasmere Companion</a>
-      <span class="current">${c ? `${esc(c.record.name)}${c.today() ? ` · ${esc(shortDate(c.today()))}` : ''}${c.isOwner ? ' · Owner' : ''}` : 'No campaign open'}</span></span>
+      <span class="current">${c ? `${esc(c.record.name)}${c.today() ? ` · ${esc(shortDate(c.today()))}` : ''}` : 'No campaign open'}</span></span>
     <span class="spacer"></span>
     <span class="pop-btns">${Object.entries(POPUPS).filter(([, p]) => !p.needsCampaign || c).map(([k, p]) => {
       const n = k === 'chat' && popup?.name !== 'chat' ? chatView.unread(c) : 0;
@@ -332,7 +345,7 @@ function renderHeader() {
       return `<button class="pop-btn" data-pop="${k}" aria-label="${esc(about)}" title="${esc(p.label)}"><span aria-hidden="true">${p.icon}</span><span class="lbl">${esc(p.label)}</span>${n ? `<span class="unread" aria-hidden="true">${n > 99 ? '99+' : n}</span>` : ''}</button>`;
     }).join('')}</span>
     <button class="tools-btn" aria-haspopup="menu" aria-controls="tools-menu" aria-expanded="${toolsOpen()}">Tools <span aria-hidden="true">▾</span></button>
-    <span class="sync ${esc(ctx.backend.status)}${waiting ? ' saving' : ''}" title="${ctx.backend.status === 'offline' ? 'No connection. Your changes are saved on this device and sent when the connection returns.' : 'Where your changes are saved'}">${status}</span>
+    <span class="sync ${esc(ctx.backend.status)}${waiting ? ' saving' : ''}" role="img" aria-label="${esc(status)}" title="${esc(status)}"></span>
     ${ctx.backend.signOut ? `<button class="link signout" title="${esc(ctx.backend.me.email)}">Sign out</button>` : ''}`;
   document.querySelector('#top .signout')?.addEventListener('click', () => ctx.backend.signOut());
   document.querySelectorAll('#top .pop-btn').forEach(b => b.addEventListener('click', () => openPopup(b.dataset.pop)));

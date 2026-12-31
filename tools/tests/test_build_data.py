@@ -197,3 +197,17 @@ class RealRulesData(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class Chapters(unittest.TestCase):
+    def test_sections_become_rows(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / '02-Test.md'
+            p.write_text('# Making a Trainer\n\nIntro.\n\n## Honour 🏠\n\nSpend 1 to reroll.\n\n'
+                         '### Gaining it\n\n- Selfless acts\n\n```\n# not a heading\n```\n\n## GM-only notes\n\nSecret.\n\n## Empty\n',
+                         encoding='utf-8')
+            t = B.parse_chapters([p])['tables'][0]
+        self.assertEqual(t['section'], 'Making a Trainer')
+        self.assertEqual(t['columns'], ['Rule', 'Text'])
+        self.assertEqual([r['Rule'] for r in t['rows']], ['Honour', 'Gaining it'], '🏠 dropped; GM-only and empty sections left out')
+        self.assertIn('# not a heading', t['rows'][1]['Text'], 'a code block is kept whole')

@@ -21,6 +21,7 @@ import { esc, md, mdBlock, toast, confirmBox, when, modal } from '../ui.js';
 import { parse, roll, formatExpr, DiceError } from '../dice.js';
 import { shortDate } from '../days.js';
 import { avatar, hasSprite, asDataUrl } from '../sprites.js';
+import { uiIcon } from '../icons.js';
 import { EMOJI, recentEmoji, useEmoji, convertSpan, convertLast, codeOf } from '../emoji.js';
 import { uploadsOn, uploadFile, deleteFile, newId } from '../backend.js';
 import { partyPlaceId, publicName, weatherOn } from '../weather.js';
@@ -168,9 +169,20 @@ export function mount(root, ctx) {
     if (typeof m.sticker !== 'string' || !m.sticker) return '';
     return `<span class="ch-sticker" title="${esc(m.sticker)}">${avatar({ species: m.sticker, label: m.sticker, bg: '#6b7380', cls: 'sticker' })}<span class="sr-only">Sticker: ${esc(m.sticker)}</span></span>`;
   }
-  function rollHtml(r) {
-    return `<li class="ch-roll"><span class="ch-roll-pill"><span class="ch-die" aria-hidden="true">⚄</span><span><strong>${esc(String(r.byName || r.by || '').split(' ')[0])}</strong> rolled ${esc(r.expr || '')}${r.why ? ` · ${esc(r.why)}` : ''}</span><strong class="ch-total">${esc(r.result?.total ?? '')}</strong></span></li>`;
+  /** One roll, or a run of rolls by the same person for the same thing, as one line with every total. */
+  function rollHtml(rs) {
+    const r = rs[0];
+    const exprs = [...new Set(rs.map(x => x.expr || ''))];
+    const same = exprs.length === 1;
+    // a table roll (loot, an encounter) is several dice, one a table: the purpose says it all, so the
+    // dice are left to the hover ("rolled d100, d737" means nothing to a player)
+    const chain = same && r.why && /,/.test(exprs[0]);
+    const totals = rs.map(x => `<strong class="ch-total"${same ? '' : ` title="${esc(x.expr || '')}"`}>${esc(x.result?.total ?? '')}</strong>`).join('');
+    return `<li class="ch-roll"><span class="ch-roll-pill"><span class="ch-die" aria-hidden="true">⚄</span><span${chain ? ` title="${esc(exprs[0])}"` : ''}><strong>${esc(String(r.byName || r.by || '').split(' ')[0])}</strong> rolled ${same && !chain ? esc(exprs[0]) : ''}${rs.length > 1 ? `${same && !chain ? ' ' : ''}×${rs.length}` : ''}${r.why ? `${chain && rs.length < 2 ? '' : ' · '}${esc(r.why)}` : ''}</span><span class="ch-totals">${totals}</span></span></li>`;
   }
+  /** Whether a roll joins the run before it: same person, same purpose, same day, close in time. */
+  const sameRun = (a, b) => a?.t === 'roll' && b?.t === 'roll' && (a.r.by || '') === (b.r.by || '') && (a.r.why || '') === (b.r.why || '')
+    && (a.gameDate || '') === (b.gameDate || '') && Math.abs(b.at - a.at) < GROUP_GAP;
 
   /** The capped collections the feed is drawn from that may have older messages. */
   const olderColls = () => ['chat', ...camp.whisperColls].filter(c => camp.hasOlder(c));
@@ -189,7 +201,13 @@ export function mount(root, ctx) {
     const out = [];
     items.forEach((it, i) => {
       if (it.gameDate && it.gameDate !== day) { day = it.gameDate; out.push(`<li class="ch-day"><span>${esc(shortDate(day))}</span></li>`); }
-      if (it.t !== 'msg') { out.push(rollHtml(it.r)); return; }
+      if (it.t !== 'msg') {
+        if (sameRun(items[i - 1], it)) return;   // drawn with the first roll of its run
+        const run = [it.r];
+        for (let j = i + 1; sameRun(items[j - 1], items[j]); j++) run.push(items[j].r);
+        out.push(rollHtml(run));
+        return;
+      }
       const joins = (a, b) => a?.t === 'msg' && b?.t === 'msg' && voiceKey(a.m) === voiceKey(b.m) && a.m.as?.kind !== 'narrator'
         && (a.gameDate || '') === (b.gameDate || '') && Math.abs(b.at - a.at) < GROUP_GAP;
       out.push(msgHtml(it.m, { first: !joins(items[i - 1], it), last: !joins(it, items[i + 1]) }));
@@ -218,6 +236,8 @@ export function mount(root, ctx) {
           <label class="key seg-opt c"><input type="radio" name="kind" value="ooc" ${state.kind === 'ooc' ? 'checked' : ''}> OOC</label></fieldset>
         <select class="ch-as" aria-label="Speak as" ${state.kind === 'ic' ? '' : 'hidden'}>${asOptions()}</select>
         <input class="ch-name" placeholder="Name" maxlength="60" aria-label="Name to speak as" ${state.kind === 'ic' && state.as === 'name' ? '' : 'hidden'}>
+        <button type="button" class="icon ch-set-btn" aria-label="Chat settings" aria-expanded="false" title="Settings">${uiIcon('gear', 15)}</button>
+        <button type="button" class="icon ch-help-btn" aria-label="How to send, roll and act" aria-expanded="false" title="Enter sends, Shift+Enter starts a new line. /roll d8! + 2 for Ember rolls · /me ducks acts · /ooc sends one OOC line.">?</button>
         ${targets.length ? `<select class="ch-to ${state.to ? 'on' : ''}" aria-label="Send to"><option value="">To everyone</option>${targets.map(([e, n]) => `<option value="${esc(e)}" ${state.to === e ? 'selected' : ''}>Whisper to ${esc(n)}</option>`).join('')}</select>` : ''}
       </div>
       <div class="ch-send">
@@ -228,8 +248,8 @@ export function mount(root, ctx) {
           <button type="button" class="icon ch-ho-new" aria-label="Send a handout (a picture)" title="Send a handout">🖼</button>
         </div>
         <button class="primary ch-go" aria-label="Send" title="Send"><svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.4 20.4 21 12 3.4 3.6 3.4 10l12.6 2-12.6 2z" fill="currentColor"/></svg></button></div>
-      <p class="small muted ch-help">Enter sends, Shift+Enter starts a new line. <code>/roll d8! + 2 for Ember</code> rolls · <code>/me ducks</code> acts · <code>/ooc</code> sends one OOC line.</p>
-      <label class="check small ch-share"><input type="checkbox" class="ch-share-on" ${state.share ? 'checked' : ''}> Show the others how far I've read</label>
+      <div class="ch-settings small" hidden><label class="check ch-share"><input type="checkbox" class="ch-share-on" ${state.share ? 'checked' : ''}> Show the others how far I've read</label></div>
+      <p class="small muted ch-help" hidden>Enter sends, Shift+Enter starts a new line. <code>/roll d8! + 2 for Ember</code> rolls · <code>/me ducks</code> acts · <code>/ooc</code> sends one OOC line.</p>
     </form>`;
   }
 
@@ -492,6 +512,16 @@ export function mount(root, ctx) {
   root.addEventListener('click', async e => {
     const b = e.target.closest('button');
     if (!b) return;
+    if (b.matches('.ch-set-btn')) {
+      const box = $('.ch-settings'), open = box.hidden;
+      box.hidden = !open; b.setAttribute('aria-expanded', open); b.classList.toggle('on', open);
+      return;
+    }
+    if (b.matches('.ch-help-btn')) {
+      const help = $('.ch-help'), open = help.hidden;
+      help.hidden = !open; b.setAttribute('aria-expanded', open);
+      return;
+    }
     if (b.dataset.react) {
       state.react = state.react === b.dataset.react ? null : b.dataset.react;
       drawFeed();

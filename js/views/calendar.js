@@ -3,6 +3,10 @@
 // rests everyone, subtracts rations, recharges Tera Orbs, moves the date on and fires that day's
 // timed events (the Monday swarm roll and the Sunday night mart restock), and rolls the new day's
 // weather where the party is (feature 38, weather.js). A day end can be undone while it is the latest one.
+// Events can also be planned ahead (a festival, a gym match): a planned event shows in Coming up and
+// on the month, and on its day it can be marked as happened, which makes it one of the day's events.
+// The GM (the campaign owner) can make an event or planned event secret: it's saved in gm_days, which
+// players can't read, and stays out of the recap and LegendKeeper unless the GM reveals it.
 // It also says which Eggs are ready to hatch, and on Mondays that the weekly breeding checks are due
 // (feature 32, the Breeding screen). Each day can build a daily recap (feature 22, recap.js), which
 // can be edited and saved as that day's note.
@@ -12,14 +16,14 @@
 //
 // The campaign's notes are on their own tab (Calendar → Notes, notes.js); a note opens at #notes/<id>.
 //
-// Who can do what: any player can record a day for their own trainers, add events and
+// Who can do what: any player can record a day for their own trainers, add and plan events and
 // notes, and end the day. Sheets can only be changed by their player and the owner
 // (firestore.rules), so when a player ends the day, the rest for other players' trainers waits
 // until that player (or the owner) applies it from this screen.
-import { esc, modal, confirmBox, toast, reportError, holdWhileTyping } from '../ui.js';
+import { esc, modal, confirmBox, toast, reportError, holdWhileTyping, mdBlock } from '../ui.js';
 import { newId } from '../backend.js';
 import { roll } from '../dice.js';
-import { load as loadRules } from '../rules.js';
+import { load as loadRules, rulesLink } from '../rules.js';
 import * as C from '../characters.js';
 import * as D from '../days.js';
 import { notesFor } from './notes.js';
@@ -33,7 +37,7 @@ import * as B from '../breeding.js';
 import * as RC from '../recap.js';
 import { tidy } from '../housekeeping.js';
 
-const WEBHOOK_KEY = cid => `utt:webhook:${cid}`;   // the Discord webhook stays on the owner's device
+const WEBHOOK_KEY = D.WEBHOOK_STORE;                  // the Discord webhook stays on the owner's device
 const LK_KEY = LK.KEY_STORE;                         // and so does the LegendKeeper API key
 
 export function mount(root, ctx, param = '') {
@@ -52,7 +56,7 @@ export function mount(root, ctx, param = '') {
   // sizes (for rations) come from the dex, so End the day waits for it
   const dexReady = loadRules(camp).then(data => {
     for (const e of data.entries) if (e.kind === `pokemon-${setting}`) dex.set(e.name, e.row);
-  }).catch(() => {});
+  }).catch(() => {}).then(() => draw());   // the food warning on today needs the sizes
 
   // ---------------------------------------------------------------- data
   const trainers = () => camp.trainersMineFirst();
@@ -60,7 +64,11 @@ export function mount(root, ctx, param = '') {
   const teamOf = tid => pokemonOf(tid).filter(p => p.place !== 'box');
   const canEdit = rec => camp.canEdit(rec);
   const pkName = p => p ? (p.nickname || p.species || 'Pokemon') : 'a released Pokemon';
-  const dayDoc = iso => camp.get('days', iso) || { id: iso, date: iso, events: [] };
+  const dayDoc = (iso, coll = 'days') => camp.get(coll, iso) || { id: iso, date: iso, events: [] };
+  /** The GM's secret events for a day (gm_days). Players get an empty one: they can't read it. */
+  const gmDay = iso => (camp.isOwner ? dayDoc(iso, 'gm_days') : { id: iso, date: iso, events: [] });
+  /** Each day doc this person can see: the shared one, then the GM's (owner only). */
+  const allDays = () => [...camp.all('days').map(d => ({ d, secret: false })), ...(camp.isOwner ? camp.all('gm_days').map(d => ({ d, secret: true })) : [])];
   const activitiesOn = iso => camp.all('activities').filter(a => a.date === iso).sort((a, b) => (a.at || 0) - (b.at || 0));
   const rollsOn = iso => camp.all('rolls').filter(r => r.gameDate === iso).sort((a, b) => b.at - a.at);
   const ledgerOn = iso => camp.all('ledger').filter(e => e.gameDate === iso && e.reason !== 'rollup').sort((a, b) => (a.at || 0) - (b.at || 0));
@@ -77,14 +85,21 @@ export function mount(root, ctx, param = '') {
         ${camp.isOwner ? `<form class="row wrap set-date-form"><input type="date" name="d" required style="width:auto"><button class="primary">Start the calendar</button></form>` : '<p class="muted">The campaign owner sets it.</p>'}</section>`;
       return;
     }
-    root.innerHTML = pendingHtml() + `<div class="cal-dash">${monthHtml()}${dayHtml(state.sel || today())}${endHtml()}</div>`;
+    root.innerHTML = pendingHtml() + `<div class="cal-dash">${monthHtml()}${dayHtml(state.sel || today())}</div>`;
   }
 
-  /** The weather tile at the top of a day: its weather, or a button to roll today's. */
+  /**
+   * The weather tile at the top of a day: its weather, or a button to roll today's. The place shows
+   * only when the weather was rolled somewhere other than where the party is now.
+   */
   function weatherTile(iso) {
     const w = W.weatherOn(camp, iso);
-    if (w) return `<div class="lcd wx-tile"><div class="g wx-name">${esc(T.weatherLine(w).split(/[.,(]/)[0])}</div><div class="small">${esc(w.placeName || 'from the hex flower')}</div>
-      ${iso === today() ? '<a class="small" href="#travel">Change</a>' : ''}</div>`;
+    const isToday = iso === today();
+    const here = W.partyPlaceId(camp);
+    const elsewhere = isToday && w?.placeId && here && w.placeId !== here;
+    if (w) return `<div class="lcd wx-tile"><div class="g wx-name">${esc(T.weatherLine(w).split(/[.,(]/)[0])}</div>
+      ${elsewhere ? `<div class="small">Rolled at ${esc(w.placeName || 'another place')}</div>` : ''}
+      ${isToday ? `<div class="row wx-acts">${elsewhere ? `<button class="key small roll-weather">Roll for ${esc(W.publicName(camp, here))}</button>` : ''}${camp.isOwner ? '<a class="key small" href="#travel">Change</a>' : ''}</div>` : ''}</div>`;
     if (iso !== today()) return '';
     return `<div class="lcd wx-tile"><div class="small">Weather not rolled</div><button class="link roll-weather">Roll it</button></div>`;
   }
@@ -94,7 +109,7 @@ export function mount(root, ctx, param = '') {
     const id = W.partyPlaceId(camp);
     const where = id ? W.publicName(camp, id) : '';
     const j = W.activeJourney(camp);
-    return [where ? `The party is at ${esc(where)}` : 'Set where the party is on the <a href="#travel">Travel</a> screen', j ? 'on the road' : '', esc(D.season(today(), hemi()))].filter(Boolean).join(' · ');
+    return [where ? `The party is at ${esc(where)}` : camp.isOwner ? 'Set where the party is on the <a href="#travel">Travel</a> screen' : '', j ? 'on the road' : '', esc(D.season(today(), hemi()))].filter(Boolean).join(' · ');
   }
 
   // ---------------------------------------------------------------- LegendKeeper (feature 4)
@@ -107,8 +122,9 @@ export function mount(root, ctx, param = '') {
     const todo = lkUnsynced();
     if (!todo.length) return '';
     const last = todo[todo.length - 1].end.lk;
-    return `<p class="small warn-text">LegendKeeper isn't synced for ${todo.map(d => esc(D.shortDate(d.date))).join(', ')}${last.error ? ` (${esc(last.error)})` : ''}.
-      <button class="link lk-sync">${lkKey() ? 'Sync now' : 'Add the API key and sync'}</button></p>`;
+    const span = todo.length === 1 ? D.shortDate(todo[0].date) : `${D.shortDate(todo[0].date)} – ${D.shortDate(todo[todo.length - 1].date)}`;
+    return `<p class="small warn-text lk-head" title="${esc(todo.map(d => D.shortDate(d.date)).join(', '))}${last.error ? `: ${esc(last.error)}` : ''}">LegendKeeper: ${todo.length === 1 ? '1 day' : `${todo.length} days`} not synced (${esc(span)}) ·
+      ${lkKey() ? '<button class="link lk-sync">Sync now</button>' : 'add the API key in Campaign options (<a href="#campaigns">Campaigns</a>)'}</p>`;
   }
 
   /**
@@ -188,7 +204,7 @@ export function mount(root, ctx, param = '') {
   /** In a dialog: reads Today from LegendKeeper and says whether it matches the app's date. */
   async function lkDateCheck(el, onUse) {
     if (!el) return;
-    if (!lkKey()) { el.textContent = 'Add the API key below to check the date against LegendKeeper.'; return; }
+    if (!lkKey()) { el.textContent = 'To check the date against LegendKeeper, add its API key in Campaign options.'; return; }
     el.textContent = 'Checking the date in LegendKeeper…';
     try {
       const c = await LK.connect(lkKey(), cfg().sync.legendkeeper);
@@ -224,7 +240,7 @@ export function mount(root, ctx, param = '') {
     const daysIn = new Date(Date.UTC(y, m, 0)).getUTCDate();
     const marks = new Map();
     const mark = (iso, k) => { if (iso?.startsWith(state.month)) { const o = marks.get(iso) || {}; o[k] = (o[k] || 0) + 1; marks.set(iso, o); } };
-    for (const d of camp.all('days')) { if (d.events?.length) mark(d.date, 'event'); if (d.ended) mark(d.date, 'ended'); }
+    for (const { d } of allDays()) { if (d.events?.length) mark(d.date, 'event'); if (d.planned?.length) mark(d.date, 'planned'); if (d.ended) mark(d.date, 'ended'); }
     for (const a of camp.all('activities')) mark(a.date, 'activity');
     for (const n of allDayNotes()) mark(n.day, 'note');
     for (const e of camp.all('ledger')) if (e.reason !== 'rollup') mark(e.gameDate, 'bag');
@@ -235,7 +251,7 @@ export function mount(root, ctx, param = '') {
       const iso = `${state.month}-${String(d).padStart(2, '0')}`;
       const k = marks.get(iso) || {};
       const cls = [iso === today() ? 'today' : '', iso === state.sel ? 'sel' : '', k.ended ? 'ended' : '', iso > today() ? 'future' : ''].join(' ');
-      const dots = ['event', 'activity', 'note'].filter(x => k[x]).map(x => `<i class="dot d-${x}"></i>`).join('') || (k.bag || k.roll ? '<i class="dot d-other"></i>' : '');
+      const dots = ['event', 'planned', 'activity', 'note'].filter(x => k[x]).map(x => `<i class="dot d-${x}"></i>`).join('') || (k.bag || k.roll ? '<i class="dot d-other"></i>' : '');
       cells.push(`<button class="cal-cell ${cls}" data-day="${iso}" aria-label="${esc(D.longDate(iso))}"><span>${d}</span><span class="dots">${dots}</span></button>`);
     }
     return `<section class="scr cal-month">
@@ -243,13 +259,36 @@ export function mount(root, ctx, param = '') {
         <strong class="g">${D.MONTHS[m - 1]} ${y}</strong>
         <button class="key next-month" aria-label="Next month">›</button></div>
       <div class="cal-grid">${['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'].map(w => `<span class="lbl">${w}</span>`).join('')}${cells.join('')}</div>
-      <div class="cal-key small"><span><i class="dot d-event"></i> events</span><span><i class="dot d-activity"></i> days spent</span><span><i class="dot d-note"></i> notes</span><span><i class="dot d-other"></i> rolls or Bag</span></div>
-      <div class="small muted">Mon: swarm roll · Sun night: mart restock</div>
       ${today().slice(0, 7) !== state.month || state.sel !== today() ? '<button class="key to-today">Back to today</button>' : ''}
+      ${comingUpHtml()}
       <span class="spacer-v"></span>
-      <div class="cal-tools">${camp.isOwner ? '<button class="key set-date">Set the date…</button>' : ''}<a class="key" href="#travel">Travel${W.activeJourney(camp) ? ' (on the road)' : ''}</a></div>
       ${lkHeadHtml()}
+      <div class="cal-foot small"><details class="cal-key-wrap"><summary>What the dots mean</summary>
+        <div class="cal-key"><span><i class="dot d-event"></i> events</span><span><i class="dot d-planned"></i> planned</span><span><i class="dot d-activity"></i> days spent</span><span><i class="dot d-note"></i> notes</span><span><i class="dot d-other"></i> rolls or Bag</span></div></details>
+        ${camp.isOwner ? '<button class="link set-date">Set the date…</button>' : ''}</div>
     </section>`;
+  }
+
+  /**
+   * What's still to come: the planned events from today to SOON_DAYS ahead, and this week's timed
+   * events (the Sunday night mart restock and the Monday swarm roll).
+   */
+  const SOON_DAYS = 14;
+  function comingUpHtml() {
+    const wd = D.weekday(today());   // 0 is Sunday
+    const mon = D.addDays(today(), ((8 - wd) % 7) || 7), sun = D.addDays(mon, -1);
+    const last = D.addDays(today(), SOON_DAYS);
+    const items = [
+      { iso: sun, order: 1, html: 'night: Pokemart restock' },
+      { iso: mon, order: 0, html: 'swarm roll' },
+    ];
+    for (const { d, secret } of allDays()) {
+      if (d.date < today() || d.date > last) continue;
+      for (const ev of d.planned || []) items.push({ iso: d.date, order: -1, html: esc(ev.text) + (secret ? ' <span class="gm-tag">GM</span>' : ''), day: d.date });
+    }
+    items.sort((a, b) => a.iso.localeCompare(b.iso) || a.order - b.order);
+    return `<div class="cal-soon small"><div class="lbl">Coming up</div><ul class="plain">
+      ${items.map(it => `<li>${it.day ? `<button class="link soon-day" data-day="${esc(it.day)}">${esc(D.shortDate(it.iso))}</button>` : `<strong>${esc(D.shortDate(it.iso))}</strong>`}${it.html.startsWith('night') ? ' ' : ': '}${it.html}</li>`).join('')}</ul></div>`;
   }
   function allDayNotes() {
     // every note with a day, shared and private alike
@@ -266,6 +305,12 @@ export function mount(root, ctx, param = '') {
     camp.loadBackTo('rolls', iso).catch(err => console.error('older rolls', err));
   }
 
+  /** How far a day is from today: "Tomorrow", "In 4 days", "Yesterday", "4 days ago". */
+  function whenText(iso) {
+    const n = D.daysBetween(today(), iso);
+    return n === 1 ? 'Tomorrow' : n === -1 ? 'Yesterday' : n > 0 ? `In ${n} days` : `${-n} days ago`;
+  }
+
   function dayHtml(iso) {
     const d = dayDoc(iso);
     const isToday = iso === today();
@@ -274,10 +319,21 @@ export function mount(root, ctx, param = '') {
     const rolls = rollsOn(iso);
     fetchDay(iso);
     const bag = ledgerOn(iso);
-    const tag = isToday ? 'Today' : d.ended ? 'Ended' : iso > today() ? 'Not yet' : 'Past day';
+    const future = iso > today();
+    const tag = isToday ? 'Today' : `${whenText(iso)}${d.ended ? ' · ended' : ''}`;
+    const g = gmDay(iso);
+    // data-s="1" marks a secret one (gm_days); Reveal moves it to the shared day
+    const gmTag = s => (s ? ' <span class="gm-tag" title="Only you can see this">GM only</span>' : '');
+    const reveal = (s, i, kind) => (s ? `<button class="key small reveal-${kind}" data-i="${i}" title="Move it to the shared day, where everyone sees it">Reveal</button>` : '');
+    const plannedRow = (ev, i, s) => `<div class="happened planned${s ? ' secret' : ''}"><span class="bar pl"></span><span class="grow">${esc(ev.text)}${gmTag(s)}</span>
+        ${future ? '' : `<button class="key small planned-done" data-i="${i}" data-s="${s ? 1 : ''}" title="Move it to what happened on this day">It happened</button>`}
+        ${reveal(s, i, 'planned')}<button class="icon remove-planned" data-i="${i}" data-s="${s ? 1 : ''}" aria-label="Remove planned event">×</button></div>`;
+    const eventRow = (ev, i, s) => `<div class="happened${s ? ' secret' : ''}"><span class="bar ev"></span><span class="grow">${esc(ev.text)}${gmTag(s)}</span>
+        ${reveal(s, i, 'event')}<button class="icon remove-event" data-i="${i}" data-s="${s ? 1 : ''}" aria-label="Remove event">×</button></div>`;
+    const planned = [...(d.planned || []).map((ev, i) => plannedRow(ev, i, false)), ...(g.planned || []).map((ev, i) => plannedRow(ev, i, true))];
     const happened = [
-      ...(d.events || []).map((ev, i) => `<div class="happened"><span class="bar ev"></span><span class="grow">${esc(ev.text)}</span>
-        <button class="icon remove-event" data-i="${i}" aria-label="Remove event">×</button></div>`),
+      ...(d.events || []).map((ev, i) => eventRow(ev, i, false)),
+      ...(g.events || []).map((ev, i) => eventRow(ev, i, true)),
       ...notes.map(n => `<div class="happened"><span class="bar nt"></span><span class="grow"><strong>Note</strong> · ${esc(n.title || 'Untitled')}${n.coll !== 'notes' ? ' <span class="muted small">(private)</span>' : ''}</span>
         <a class="open-link" href="#notes/${esc(n.id)}">Open</a></div>`),
     ];
@@ -285,59 +341,66 @@ export function mount(root, ctx, param = '') {
       <div class="cal-day-head"><div class="grow"><div class="lbl">${tag}</div><h1 class="g">${esc(D.longDate(iso))}</h1>
         <div class="small">${isToday ? whereLine() : esc(D.season(iso, hemi()))}</div></div>${weatherTile(iso)}</div>
 
-      <div class="lbl">What happened</div>
-      <div class="happened-list">${happened.join('') || '<p class="muted small">Nothing yet.</p>'}</div>
-      <form class="add-event"><input name="text" placeholder="Add an event (players can see this)" maxlength="140" aria-label="Event"><button class="key">Add</button>
-        <a class="key" href="#notes/new/day/${esc(iso)}">+ Note</a></form>
+      ${planned.length ? `<div class="lbl">Planned</div><div class="happened-list">${planned.join('')}</div>` : ''}
+      ${future ? '' : `<div class="lbl">What happened</div>
+      <div class="happened-list">${happened.join('') || '<p class="muted small">Nothing yet.</p>'}</div>`}
+      <form class="add-event"><input name="text" placeholder="${future ? 'Plan an event…' : 'Add a short event…'}" maxlength="140" aria-label="${future ? 'Planned event' : 'Event'}">
+        ${future ? '' : `<label class="small plan-check"><input type="checkbox" name="plan"> Planned</label>`}${camp.isOwner ? '<label class="small plan-check" title="Only you see it: kept out of the recap and LegendKeeper until you reveal it"><input type="checkbox" name="secret"> GM only</label>' : ''}<button class="key">${future ? 'Plan it' : 'Add'}</button></form>
+      <a class="small write-note" href="#notes/new/day/${esc(iso)}" title="A longer write-up, shared or private, kept on the Notes tab">Write a note about this day…</a>
 
-      <div class="lbl">How each trainer spent the day</div>
-      ${spentHtml(iso, acts)}
+      ${future ? '' : `<div class="lbl">How each trainer spent the day</div>
+      ${spentHtml(iso, acts)}`}
 
       ${d.ended && d.end ? endSummaryHtml(d) : ''}
       <span class="spacer-v"></span>
-      <details class="day-more"><summary class="small">Rolls and Bag changes</summary>
+      ${future ? '' : `<div class="day-tools"><details class="day-more grow"><summary class="small">Rolls and Bag changes</summary>
         <div class="lbl">Bag changes</div>
         <ul class="plain day-list small">${bag.map(e => `<li class="${e.reverses ? 'muted' : ''}">${esc(holderName(e.holder))}: ${esc(C.describeEntry(e))}${e.note ? ` · ${esc(e.note)}` : ''}</li>`).join('') || '<li class="muted">None.</li>'}</ul>
         <div class="lbl">Rolls</div>
         <ul class="plain day-list small">${rolls.slice(0, 60).map(r => `<li><strong>${esc(r.result?.total ?? '')}</strong> ${esc(r.why || r.expr || '')} <span class="muted">· ${esc(r.byName || r.by)}</span></li>`).join('') || '<li class="muted">None.</li>'}</ul></details>
-      <div class="day-foot"><span><strong>${rolls.length}</strong> roll${rolls.length === 1 ? '' : 's'}</span><span><strong>${bag.length}</strong> Bag change${bag.length === 1 ? '' : 's'}</span><span><strong>${notes.length}</strong> note${notes.length === 1 ? '' : 's'}</span>
-        <span class="spacer"></span><button class="key recap">${RC.recapNote(camp, iso) ? 'Daily recap (saved)' : 'Write the daily recap'}</button></div>
+        <button class="key recap">${RC.recapNote(camp, iso) ? 'Daily recap (saved)' : 'Write the daily recap'}</button></div>`}
+      ${isToday ? endHtml() : ''}
     </section>`;
   }
 
-  /** The End the day panel: what ending today will do, and the button (the dialog sets the details). */
+  /** Who goes short of food if the day ends as things stand: [{ name, rations, food }]. */
+  function foodShortages() {
+    return planAll(rationRows()).filter(pl => pl.tshort || pl.short)
+      .map(pl => ({ name: pl.r.t.name, rations: pl.tshort, food: pl.short }));
+  }
+  const shortageText = list => list.map(s => `${esc(s.name)} (${[s.rations && `${s.rations} Rations`, s.food && `${s.food} Pokemon food`].filter(Boolean).join(', ')})`).join(', ');
+
+  /** The foot of today: what ending it will do, and the button (the dialog sets the details). */
   function endHtml() {
     const iso = today(), next = D.addDays(iso, 1);
     const wd = D.WEEKDAYS[D.weekday(iso)];
     const le = lastEnded();
-    const ledger = camp.all('ledger');
-    const food = trainers().map(t => {
-      const { items } = C.holdings(ledger, t.id);
-      const n = [...items].filter(([k]) => D.isTrainerFood(k)).reduce((a, [, q]) => a + q, 0);
-      return `${esc(t.name)} ${n} → ${Math.max(0, n - D.TRAINER_RATIONS)}`;
-    });
     const where = W.partyPlaceId(camp) ? W.publicName(camp, W.partyPlaceId(camp)) : '';
     const ready = camp.all('eggs').filter(e => B.canHatch(e, next));
     const byT = [...new Set(ready.map(e => camp.get('trainers', e.trainerId)?.name).filter(Boolean))];
+    const short = foodShortages();
     const items = [
       `rest everyone (${D.REST_HOURS} hours unless you change it)`,
-      food.length ? `use ${D.TRAINER_RATIONS} Rations each: ${food.join(', ')}, plus Pokemon food` : '',
+      trainers().length && !short.length ? 'eat the day\'s Rations and Pokemon food' : '',
       W.canAutoRoll(camp) ? `roll ${esc(D.WEEKDAYS[D.weekday(next)])}'s weather at ${esc(where)}` : '',
       D.weekday(next) === 1 ? 'roll the Monday swarm (1d4) and restock the Pokemart' : '',
       `move the date to ${esc(D.longDate(next).replace(/ \d{4}$/, ''))}`,
     ].filter(Boolean);
-    return `<section class="scr cal-end">
-      <div class="lbl">End the day</div>
-      <div class="small">Ending ${esc(wd)} will:</div>
-      <ul class="end-list small">${items.map(x => `<li>${x}</li>`).join('')}</ul>
-      ${ready.length ? `<div class="egg-note small">${ready.length} Egg${ready.length > 1 ? 's' : ''} ready to hatch (${byT.map(esc).join(', ')}). <a href="#breeding">Breeding</a></div>` : ''}
-      ${D.weekday(next) === 1 ? '<div class="egg-note small">Monday: the weekly breeding checks are due.</div>' : ''}
-      <span class="spacer-v"></span>
-      <button class="primary end-day big-end">End ${esc(wd)}…</button>
+    const all = short.length > 1 && short.length === trainers().length;
+    return `<div class="cal-end">
+      <div class="grow"><div class="lbl">Ending ${esc(wd)} will</div>
+        <ul class="end-list small">${items.map(x => `<li>${x}</li>`).join('')}</ul>
+        ${short.length ? `<div class="egg-note small warn-food">⚠ ${all ? `Nobody has enough food. Short: ${shortageText(short)}.` : `Short of food: ${shortageText(short)}.`}</div>` : ''}
+        ${ready.length ? `<div class="egg-note small">${ready.length} Egg${ready.length > 1 ? 's' : ''} ready to hatch (${byT.map(esc).join(', ')}). <a href="#breeding">Breeding</a></div>` : ''}
+        ${D.weekday(next) === 1 ? '<div class="egg-note small">Monday: the weekly breeding checks are due.</div>' : ''}</div>
+      <div class="end-act"><button class="primary end-day big-end">End ${esc(wd)}…</button>
       ${le ? `<div class="small center">${esc(D.shortDate(le.date))} was ended by ${esc(le.endedBy || 'someone')}. <button class="link undo-end" data-d="${esc(le.date)}">Undo it</button></div>`
-        : '<div class="small muted center">You can undo it while it is the latest day.</div>'}
-    </section>`;
+        : '<div class="small muted center">You can undo it while it\'s the latest day.</div>'}</div>
+    </div>`;
   }
+
+  /** The journey a trainer travelled on today, if the GM has travelled a day of it (Travel screen). */
+  const travelledOn = (t, iso) => camp.all('journeys').find(j => (j.party || []).includes(t.id) && (j.days || []).some(x => x.date === iso)) || null;
 
   function spentHtml(iso, acts) {
     const isToday = iso === today();
@@ -350,12 +413,18 @@ export function mount(root, ctx, param = '') {
         ${a.note ? `<span class="muted small">· ${esc(a.note)}</span>` : ''}</span>
         <span class="spacer"></span>${canEdit(t) && !dayDoc(iso).ended ? `<button class="icon remove-act" data-id="${esc(a.id)}" aria-label="Remove">×</button>` : ''}</li>`).join('');
       const tl = D.effectiveTL(t);
+      const hasDay = mine.some(a => a.type !== 'battle-exp' && !a.night);
+      // a day with nothing recorded counts as an Adventure Day: say so as its state
+      // on the road it's a Travel Day instead, with the Pokemon still to pick
+      const road = !hasDay && isToday && travelledOn(t, iso);
+      const dflt = hasDay ? '' : road ? `<li class="row wrap act"><span><strong>Travel</strong> <span class="muted small">· on the road to ${esc(road.toName)}: pick the Pokemon with Spend the day…</span></span></li>`
+        : `<li class="row wrap act"><span><strong>Adventure</strong> <span class="muted small">· the default</span></span></li>`;
+      const acting = isToday && canEdit(t) && !dayDoc(iso).ended;
       return `<li class="trainer-day"><div class="row wrap"><strong>${esc(t.name)}</strong>
-        <span class="muted small">TL ${tl}${+t.fatigue ? ` (Fatigue ${+t.fatigue})` : ''}${D.exhausted(t) ? ' · <span class="neg">exhausted: can\'t complete a Day until a Night</span>' : ''}</span>
-        <span class="spacer"></span>
-        ${isToday && canEdit(t) && !dayDoc(iso).ended ? `<button class="small spend" data-t="${esc(t.id)}">${mine.some(a => a.type !== 'battle-exp' && !a.night) ? 'Add a night activity' : 'Spend the day'}</button>
-          <button class="small battle-exp" data-t="${esc(t.id)}">Battle EXP</button>` : ''}</div>
-        <ul class="plain">${items || `<li class="muted small">${isToday ? 'Nothing recorded: counts as an Adventure Day.' : 'Nothing recorded.'}</li>`}</ul></li>`;
+        <span class="muted small">TL ${tl}${+t.fatigue ? ` (Fatigue ${+t.fatigue})` : ''}${D.exhausted(t) ? ' · <span class="neg">exhausted: can\'t complete a Day until a Night</span>' : ''}</span></div>
+        <ul class="plain">${isToday ? dflt + items : items || '<li class="muted small">Nothing recorded.</li>'}</ul>
+        ${acting ? `<div class="row td-acts"><button class="small spend" data-t="${esc(t.id)}">${hasDay ? 'Use the night…' : 'Spend the day…'}</button>
+          <button class="small battle-exp" data-t="${esc(t.id)}" title="For a battle fought off the Battle screen. The Battle screen gives EXP itself when a battle ends.">Battle EXP…</button></div>` : ''}</li>`;
     }).join('');
     return `<ul class="plain spent">${rows || '<li class="muted small">No trainers yet. Add one on the Team screen.</li>'}</ul>
       ${isToday ? '' : '<p class="muted small">Days are spent on the current in-game day.</p>'}`;
@@ -377,14 +446,23 @@ export function mount(root, ctx, param = '') {
     if (marts) lines.push(`Pokemart stock rolled: ${marts} mart${marts > 1 ? 's' : ''}.`);
     if (e.careDue?.length) lines.push(`Care Day due again: ${e.careDue.map(esc).join(', ')}.`);
     if (e.pending?.length) lines.push(`Rest still to apply: ${e.pending.map(id => esc(camp.get('trainers', id)?.name || '?')).join(', ')}.`);
+    if (lastEnded()?.date === d.date) lines.push(`<button class="link undo-end" data-d="${esc(d.date)}">Undo this day end</button>`);
     return `<h3>Day end</h3><ul class="plain small day-list">${lines.map(l => `<li>${l}</li>`).join('')}</ul>`;
   }
 
   // ---------------------------------------------------------------- events
-  async function saveDay(iso, change, label) {
-    const d = dayDoc(iso);
+  async function saveDay(iso, change, label, coll = 'days') {
+    const d = dayDoc(iso, coll);
     change(d);
-    await camp.put('days', d, label);
+    await camp.put(coll, d, label);
+  }
+  const dayColl = b => (b.dataset.s ? 'gm_days' : 'days');
+  /** Moves a secret event (or planned one) from gm_days to the shared day, where everyone sees it. */
+  async function revealOne(iso, list, i) {
+    const ev = gmDay(iso)[list]?.[i];
+    if (!ev) return;
+    await saveDay(iso, d => { d[list] = [...(d[list] || []), { text: ev.text, by: ev.by }]; }, `Revealed: ${ev.text}`);
+    await saveDay(iso, d => d[list].splice(i, 1), 'Revealed a secret event', 'gm_days');
   }
 
   // ---------------------------------------------------------------- spending a day (feature 31)
@@ -394,10 +472,17 @@ export function mount(root, ctx, param = '') {
     const hasDay = acts.some(a => a.type !== 'battle-exp' && !a.night);
     const tl = D.effectiveTL(t);
     const pks = pokemonOf(t.id);
-    const m = modal(`${t.name}: ${hasDay ? 'a night activity' : 'spend the day'}`, `<form class="form spend-form">
-      ${hasDay ? '<p class="note warn-note small">This uses the night as another Day. At the end of the day the trainer gains 1 Fatigue (−1 Training Limit) instead of resting.</p>' : ''}
+    // a day the party travelled starts as a Travel Day (the GM travels it on the Travel screen)
+    const road = !hasDay && travelledOn(t, iso);
+    const dflt = road ? 'travel' : '';
+    // one dialog for the day and the night: the night is another Day, at the cost of the rest
+    const m = modal(`${t.name}: spend the day`, `<form class="form spend-form">
+      <fieldset class="choices inline"><legend>When</legend>
+        <label class="check"><input type="radio" name="when" value="day" ${hasDay ? 'disabled' : 'checked'}> The day${hasDay ? ' <span class="muted small">(already spent)</span>' : ''}</label>
+        <label class="check"><input type="radio" name="when" value="night" ${hasDay ? 'checked' : ''}> The night, as another Day</label></fieldset>
+      <p class="note warn-note small night-warn" ${hasDay ? '' : 'hidden'}>Using the night means no rest: the trainer gains 1 Fatigue (−1 Training Limit) at the end of the day.</p>
       ${D.exhausted(t) ? '<p class="note warn-note small">This trainer is exhausted (Fatigue above their Training Limit) and can\'t complete a Day until they complete a Night.</p>' : ''}
-      <label>Day <select name="type">${Object.entries(D.DAY_TYPES).filter(([, v]) => !v.hidden).map(([k, v]) => `<option value="${k}">${esc(v.label)}</option>`).join('')}</select></label>
+      <label>Day <select name="type">${Object.entries(D.DAY_TYPES).filter(([, v]) => !v.hidden).map(([k, v]) => `<option value="${k}" ${k === dflt ? 'selected' : ''}>${esc(v.label)}</option>`).join('')}</select></label>
       <p class="small type-info"></p>
       <div class="pick-wrap">
         <p class="small"><strong>Pokemon</strong> <span class="muted">(up to ${tl}, the Training Limit${+t.fatigue ? ` after ${t.fatigue} Fatigue` : ''})</span></p>
@@ -406,7 +491,7 @@ export function mount(root, ctx, param = '') {
       </div>
       <label class="check opt-exp" hidden><input type="checkbox" name="optExp" checked> Found nothing, or didn't battle what was found (0.5 EXP)</label>
       <div class="fossil" hidden><button type="button" class="roll-fossil">Roll 2d6 for the find</button> <span class="fossil-out small"></span></div>
-      <label>Note <input name="note" maxlength="140" placeholder="Where, what was found, which move was swapped…"></label>
+      <label>Note <input name="note" maxlength="140" value="${road ? esc(`${road.fromName} → ${road.toName}`) : ''}" placeholder="Where, what was found, which move was swapped…"></label>
       <p class="small warn-text pick-msg"></p>
       <div class="row end"><button type="button" class="cancel">Cancel</button><button class="primary">Save</button></div></form>`);
     const f = m.el.querySelector('form');
@@ -414,6 +499,7 @@ export function mount(root, ctx, param = '') {
     const expToday = pid => activitiesOn(iso).some(a => (a.applied || []).some(x => x.pid === pid && x.exp));
     const refresh = () => {
       const type = f.type.value, dt = D.DAY_TYPES[type];
+      f.querySelector('.night-warn').hidden = f.when.value !== 'night';
       f.querySelector('.type-info').textContent = dt.info;
       f.querySelector('.pick-wrap').hidden = !dt.pick;
       f.querySelector('.opt-exp').hidden = !dt.optionalExp;
@@ -450,7 +536,8 @@ export function mount(root, ctx, param = '') {
         const p = camp.get('pokemon', pid);
         return { pid, exp: D.dayExp(type, p, t, { optional: f.optExp.checked }), friendship: dt.friendship || 0, care: !!dt.care };
       });
-      await applyActivity({ trainer: t, type, night: hasDay, gains, funds: !!dt.funds, note: f.note.value.trim() });
+      const extra = type === 'travel' && road && f.when.value === 'day' ? { journeyId: road.id } : {};
+      await applyActivity({ trainer: t, type, night: f.when.value === 'night', gains, funds: !!dt.funds, note: f.note.value.trim(), extra });
       m.close();
     };
   }
@@ -458,29 +545,36 @@ export function mount(root, ctx, param = '') {
   function battleDialog(t) {
     const tl = D.effectiveTL(t);
     const pks = pokemonOf(t.id);
+    // the team's average Rank comes from the team on the sheet; the first TL of the team start ticked
+    const team = teamOf(t.id).length ? teamOf(t.id) : pks;
+    const avg = team.length ? Math.round(team.reduce((n, p) => n + (+p.rank || 1), 0) / team.length * 10) / 10 : 1;
+    const ticked = new Set(teamOf(t.id).slice(0, tl).map(p => p.id));
     const m = modal(`${t.name}: Battle EXP`, `<form class="form battle-form">
-      <p class="small muted">Rules/05: compare the enemy's highest Rank with your team's average Rank. Then pick up to ${tl} Pokemon (the Training Limit) to share the EXP. Pokemon ranked below ${esc(t.name)}'s level get double.</p>
-      <ul class="plain pick-list">${pks.map(p => `<li><label class="check"><input type="checkbox" name="pk" value="${esc(p.id)}"> ${esc(pkName(p))}
+      <p class="small muted">For a battle fought off the Battle screen. ${rulesLink('Battle EXP', 'How Battle EXP works')}</p>
+      <ul class="plain pick-list">${pks.map(p => `<li><label class="check"><input type="checkbox" name="pk" value="${esc(p.id)}" ${ticked.has(p.id) ? 'checked' : ''}> ${esc(pkName(p))}
         <span class="muted small">Rank ${+p.rank || 1}</span> <span class="small gain" data-pid="${esc(p.id)}"></span></label></li>`).join('') || '<li class="muted small">No Pokemon.</li>'}</ul>
-      <div class="two"><label>Enemy's highest Rank <input name="enemy" type="number" min="1" max="10" inputmode="numeric"></label>
-        <label>Your team's average Rank <input name="avg" type="number" min="1" max="10" step="0.1" inputmode="decimal"></label></div>
-      <label>Difficulty <select name="diff">${Object.entries(D.BATTLE).map(([k, v]) => `<option value="${k}" ${k === 'standard' ? 'selected' : ''}>${esc(v.label)}</option>`).join('')}</select></label>
+      <label>Enemy's highest Rank <input name="enemy" type="number" min="1" max="10" inputmode="numeric" style="max-width:8rem"></label>
+      <p class="small diff-line"></p>
+      <label class="diff-pick" hidden>Difficulty <select name="diff">${Object.entries(D.BATTLE).map(([k, v]) => `<option value="${k}" ${k === 'standard' ? 'selected' : ''}>${esc(v.label)}</option>`).join('')}</select></label>
       <fieldset class="choices inline"><legend>Result</legend>
         <label class="check"><input type="radio" name="won" value="1" checked> Won</label>
         <label class="check"><input type="radio" name="won" value="0"> Lost or drew</label></fieldset>
-      <label>Extra Pokemon the enemy used, beyond yours <input name="extra" type="number" min="0" value="0" inputmode="numeric"></label>
+      <label>Extra Pokemon the enemy used, beyond yours <input name="extra" type="number" min="0" value="0" inputmode="numeric" style="max-width:8rem"></label>
       <p class="small yield"></p>
       <label>Note <input name="note" maxlength="140" placeholder="Who you fought"></label>
       <div class="row end"><button type="button" class="cancel">Cancel</button><button class="primary">Give EXP</button></div></form>`);
     const f = m.el.querySelector('form');
     m.el.querySelector('.cancel').onclick = m.close;
-    let avgTouched = false, diffTouched = false;
-    f.avg.addEventListener('input', () => { avgTouched = true; });
+    let diffTouched = false;
     f.diff.addEventListener('change', () => { diffTouched = true; });
+    const dl = f.querySelector('.diff-line');
+    dl.innerHTML = '<span class="dl-text"></span> <button type="button" class="link change-diff">Change the difficulty</button>';
+    dl.querySelector('.change-diff').onclick = e => { f.querySelector('.diff-pick').hidden = false; e.currentTarget.remove(); };
     const refresh = () => {
       const picked = [...f.querySelectorAll('[name=pk]:checked')].map(x => camp.get('pokemon', x.value));
-      if (!avgTouched && picked.length) f.avg.value = Math.round(picked.reduce((n, p) => n + (+p.rank || 1), 0) / picked.length * 10) / 10;
-      if (!diffTouched && f.enemy.value && f.avg.value) f.diff.value = D.battleDifficulty(f.enemy.value, f.avg.value);
+      if (!diffTouched && f.enemy.value) f.diff.value = D.battleDifficulty(f.enemy.value, avg);
+      const label = D.BATTLE[f.diff.value].label.split(':')[0];
+      dl.querySelector('.dl-text').innerHTML = `Your team's average Rank is <strong>${avg}</strong>. ${f.enemy.value || diffTouched ? `Difficulty: <strong>${esc(label)}</strong>.` : 'Enter the enemy\'s Rank to work out the difficulty.'}`;
       const y = D.battleYield(f.diff.value, f.won.value === '1', f.extra.value);
       f.querySelector('.yield').textContent = `Each picked Pokemon gets ${y} EXP (double if its Rank is below ${t.level || 0}).`;
       for (const box of f.querySelectorAll('[name=pk]')) {
@@ -540,13 +634,16 @@ export function mount(root, ctx, param = '') {
     });
   }
   const stashItems = () => C.holdings(camp.all('ledger'), 'stash').items;
-  /** Where each trainer's rations come from, in order (the stash is shared, so it's planned in turn). */
-  function planAll(rows, f) {
+  /**
+   * Where each trainer's rations come from, in order (the stash is shared, so it's planned in turn).
+   * With no form, it plans the defaults (what the End the day dialog opens with).
+   */
+  function planAll(rows, f = null) {
     const stash = new Map(stashItems());
     return rows.map((r, i) => {
-      const need = Math.max(0, +f[`need${i}`].value || 0), first = f[`item${i}`].value;
-      const tneed = Math.max(0, +f[`tneed${i}`].value || 0);
-      if (f[`fed${i}`].checked) return { r, need, tneed, takes: [], short: 0, ttakes: [], tshort: 0, skipped: true, fed: true };
+      const need = f ? Math.max(0, +f[`need${i}`].value || 0) : r.need, first = f ? f[`item${i}`].value : r.pick;
+      const tneed = f ? Math.max(0, +f[`tneed${i}`].value || 0) : r.tneed;
+      if (f?.[`fed${i}`].checked) return { r, need, tneed, takes: [], short: 0, ttakes: [], tshort: 0, skipped: true, fed: true };
       if (first === '-') return { r, need, tneed, takes: [], short: 0, ttakes: [], tshort: 0, skipped: true };
       const pk = D.planRations(need, first, r.items, stash, r.t.id);
       const tr = D.planRations(tneed, '', r.items, stash, r.t.id, D.isTrainerFood);
@@ -562,65 +659,79 @@ export function mount(root, ctx, param = '') {
     const sync = cfg().sync || {};
     const untouched = trainers().filter(t => !acts.some(a => a.trainerId === t.id && a.type !== 'battle-exp'));
     const night = trainers().filter(t => acts.some(a => a.trainerId === t.id && a.night));
+    const lkHere = sync.legendkeeper?.on && camp.isOwner && lkKey();
+    const hasHook = !!(localStorage.getItem(WEBHOOK_KEY(camp.id)) || '').trim();
+    const setUp = 'add it in Campaign options (Campaigns tab)';
+    const next5 = [
+      D.weekday(next) === 1 ? '<li>Monday: the weekly swarm roll (1d4; a 4 means a swarm somewhere in the region).</li>' : '',
+      D.weekday(next) === 1 ? `<li>Sunday night: ${M.partyTown(camp) ? `the ${esc(M.partyTown(camp).name)} Pokemart rolls a new week's stock` : 'no Pokemart restocks (the party isn\'t in a town with one)'}.</li>` : '',
+      C.teraOn(camp) ? '<li>Tera Orbs recharge.</li>' : '',
+      `<li>${W.canAutoRoll(camp) ? `The weather is rolled for ${esc(W.publicName(camp, W.partyPlaceId(camp)) || 'where the party is')} (${esc(T.climateName(W.climateAt(camp, W.partyPlaceId(camp)).climate))}, ${esc(D.season(next, hemi()))}).` : 'The weather isn\'t rolled: set where the party is on the Travel screen.'}</li>`,
+      sync.discord?.on ? (!camp.isOwner ? '<li>Discord: the campaign owner posts the day end.</li>'
+        : hasHook ? '<li>✓ Posts the day end, chat and roll log to Discord.</li>' : `<li class="warn-text">⚠ Discord: no webhook on this device, so nothing is posted. To post, ${setUp}.</li>`) : '',
+      sync.legendkeeper?.on ? (!camp.isOwner ? '<li>LegendKeeper: the campaign owner\'s device moves Today.</li>'
+        : lkHere ? `<li>✓ Updates LegendKeeper: the day's events, and Today moves to ${esc(D.shortDate(next))}.</li>` : `<li class="warn-text">⚠ LegendKeeper: no API key on this device. To sync, ${setUp}.</li>`) : '',
+    ].filter(Boolean);
+    // the amounts each trainer eats are worked out; they're shown as text, and the inputs open on request
     const m = modal(`End ${D.shortDate(iso)}`, `<form class="form end-form">
       <p>The calendar moves to <strong>${esc(D.longDate(next))}</strong> (${esc(D.season(next, hemi()))}).</p>
+      <ul class="small end-next">${next5.join('')}</ul>
+      ${[...(dayDoc(iso).planned || []), ...(gmDay(iso).planned || [])].length ? `<p class="small muted">Still planned for today and not marked as happened: ${[...(dayDoc(iso).planned || []), ...(gmDay(iso).planned || [])].map(ev => esc(ev.text)).join(', ')}. They stay on ${esc(D.shortDate(iso))} as planned.</p>` : ''}
       ${untouched.length ? `<p class="small muted">No day recorded for ${untouched.map(t => esc(t.name)).join(', ')}: that counts as an Adventure Day.</p>` : ''}
+      ${sync.legendkeeper?.on && lkHere ? '<p class="small muted lk-check"></p>' : ''}
 
       <h3>The night</h3>
-      <div class="two"><label>Hours of Rest <input name="hours" type="number" min="0" max="24" value="${D.REST_HOURS}" inputmode="numeric"></label>
-        <label class="check" style="margin-top:1.8rem"><input type="checkbox" name="center"> At a Pokemon Center <span class="muted small">(also ticks "Fed" below)</span></label></div>
-      <p class="muted small">Each hour heals 1 Health and removes one status condition, but not Asleep, Burned, Frozen, Paralyzed or Poisoned: those need a cure (🏠 Rules/13). A fainted creature heals every 2 hours. A Pokemon Center heals everyone fully. ${C.teraOn(camp) ? 'Tera Orbs recharge. ' : ''}🏠 A Night is ${D.REST_HOURS} hours of rest: after a full ${D.REST_HOURS}, each trainer loses 1 Fatigue; with less than ${D.SHORT_REST}, they gain 1 Fatigue (Rules/08).</p>
-      ${night.length ? `<p class="small warn-text">${night.map(t => esc(t.name)).join(', ')} used the night as another Day: they don't rest, and gain 1 Fatigue. Their Pokemon still rest in their balls.</p>` : ''}
+      <div class="row wrap night-row"><label>Hours of Rest <input name="hours" type="number" min="0" max="24" value="${D.REST_HOURS}" inputmode="numeric" class="pts"></label>
+        <label class="check"><input type="checkbox" name="center"> At a Pokemon Center <span class="muted small">(everyone healed and fed)</span></label>
+        ${rulesLink('Nights', 'How resting works')}</div>
+      ${night.length ? `<p class="small warn-text">${night.map(t => esc(t.name)).join(', ')} used the night as another Day: no rest, and +1 Fatigue. Their Pokemon still rest.</p>` : ''}
 
-      <h3>Rations</h3>
-      <table class="items rations"><thead><tr><th>Trainer</th><th>Fed</th><th>Rations</th><th>Pokemon food</th><th>Pokemon food from the bag</th></tr></thead><tbody>
+      <h3>Food</h3>
+      <div class="egg-note small food-warn" hidden><span class="fw-text"></span> <button type="button" class="link all-fed">Mark everyone Fed</button></div>
+      <table class="items rations"><thead><tr><th>Trainer</th><th>Fed</th><th>Eats</th><th>From the bag</th></tr></thead><tbody>
       ${rows.map((r, i) => `<tr><td>${esc(r.t.name)}<br><span class="muted small">${r.team.map(p => `${esc(pkName(p))} ${esc(D.sizeClassOf(p, dex.get(p.species)))}`).join(', ') || 'no team'}</span></td>
-        <td><label class="check small"><input type="checkbox" name="fed${i}" class="fed" aria-label="${esc(r.t.name)} and their team are fed at a Pokemon Center or similar"> Fed</label></td>
-        <td><input name="tneed${i}" type="number" min="0" value="${esc(r.tneed)}" class="pts" inputmode="numeric" aria-label="Rations for ${esc(r.t.name)}"></td>
-        <td><input name="need${i}" type="number" min="0" value="${esc(r.need)}" class="pts" inputmode="numeric" aria-label="Pokemon food needed"></td>
-        <td><select name="item${i}" aria-label="Food item"><option value="">Pokemon food, most first</option>${[...r.items.keys()].filter(k => !D.isTrainerFood(k)).map(k => `<option ${k === r.pick ? 'selected' : ''}>${esc(k)}</option>`).join('')}<option value="-">Don't subtract</option></select>
-          <span class="small have" data-i="${i}"></span></td></tr>`).join('') || '<tr><td colspan="5" class="muted">No trainers.</td></tr>'}</tbody></table>
-      <p class="muted small">Rules/12: each trainer eats 1 Rations a day, from their bag and then the party stash. Each team Pokemon eats 1 Pokemon food a day if it is Medium or smaller, 2 if Large, 3 if Huge or bigger. Pokemon food comes from the picked item first, then the trainer's other Pokemon food, then Pokemon food in the party stash. Tick <strong>Fed</strong> for a trainer whose meals and team's meals are provided (a Pokemon Center or similar): nothing is subtracted for them. "Don't subtract" skips both the trainer's ration and their team's food. Sizes come from the TM Dex height in metres times the size roll (Pygmy ×0.75 … King ×1.75), or the Standard Pokedex's size, or the Size category set on a Pokemon's sheet.
-        ⚠️ Team Pokemon only (the box is fed by the PC): the rules don't say either way.</p>
-
-      <h3>What happens next</h3>
-      <ul class="small">${D.weekday(next) === 1 ? `<li>It's Monday: the weekly swarm roll (1d4, a 4 means a swarm somewhere in the region) is rolled and logged.</li><li>Sunday night: ${M.partyTown(camp) ? `the ${esc(M.partyTown(camp).name)} Pokemart (where the party is) rolls a new week's stock, logged in the roll log` : 'no Pokemart restocks, because the party isn\'t in a town with one'}.</li>` : ''}
-        ${C.teraOn(camp) ? '<li>Tera Orbs recharge, and "Terastallized this battle" is cleared.</li>' : ''}
-        <li>${W.canAutoRoll(camp) ? `The new day's weather is rolled for ${esc(W.publicName(camp, W.partyPlaceId(camp)) || 'where the party is')} (${esc(T.climateName(W.climateAt(camp, W.partyPlaceId(camp)).climate))}, ${esc(D.season(next, hemi()))}).` : 'The new day\'s weather isn\'t rolled: set where the party is on the Travel screen, and it will be.'}</li>
-        ${sync.discord?.on ? `<li>Discord: ${camp.isOwner ? 'the day-end message is posted with the webhook saved on this device, followed by the day\'s chat (not whispers) and roll log.' : 'the campaign owner posts the message.'}</li>` : ''}
-        ${sync.legendkeeper?.on ? `<li>LegendKeeper: ${camp.isOwner ? `today's events go to the ${LK.EVENTS_LANE} lane, and Today moves to ${esc(D.shortDate(next))}.` : 'the campaign owner\'s device moves Today and adds the events.'}</li>` : ''}</ul>
-      ${sync.legendkeeper?.on && camp.isOwner ? `<p class="small muted lk-check"></p>${lkKeyField(false)}` : ''}
-      ${sync.discord?.on && camp.isOwner ? `<details ${localStorage.getItem(WEBHOOK_KEY(camp.id)) ? '' : 'open'}><summary class="small">Discord webhook (kept on this device only)</summary>
-        <label>Webhook URL <input name="webhook" type="password" autocomplete="off" value="${esc(localStorage.getItem(WEBHOOK_KEY(camp.id)) || '')}" placeholder="https://discord.com/api/webhooks/…"></label></details>` : ''}
+        <td><label class="check small"><input type="checkbox" name="fed${i}" class="fed" aria-label="${esc(r.t.name)} and their team are fed: nothing is taken from the bag"> Fed</label></td>
+        <td><span class="small amt" data-i="${i}"></span>
+          <span class="edit-amt" hidden><label class="small">Rations <input name="tneed${i}" type="number" min="0" value="${esc(r.tneed)}" class="pts" inputmode="numeric" aria-label="Rations for ${esc(r.t.name)}"></label>
+          <label class="small">Pokemon food <input name="need${i}" type="number" min="0" value="${esc(r.need)}" class="pts" inputmode="numeric" aria-label="Pokemon food needed"></label></span></td>
+        <td><span class="small have" data-i="${i}"></span>
+          <select name="item${i}" aria-label="Food item" class="edit-amt" hidden><option value="">Pokemon food, most first</option>${[...r.items.keys()].filter(k => !D.isTrainerFood(k)).map(k => `<option ${k === r.pick ? 'selected' : ''}>${esc(k)}</option>`).join('')}<option value="-">Don't subtract</option></select></td></tr>`).join('') || '<tr><td colspan="4" class="muted">No trainers.</td></tr>'}</tbody></table>
+      <div class="row wrap"><button type="button" class="link edit-food">Change the amounts or the food used</button><span class="spacer"></span>${rulesLink('Food', 'How food is worked out')}</div>
       <div class="row end"><button type="button" class="cancel">Cancel</button><button class="primary">End the day</button></div></form>`);
     m.el.querySelector('.modal').classList.add('wide');
     const f = m.el.querySelector('form');
     m.el.querySelector('.cancel').onclick = m.close;
-    const showHave = () => planAll(rows, f).forEach((pl, i) => {
-      const el = f.querySelector(`.have[data-i="${i}"]`);
-      const from = [...pl.ttakes, ...pl.takes].map(t => `${t.qty} ${t.item}${t.holder === 'stash' ? ' (stash)' : ''}`).join(', ');
-      const shorts = [pl.tshort && `${pl.tshort} Rations short`, pl.short && `${pl.short} Pokemon food short`].filter(Boolean).join(', ');
-      el.textContent = pl.fed ? 'fed: nothing subtracted' : pl.skipped ? (pl.need || pl.tneed ? 'nothing subtracted' : '')
-        : !pl.need && !pl.tneed ? '' : `takes ${from || 'nothing'}${shorts ? `: ${shorts}` : ''}`;
-      el.className = `small have ${!pl.skipped && (pl.short || pl.tshort) ? 'warn-text' : 'muted'}`;
-      for (const k of [`need${i}`, `tneed${i}`, `item${i}`]) f[k].disabled = !!pl.fed;
-    });
+    f.querySelector('.edit-food').onclick = e => { f.querySelectorAll('.edit-amt').forEach(x => { x.hidden = false; }); f.querySelectorAll('.amt').forEach(x => { x.hidden = true; }); e.currentTarget.remove(); };
+    f.querySelector('.all-fed').onclick = () => { f.querySelectorAll('input.fed').forEach(c => { c.checked = true; }); showHave(); };
+    const showHave = () => {
+      const plans = planAll(rows, f);
+      plans.forEach((pl, i) => {
+        const el = f.querySelector(`.have[data-i="${i}"]`);
+        const from = [...pl.ttakes, ...pl.takes].map(t => `${t.qty} ${t.item}${t.holder === 'stash' ? ' (stash)' : ''}`).join(', ');
+        const shorts = [pl.tshort && `${pl.tshort} Rations`, pl.short && `${pl.short} Pokemon food`].filter(Boolean).join(', ');
+        el.textContent = pl.fed ? 'fed: nothing taken' : pl.skipped ? (pl.need || pl.tneed ? 'nothing taken' : '')
+          : !pl.need && !pl.tneed ? '' : `${from ? `takes ${from}` : 'has none'}${shorts ? ` · short ${shorts}` : ''}`;
+        el.className = `small have ${!pl.skipped && (pl.short || pl.tshort) ? 'warn-text' : 'muted'}`;
+        f.querySelector(`.amt[data-i="${i}"]`).textContent = pl.fed ? '—' : [pl.tneed && `${pl.tneed} Rations`, pl.need && `${pl.need} Pokemon food`].filter(Boolean).join(', ') || 'nothing';
+        for (const k of [`need${i}`, `tneed${i}`, `item${i}`]) f[k].disabled = !!pl.fed;
+      });
+      // one warning for everyone who goes short, in place of reading each row
+      const short = plans.filter(pl => !pl.skipped && (pl.short || pl.tshort));
+      const fw = f.querySelector('.food-warn');
+      fw.hidden = !short.length;
+      f.querySelector('.fw-text').textContent = short.length === rows.length && rows.length > 1
+        ? '⚠ Nobody has enough food.' : `⚠ Short of food: ${short.map(pl => pl.r.t.name).join(', ')}.`;
+    };
     f.center.addEventListener('change', () => { f.querySelectorAll('input.fed').forEach(c => { c.checked = f.center.checked; }); showHave(); });
     f.addEventListener('change', showHave); f.addEventListener('input', showHave);
     showHave();
-    if (sync.legendkeeper?.on && camp.isOwner) {
-      const check = () => lkDateCheck(f.querySelector('.lk-check'), async iso => { m.close(); await setDate(iso); toast(`The calendar now matches LegendKeeper: ${D.shortDate(iso)}.`); });
-      check();
-      f.lkkey.addEventListener('change', () => { saveLkKey(f); check(); });
-    }
+    if (lkHere) lkDateCheck(f.querySelector('.lk-check'), async iso => { m.close(); await setDate(iso); toast(`The calendar now matches LegendKeeper: ${D.shortDate(iso)}.`); });
     f.onsubmit = async e => {
       e.preventDefault();
       const btn = f.querySelector('button.primary'); btn.disabled = true;
       try {
         const opts = { hours: Math.max(0, Math.min(24, +f.hours.value || 0)), center: f.center.checked };
         const rations = planAll(rows, f).filter(pl => !pl.skipped || pl.fed).map(pl => ({ t: pl.r.t, fed: !!pl.fed, takes: pl.takes, short: pl.short, ttakes: pl.ttakes, tshort: pl.tshort }));
-        if (f.webhook) { const w = f.webhook.value.trim(); if (w) localStorage.setItem(WEBHOOK_KEY(camp.id), w); else localStorage.removeItem(WEBHOOK_KEY(camp.id)); }
-        saveLkKey(f);
         m.close();
         await endDay(iso, opts, rations);
       } catch (err) { reportError(err); btn.disabled = false; }
@@ -745,7 +856,7 @@ export function mount(root, ctx, param = '') {
     const res = modal(`It's ${D.shortDate(next)}`, `<p>${esc(D.longDate(next))}, ${esc(D.season(next, hemi()))}.</p>
       <ul class="small">
         ${weather ? `<li>Weather: <strong>${esc(T.weatherLine(weather))}</strong>.</li>` : ''}
-        ${W.activeJourney(camp) ? '<li>On the road: <a href="#travel">travel today</a>.</li>' : ''}
+        ${W.activeJourney(camp) && camp.isOwner ? '<li>On the road: <a href="#travel">travel today</a>.</li>' : ''}
         <li>${snapshot.length} sheet${snapshot.length === 1 ? '' : 's'} rested${pending.length ? `; rest waits for ${pending.map(id => esc(camp.get('trainers', id)?.name)).join(', ')} (their player applies it from the Calendar)` : ''}.</li>
         ${rationLog.some(r => r.qty) ? `<li>Rations: ${rationLog.filter(r => r.qty).map(r => `${esc(r.trainer)} −${r.qty} ${esc(r.item)}`).join(', ')}.</li>` : '<li>No rations subtracted.</li>'}
         ${short.length ? `<li class="warn-text">Short of food: ${short.map(shortText).join(', ')}.</li>` : ''}
@@ -890,15 +1001,28 @@ export function mount(root, ctx, param = '') {
     await loadDay(iso);
     const saved = RC.recapNote(camp, iso);
     const fresh = RC.buildRecap(camp, iso, { weatherLine: T.weatherLine });
+    // battles never finished are left out of the recap; say so, so they can be closed
+    const open = camp.all('battles').filter(b => b.gameDate === iso && b.status !== 'done');
+    const names = [...open.reduce((mp, b) => mp.set(b.title || 'A battle', (mp.get(b.title || 'A battle') || 0) + 1), new Map())].map(([n, k]) => `${n}${k > 1 ? ` ×${k}` : ''}`);
     const m = modal(RC.recapTitle(iso), `<form class="form recap-form">
-      <p class="small muted">Built from the day's events, days spent, encounters, battles, contests, Eggs, bag changes, notes and rolls. Edit it as you like, then save it as the day's note. Every member can read it.</p>
-      ${saved ? `<p class="small">A recap is already saved for this day: <a href="#notes/${esc(saved.id)}">open it</a>. Saving replaces its text.</p>` : ''}
-      <textarea name="body" rows="16">${esc(saved ? saved.body : fresh)}</textarea>
-      <div class="row wrap end">${saved ? '<button type="button" class="rebuild">Build it again from the day</button>' : ''}<span class="spacer"></span>
+      <p class="small muted">Edit, then save as the day's note. Every member can read it.</p>
+      ${saved ? `<p class="small">A recap is already saved: <a href="#notes/${esc(saved.id)}">open it</a>. Saving replaces its text.</p>` : ''}
+      ${open.length ? `<p class="small warn-text">Left out: ${open.length} unfinished battle${open.length > 1 ? 's' : ''} (${names.map(esc).join(', ')}). <a href="#battles">Finish or delete them</a></p>` : ''}
+      <div class="recap-preview md">${mdBlock(saved ? saved.body : fresh)}</div>
+      <textarea name="body" rows="16" hidden>${esc(saved ? saved.body : fresh)}</textarea>
+      <div class="row wrap end"><button type="button" class="edit-recap">Edit</button>${saved ? '<button type="button" class="rebuild">Build it again from the day</button>' : ''}<span class="spacer"></span>
         <button type="button" class="cancel">Cancel</button><button class="primary">${saved ? 'Save' : 'Save as the day\'s note'}</button></div></form>`);
     const f = m.el.querySelector('form');
+    const preview = f.querySelector('.recap-preview');
     m.el.querySelector('.cancel').onclick = m.close;
-    m.el.querySelector('.rebuild')?.addEventListener('click', () => { f.body.value = fresh; });
+    // a rendered preview first; Edit swaps it for the text, and Preview swaps back
+    f.querySelector('.edit-recap').onclick = e => {
+      const editing = f.body.hidden;
+      f.body.hidden = !editing; preview.hidden = editing;
+      if (!editing) preview.innerHTML = mdBlock(f.body.value);
+      e.currentTarget.textContent = editing ? 'Preview' : 'Edit';
+    };
+    m.el.querySelector('.rebuild')?.addEventListener('click', () => { f.body.value = fresh; preview.innerHTML = mdBlock(fresh); });
     f.onsubmit = async e => {
       e.preventDefault();
       const cur = RC.recapNote(camp, iso);
@@ -913,21 +1037,17 @@ export function mount(root, ctx, param = '') {
   }
 
   function setDateDialog() {
-    const lk = lkOn() && camp.isOwner;
+    // the LegendKeeper key is set in Campaign options; here it's only used if this device has it
+    const lk = lkOn() && camp.isOwner && !!lkKey();
     const m = modal('Set the in-game date', `<form class="form"><label>Date <input type="date" name="d" value="${esc(today())}" required></label>
-      <p class="muted small">This moves the calendar without ending any days: no rest, rations or timed events. Use End the day for normal play.</p>
-      ${lk ? `<p class="small muted lk-check"></p><label class="check"><input type="checkbox" name="movelk"> Also move Today in LegendKeeper to this date</label>${lkKeyField(false)}` : ''}
+      <p class="muted small">Moves the date only. No rest, rations or timed events.</p>
+      ${lk ? '<p class="small muted lk-check"></p><label class="check"><input type="checkbox" name="movelk"> Also move Today in LegendKeeper</label>' : ''}
       <div class="row end"><button type="button" class="cancel">Cancel</button><button class="primary">Set</button></div></form>`);
     const f = m.el.querySelector('form');
     m.el.querySelector('.cancel').onclick = m.close;
-    if (lk) {
-      const check = () => lkDateCheck(f.querySelector('.lk-check'), iso => { f.d.value = iso; f.movelk.checked = false; });
-      check();
-      f.lkkey.addEventListener('change', () => { saveLkKey(f); check(); });
-    }
+    if (lk) lkDateCheck(f.querySelector('.lk-check'), iso => { f.d.value = iso; f.movelk.checked = false; });
     f.onsubmit = async e => {
       e.preventDefault();
-      if (lk) saveLkKey(f);
       const iso = f.d.value;
       m.close();
       await setDate(iso);
@@ -960,7 +1080,7 @@ export function mount(root, ctx, param = '') {
     const b = e.target.closest('button');
     if (!b) return;
     try {
-      if (b.matches('.cal-cell[data-day]')) selectDay(b.dataset.day);
+      if (b.matches('.cal-cell[data-day], .soon-day')) selectDay(b.dataset.day);
       else if (b.matches('.prev-month, .next-month')) {
         const [y, m] = state.month.split('-').map(Number);
         const d = new Date(Date.UTC(y, m - 1 + (b.matches('.prev-month') ? -1 : 1), 1));
@@ -978,7 +1098,14 @@ export function mount(root, ctx, param = '') {
       else if (b.matches('.remove-act')) {
         const a = camp.get('activities', b.dataset.id);
         if (a && await confirmBox('Remove', 'Remove this and take back the EXP, Companion Points and funds it gave?', { yes: 'Remove', danger: true })) await removeActivity(a);
-      } else if (b.matches('.remove-event')) await saveDay(state.sel, d => d.events.splice(+b.dataset.i, 1), 'Removed an event');
+      } else if (b.matches('.remove-event')) await saveDay(state.sel, d => d.events.splice(+b.dataset.i, 1), 'Removed an event', dayColl(b));
+      else if (b.matches('.remove-planned')) await saveDay(state.sel, d => d.planned.splice(+b.dataset.i, 1), 'Removed a planned event', dayColl(b));
+      else if (b.matches('.planned-done')) await saveDay(state.sel, d => {
+        const [ev] = d.planned.splice(+b.dataset.i, 1);
+        if (ev) d.events = [...(d.events || []), { text: ev.text, by: ev.by }];
+      }, 'A planned event happened', dayColl(b));
+      else if (b.matches('.reveal-event')) await revealOne(state.sel, 'events', +b.dataset.i);
+      else if (b.matches('.reveal-planned')) await revealOne(state.sel, 'planned', +b.dataset.i);
     } catch (err) { reportError(err); }
   });
   root.addEventListener('submit', async e => {
@@ -988,12 +1115,16 @@ export function mount(root, ctx, param = '') {
     try {
       if (f.matches('.add-event')) {
         const text = f.text.value.trim(); if (!text) return;
-        await saveDay(state.sel, d => { d.events = [...(d.events || []), { text, by: me }]; }, `Event: ${text}`);
+        const iso = state.sel || today();
+        const coll = camp.isOwner && f.secret?.checked ? 'gm_days' : 'days';
+        const gm = coll === 'gm_days' ? ' (GM)' : '';
+        if (iso > today() || f.plan?.checked) await saveDay(iso, d => { d.planned = [...(d.planned || []), { text, by: me }]; }, `Planned for ${D.shortDate(iso)}${gm}: ${text}`, coll);
+        else await saveDay(iso, d => { d.events = [...(d.events || []), { text, by: me }]; }, `Event${gm}: ${text}`, coll);
       } else if (f.matches('.set-date-form')) await setDate(f.d.value);
     } catch (err) { reportError(err); }
   });
 
   draw();
-  const watched = new Set(['days', 'activities', 'meta', 'trainers', 'pokemon', 'ledger', 'rolls', 'notes', 'campaigns', 'journeys', 'biomes']);
+  const watched = new Set(['days', 'gm_days', 'activities', 'meta', 'trainers', 'pokemon', 'ledger', 'rolls', 'notes', 'campaigns', 'journeys', 'biomes']);
   return { update: coll => { if (watched.has(coll) || coll.startsWith('private_')) draw(); } };
 }

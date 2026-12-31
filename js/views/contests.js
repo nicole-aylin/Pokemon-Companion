@@ -6,7 +6,7 @@
 //
 // Anyone in the campaign can run one (contests is shared). Every roll goes to the roll log. The
 // ribbon goes on the winner's sheet, so it needs someone who can change that sheet.
-import { esc, md, modal, toast, confirmBox, holdWhileTyping } from '../ui.js';
+import { esc, md, modal, toast, confirmBox, holdWhileTyping, help, menu } from '../ui.js';
 import { newId } from '../backend.js';
 import { roll, formatResult } from '../dice.js';
 import { load as loadRules } from '../rules.js';
@@ -23,6 +23,8 @@ export function mount(root, ctx, param = '') {
   const R = { moves: new Map() };
   const id = param || '';
   let stage = null;   // the stage shown: 'talent', 'r0'..'r2' or 'results' (null: the first not finished)
+  let editSetup = false;   // the setup line opened to change it, once the rolling has started
+  const edges = {};        // each entrant's Advantage or Disadvantage for their next roll: 'adv', 'dis' or ''
 
   const contest = () => (id ? camp.get('contests', id) : null);
   const canEdit = rec => camp.canEdit(rec);
@@ -67,9 +69,9 @@ export function mount(root, ctx, param = '') {
         <div class="small">${esc([D.shortDate(c.gameDate || ''), c.hall].filter(Boolean).join(' · '))}</div>
         <div class="cs-mini">${st.map(r => `<div class="cs-mini-row ${r.place === 1 && r.total ? 'lead' : ''}"><span class="grow"><strong>${esc(r.name)}</strong>${entrant(c, r.eid)?.pokemonName ? ` <span class="muted small">with ${esc(entrant(c, r.eid).pokemonName)}</span>` : ''}</span><strong class="g">${esc(r.total)}</strong></div>`).join('')}</div>
         <span class="att-pill ${done ? 'safe' : 'warn'}">${done ? `Won by ${esc((c.winners || []).map(w => entrant(c, w)?.name).join(' and ') || '?')}` : `Going on · ${esc(stageLabel(autoStage(c)))}`}</span></a>`; };
-    return `<div class="st-bar"><span class="g bl-title">Contests</span><span class="spacer"></span><button class="primary new-contest">New contest</button></div>
-      <div class="contest-list">${all.map(card).join('') || `<section class="scr cs-empty"><div class="lbl">Contests</div><h2 class="g">No contests yet</h2>
-        <p class="muted">Any contest of skill in front of judges (Rules/12): a Talent Round, then three Action rounds. A Contest Circuit winner gets a Contest Ribbon; ${esc(C.RIBBONS_FOR_FESTIVAL)} enter the Grand Festival.</p></section>`}</div>`;
+    return `<div class="st-bar"><span class="spacer"></span><button class="primary new-contest">New contest</button></div>
+      <div class="contest-list">${all.map(card).join('') || `<section class="scr cs-empty"><h2 class="g">No contests yet</h2>
+        <p class="muted">Any contest of skill in front of judges: a Talent Round, then three Action rounds. A Contest Circuit winner gets a Contest Ribbon; ${esc(C.RIBBONS_FOR_FESTIVAL)} enter the Grand Festival.</p></section>`}</div>`;
   }
 
   const STAGES = [['talent', 'Talent'], ['r0', 'Action 1'], ['r1', 'Action 2'], ['r2', 'Action 3'], ['results', 'Results']];
@@ -84,80 +86,89 @@ export function mount(root, ctx, param = '') {
     return i < 0 ? 'results' : `r${i}`;
   }
 
+  /** Whether anyone has rolled yet: from then on the setup shows as a line, with Edit to change it. */
+  const started = c => Object.keys(c.talent || {}).length > 0 || c.rounds.some(r => Object.keys(r.results || {}).length);
+
   function contestPage(c) {
     const done = c.status === 'done';
     const st = K.standings(c);
     const cur = stage && STAGES.some(x => x[0] === stage) ? stage : autoStage(c);
     const mark = res => res ? `<span class="${res.pass ? 'ok-text' : 'neg'}">${res.pass ? '✓' : '✗'}</span> ${res.move ? `${esc(res.move)} ` : ''}${esc(res.total)}` : '';
+    const dash = '<span class="muted">–</span>';
+    // the current stage's column is where the rolling happens: each entrant's controls are in their own cell
     const talentCell = (e, r) => { const t = c.talent?.[e.eid] || {};
-      return t.check || t.move ? `<strong>${esc(r.talent)}</strong> <span class="small muted">${[t.check ? `${esc(c.skill)} ${t.check.pass ? '✓' : '✗'}` : '', t.move ? `Move ${t.move.pass ? '✓' : '✗'}` : ''].filter(Boolean).join(' · ')}</span>` : cur === 'talent' && !done ? '<span class="muted">… rolling</span>' : '<span class="muted">–</span>'; };
+      if (cur === 'talent' && !done) return talentControls(c, e);
+      return t.check || t.move ? `<strong>${esc(r.talent)}</strong> <span class="small muted">${[t.check ? `${esc(c.skill)} ${t.check.pass ? '✓' : '✗'}` : '', t.move ? `Move ${t.move.pass ? '✓' : '✗'}` : ''].filter(Boolean).join(' · ')}</span>` : dash; };
+    const roundCell = (e, rd, i) => (cur === `r${i}` && !done ? roundControls(c, e, rd, i) : rd.results?.[e.eid] ? mark(rd.results[e.eid]) : dash);
     const table = `<table class="cs-table"><thead><tr class="lbl"><th>Entrant</th>${STAGES.slice(0, 4).map(([k, l]) => `<th class="${k === cur ? 'cur' : ''}">${l}</th>`).join('')}<th class="num">Points</th></tr></thead><tbody>
       ${st.map(r => { const e = entrant(c, r.eid);
-        return `<tr class="${r.place === 1 && r.total ? 'lead' : ''}"><td><strong>${esc(r.name)}</strong><div class="small muted">${esc([e?.pokemonName, e?.npc ? 'rival' : ''].filter(Boolean).join(' · '))}</div></td>
+        return `<tr class="${r.place === 1 && r.total ? 'lead' : ''}" data-eid="${esc(r.eid)}"><td><strong>${esc(r.name)}</strong><div class="small muted">${esc([e?.pokemonName, e?.npc ? 'rival' : ''].filter(Boolean).join(' · '))}</div></td>
           <td class="${cur === 'talent' ? 'cur' : ''}">${talentCell(e, r)}</td>
-          ${c.rounds.map((rd, i) => `<td class="${cur === `r${i}` ? 'cur' : ''}">${rd.results?.[r.eid] ? mark(rd.results[r.eid]) : cur === `r${i}` && !done ? '<span class="muted">… rolling</span>' : '<span class="muted">–</span>'}</td>`).join('')}
+          ${c.rounds.map((rd, i) => `<td class="${cur === `r${i}` ? 'cur' : ''}" data-round="${i}">${roundCell(e, rd, i)}</td>`).join('')}
           <td class="num"><strong class="g">${esc(r.total)}</strong></td></tr>`; }).join('')}</tbody></table>`;
-    const panel = cur === 'talent' ? talentHtml(c, done) : cur === 'results' ? `<section class="cs-stage"><div class="lbl">Results</div>
-        ${done ? doneHtml(c) : `<p>${K.complete(c) ? 'Everyone has rolled.' : 'Not everyone has rolled everything yet.'} ${(() => { const top = K.leaders(c); return top.length > 1 ? 'A tie on points: the judges pick.' : top.length ? `${esc(entrant(c, top[0])?.name || '')} leads with ${st[0]?.total || 0} points.` : ''; })()}</p>
-          <button class="primary decide">Decide the winner…</button>`}</section>`
-      : roundHtml(c, c.rounds[+cur.slice(1)], +cur.slice(1), done);
+    const setupOpen = !done && (!started(c) || editSetup);
     return `<div class="st-bar contest-bar"><a class="key" href="#contests">← Contests</a><span class="spacer"></span>
         <div class="stage-seg" role="tablist">${STAGES.map(([k, l]) => `<button class="go-stage ${k === cur ? 'on' : ''}" data-s="${k}" role="tab" aria-selected="${k === cur}">${l}${stageDone(c, k) ? ' ✓' : ''}</button>`).join('')}</div></div>
-      <div class="contest-dash">
-        <section class="cs-left">
-          <div class="scr cs-head"><div class="lbl">${esc([c.circuit ? 'Contest Circuit' : 'Contest', `${c.judges} judges`, c.skill, c.category].filter(Boolean).join(' · '))}</div>
-            <h1 class="g">${esc(c.title)}</h1>
-            <div class="small">${esc([D.shortDate(c.gameDate || ''), c.hall, `Talent DC ${c.talentDC}`, c.circuit ? 'the winner earns a Contest Ribbon' : ''].filter(Boolean).join(' · '))}</div>
-            ${done ? '' : `<form class="row wrap contest-set">
+      <div class="contest-dash one">
+          <div class="scr cs-head"><div class="row wrap tight"><h1 class="g grow">${esc(c.title)}</h1>
+              ${done ? '' : '<button class="key add-entrant">Add an entrant…</button>'}${done ? '<button class="key reopen">Reopen</button>' : ''}
+              ${menu('⋯', '<button class="danger-text del-contest">Delete the contest</button>', { label: 'More', right: true })}</div>
+            <div class="small">${esc([c.circuit ? 'Contest Circuit' : 'Contest', c.category, D.shortDate(c.gameDate || ''), c.hall].filter(Boolean).join(' · '))}${c.circuit ? ' · the winner earns a Contest Ribbon' : ''}</div>
+            ${setupOpen ? `<form class="row wrap contest-set">
               <label class="small">Judges <input name="judges" type="number" min="1" max="9" class="pts" value="${esc(c.judges)}"></label>
               <label class="small">Talent Round DC <input name="talentDC" type="number" min="1" max="40" class="pts" value="${esc(c.talentDC)}"></label>
-              <label class="small">Skill <select name="skill">${C.SKILLS.map(([n]) => `<option ${n === c.skill ? 'selected' : ''}>${n}</option>`).join('')}</select></label></form>`}</div>
-          <div class="scr cs-points">${table}
-            <p class="small muted">Each judge gives 1 point for each passing Talent roll, and each Action success is +1. ⚠️ The rules set no DCs or number of judges, and give no tie-break: the observers decide. ${c.circuit ? 'A formal Contest Circuit uses Flair.' : 'An informal contest can use any skill.'}</p></div>
-        </section>
-        <section class="scr cs-side ${done ? '' : 'live'}">${panel}
-          <span class="spacer-v"></span>
-          <div class="row wrap">${done ? '<button class="key reopen">Reopen</button>' : '<button class="key add-entrant">Add an entrant…</button>'}<span class="spacer"></span><button class="key danger-text del-contest">Delete</button></div>
-        </section>
-      </div>`;
+              <label class="small">Skill <select name="skill">${C.SKILLS.map(([n]) => `<option ${n === c.skill ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
+              ${started(c) ? '<button type="button" class="link small setup-done">Done</button>' : ''}</form>`
+            : `<div class="small">${esc(`${c.judges} judges · ${c.skill} · Talent DC ${c.talentDC}`)}${done ? '' : ' · <button class="link small setup-edit">Edit</button>'}</div>`}</div>
+          <div class="scr cs-stage-bar ${done ? '' : 'live'}">${stageBar(c, cur, done, st)}</div>
+          <div class="scr cs-points">${table}</div>
+      </div>
+      <datalist id="dl-contest-moves">${[...R.moves.keys()].map(n => `<option value="${esc(n)}">`).join('')}</datalist>`;
+  }
+
+  /** What this stage is, and its settings: one line above the scoreboard. */
+  function stageBar(c, cur, done, st) {
+    const scoring = `Each judge gives 1 point for each passing Talent roll, and each Action success is +1. ⚠️ The rules set no DCs or number of judges, and give no tie-break: the observers decide. ${c.circuit ? 'A formal Contest Circuit uses Flair.' : 'An informal contest can use any skill.'}`;
+    if (cur === 'talent') return `<div class="row wrap tight"><span class="lbl">Talent Round</span><strong>${esc(c.skill)} and a Move, each against DC ${esc(c.talentDC)}</strong>
+      ${help(`${c.skill} check by the trainer and a Move by the Pokemon, each against DC ${c.talentDC}. Each judge gives 1 point to each passing roll (${c.judges} a pass). Give Advantage or Disadvantage for a hyped or angry audience, advertising and the like. ${scoring}`)}</div>`;
+    if (cur === 'results') return `<div class="row wrap tight"><span class="lbl">Results</span>
+      ${done ? doneHtml(c) : `<span>${K.complete(c) ? 'Everyone has rolled.' : 'Not everyone has rolled everything yet.'} ${(() => { const top = K.leaders(c); return top.length > 1 ? 'A tie on points: the judges pick.' : top.length ? `${esc(entrant(c, top[0])?.name || '')} leads with ${st[0]?.total || 0} points.` : ''; })()}</span>
+        <span class="spacer"></span><button class="primary decide">Decide the winner…</button>`}${help(scoring)}</div>`;
+    const i = +cur.slice(1), r = c.rounds[i];
+    return `<form class="row wrap tight round-set" data-round="${i}"><span class="lbl">Action round ${i + 1}</span>
+        <label class="small">Theme or obstacle <input name="theme" maxlength="80" value="${esc(r.theme)}" placeholder="e.g. Cute, or a rain-soaked stage" ${done ? 'disabled' : ''}></label>
+        <label class="small">Against <select name="mode" ${done ? 'disabled' : ''}><option value="dc" ${r.mode === 'dc' ? 'selected' : ''}>a DC</option><option value="die" ${r.mode === 'die' ? 'selected' : ''}>a die (an opponent)</option></select></label>
+        ${r.mode === 'die' ? `<label class="small">Die <input name="die" maxlength="30" value="${esc(r.die)}" placeholder="d10! + 4" ${done ? 'disabled' : ''}></label>` : `<label class="small">DC <input name="dc" type="number" min="1" max="40" class="pts" value="${esc(r.dc)}" ${done ? 'disabled' : ''}></label>`}
+        ${help(`A Move against ${r.mode === 'die' ? `the die${r.die ? ` (${r.die})` : ''}, rolled for each entrant` : `DC ${r.dc}`}, adding the trainer's ${c.skill} Skill Points. A repeated Move has Disadvantage; matching the theme can give Advantage, and clashing with it Disadvantage. Each success is +1 point. ${scoring}`)}</form>`;
+  }
+
+  /** One Advantage · none · Disadvantage switch for an entrant, for every roll they make in this stage. */
+  const edgeSwitch = eid => { const v = edges[eid] || '';
+    return `<span class="edge-seg" role="radiogroup" aria-label="Advantage or Disadvantage">${[['adv', 'Adv'], ['', '—'], ['dis', 'Dis']].map(([k, l]) => `<button type="button" class="edge ${v === k ? 'on' : ''}" data-edge="${k}" role="radio" aria-checked="${v === k}" title="${k === 'adv' ? 'Advantage' : k === 'dis' ? 'Disadvantage' : 'No edge'}">${l}</button>`).join('')}</span>`; };
+
+  function talentControls(c, e) {
+    const t = c.talent?.[e.eid] || {};
+    return `<div class="cs-ctl">${edgeSwitch(e.eid)}
+      <div class="row wrap tight">${t.check ? `<span class="small">${esc(c.skill)}:</span> ${resultText(t.check)}` : `<button class="small roll-check">Roll ${esc(c.skill)}</button>`}</div>
+      <div class="row wrap tight">${t.move ? `<span class="small">Move:</span> ${resultText(t.move)}` : `${movePicker(e, 't-move')}<button class="small roll-tmove">Roll the Move</button>`}</div>
+      ${t.check || t.move ? '<button class="link small redo-talent">Roll again</button>' : ''}</div>`;
+  }
+  function roundControls(c, e, r, i) {
+    const res = r.results?.[e.eid];
+    return `<div class="cs-ctl">${res ? `${resultText(res)} <button class="link small redo-round">Roll again</button>`
+      : `${edgeSwitch(e.eid)}<div class="row wrap tight">${movePicker(e, 'r-move', c, i)}<button class="small roll-round">Roll</button></div>`}</div>`;
   }
 
   const resultText = r => (r ? `${r.move ? `${esc(r.move)}: ` : ''}<strong>${esc(r.total)}</strong> vs ${esc(r.vs)}${r.repeat ? ' (repeated: Disadvantage)' : ''} → <span class="badge ${r.pass ? 'safe' : 'muted'}">${r.pass ? 'pass' : 'fail'}</span>` : '');
-  const edgeSelect = (cls, label) => `<select class="${cls} small" aria-label="${label}"><option value="">No edge</option><option value="adv">Advantage</option><option value="dis">Disadvantage</option></select>`;
   const movesOf = e => (e.pokemonId ? (camp.get('pokemon', e.pokemonId)?.moves || []).filter(Boolean) : e.moves || []);
   /** A move list, with the first move not used yet picked (a repeated Move has Disadvantage). */
   const movePicker = (e, cls, c = null, round = 0) => {
     if (e.npc) return '';
     const ms = movesOf(e);
     const fresh = c ? ms.find(m => !K.repeated(c, e.eid, m, round)) : ms[0];
-    return ms.length ? `<select class="${cls} small" aria-label="Move">${ms.map(m => `<option value="${esc(m)}" ${m === fresh ? 'selected' : ''}>${esc(m)}${c && K.repeated(c, e.eid, m, round) ? ' (used)' : ''}</option>`).join('')}</select>` : `<input class="${cls} small" list="dl-contest-moves" placeholder="Move" aria-label="Move">`;
+    // no move on its sheet yet: a box the same size as the list, to type one in, so the row keeps its shape
+    return ms.length ? `<select class="${cls} small cs-move" aria-label="Move">${ms.map(m => `<option value="${esc(m)}" ${m === fresh ? 'selected' : ''}>${esc(m)}${c && K.repeated(c, e.eid, m, round) ? ' (used)' : ''}</option>`).join('')}</select>` : `<input class="${cls} small cs-move" list="dl-contest-moves" placeholder="No move set: type one" aria-label="Move (none set on its sheet)">`;
   };
-
-  function talentHtml(c, done) {
-    return `<section class="cs-stage"><div class="lbl">Talent Round · DC ${esc(c.talentDC)}</div><h2 class="g">${esc(c.skill)} and a Move</h2>
-      <p class="muted small">${esc(c.skill)} check by the trainer and a Move by the Pokemon, each against DC ${esc(c.talentDC)}. Each judge gives 1 point to each passing roll (${esc(c.judges)} a pass). Give Advantage or Disadvantage for a hyped or angry audience, advertising and the like.</p>
-      <ul class="plain contest-rows">${c.entrants.map(e => {
-        const t = c.talent?.[e.eid] || {};
-        return `<li data-eid="${esc(e.eid)}"><strong>${esc(e.name)}</strong>${e.pokemonName ? ` <span class="muted small">with ${esc(e.pokemonName)}</span>` : ''}
-          <div class="row wrap"><span class="small">${esc(c.skill)}:</span> ${t.check ? resultText(t.check) : done ? '<span class="muted">–</span>' : `${edgeSelect('t-edge', 'Advantage or Disadvantage')}<button class="small roll-check">Roll ${esc(c.skill)}</button>`}</div>
-          <div class="row wrap"><span class="small">Move:</span> ${t.move ? resultText(t.move) : done ? '<span class="muted">–</span>' : `${movePicker(e, 't-move')}${edgeSelect('t-medge', 'Advantage or Disadvantage')}<button class="small roll-tmove">Roll the Move</button>`}</div>
-          ${!done && (t.check || t.move) ? '<button class="link small redo-talent">Roll again</button>' : ''}</li>`;
-      }).join('')}</ul><datalist id="dl-contest-moves">${[...R.moves.keys()].map(n => `<option value="${esc(n)}">`).join('')}</datalist></section>`;
-  }
-
-  function roundHtml(c, r, i, done) {
-    return `<section class="cs-stage" data-round="${i}"><div class="lbl">Action round ${i + 1}</div><h2 class="g">${esc(r.theme || 'No theme yet')}</h2>
-      <form class="row wrap round-set">
-        <label class="small">Theme or obstacle <input name="theme" maxlength="80" value="${esc(r.theme)}" placeholder="e.g. Cute, or a rain-soaked stage" ${done ? 'disabled' : ''}></label>
-        <label class="small">Against <select name="mode" ${done ? 'disabled' : ''}><option value="dc" ${r.mode === 'dc' ? 'selected' : ''}>a DC</option><option value="die" ${r.mode === 'die' ? 'selected' : ''}>a die (an opponent)</option></select></label>
-        ${r.mode === 'die' ? `<label class="small">Die <input name="die" maxlength="30" value="${esc(r.die)}" placeholder="d10! + 4" ${done ? 'disabled' : ''}></label>` : `<label class="small">DC <input name="dc" type="number" min="1" max="40" class="pts" value="${esc(r.dc)}" ${done ? 'disabled' : ''}></label>`}</form>
-      <p class="muted small">A Move against ${r.mode === 'die' ? `the die${r.die ? ` (${esc(r.die)})` : ''}, rolled for each entrant` : `DC ${r.dc}`}, adding the trainer's ${esc(c.skill)} Skill Points. A repeated Move has Disadvantage; matching the theme can give Advantage, and clashing with it Disadvantage. Each success is +1 point.</p>
-      <ul class="plain contest-rows">${c.entrants.map(e => {
-        const res = r.results?.[e.eid];
-        return `<li data-eid="${esc(e.eid)}"><strong>${esc(e.name)}</strong> ${res ? resultText(res) : done ? '<span class="muted">–</span>' : `${movePicker(e, 'r-move', c, i)}${edgeSelect('r-edge', 'Theme: Advantage or Disadvantage')}<button class="small roll-round">Roll</button>`}
-          ${res && !done ? '<button class="link small redo-round">Roll again</button>' : ''}</li>`;
-      }).join('')}</ul></section>`;
-  }
 
   function doneHtml(c) {
     const names = (c.winners || []).map(w => entrant(c, w)?.name).join(' and ');
@@ -317,6 +328,8 @@ export function mount(root, ctx, param = '') {
     const li = b.closest('[data-eid]'), eid = li?.dataset.eid;
     const ri = b.closest('[data-round]')?.dataset.round;
     if (b.matches('.go-stage')) { stage = b.dataset.s; return draw(); }
+    if (b.matches('.setup-edit')) { editSetup = true; return draw(); }
+    if (b.matches('.setup-done')) { editSetup = false; return draw(); }
     if (b.matches('.new-contest')) return newContestDialog();
     if (b.matches('.add-entrant')) return addEntrantDialog();
     if (b.matches('.decide')) return decideDialog();
@@ -328,10 +341,11 @@ export function mount(root, ctx, param = '') {
       return ctx.go('contests');
     }
     if (!eid) return;
-    if (b.matches('.roll-check')) { b.disabled = true; return rollCheck(eid, li.querySelector('.t-edge')?.value); }
-    if (b.matches('.roll-tmove')) { b.disabled = true; return rollTalentMove(eid, li.querySelector('.t-move')?.value.trim() || '', li.querySelector('.t-medge')?.value); }
+    if (b.matches('.edge')) { edges[eid] = b.dataset.edge; return draw(); }
+    if (b.matches('.roll-check')) { b.disabled = true; return rollCheck(eid, edges[eid]); }
+    if (b.matches('.roll-tmove')) { b.disabled = true; return rollTalentMove(eid, li.querySelector('.t-move')?.value.trim() || '', edges[eid]); }
     if (b.matches('.redo-talent')) return change(x => { delete x.talent[eid]; }, 'Contest: Talent Round rolled again');
-    if (b.matches('.roll-round') && ri !== undefined) { b.disabled = true; return rollRound(+ri, eid, (li.querySelector('.r-move')?.value || '').replace(/ \(used\)$/, '').trim(), li.querySelector('.r-edge')?.value); }
+    if (b.matches('.roll-round') && ri !== undefined) { b.disabled = true; return rollRound(+ri, eid, (li.querySelector('.r-move')?.value || '').replace(/ \(used\)$/, '').trim(), edges[eid]); }
     if (b.matches('.redo-round') && ri !== undefined) return change(x => { delete x.rounds[+ri].results[eid]; }, 'Contest: rolled again');
   });
   root.addEventListener('change', async e => {

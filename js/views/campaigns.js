@@ -5,7 +5,8 @@ import { Campaign, importCollections, deleteCampaignData } from '../store.js';
 import { newCode } from './setup.js';
 import { checkRulesFile, saveRulesFile } from '../rules.js';
 import { uploadsOn, deleteFile, onThisComputer } from '../backend.js';
-import { longDate } from '../days.js';
+import { longDate, WEBHOOK_STORE, DISCORD_PREFIXES } from '../days.js';
+import { KEY_STORE as LK_STORE } from '../legendkeeper.js';
 
 const inGameDate = c => longDate(c.config?.calendar?.current || c.config?.calendar?.start);
 const inviteLink = c => `${location.origin}${location.pathname}#join/${c.id}/${c.inviteCode}`;
@@ -243,20 +244,37 @@ export function mount(root, ctx) {
           <p class="muted small">Off by default. When it's on, trainers have Tera Orbs and Pokemon have Tera Types (Rules/07). Turning it off hides them; nothing is deleted.</p>
           <label class="check"><input type="checkbox" name="crafting" ${c.config?.crafting === true ? 'checked' : ''}> Crafting</label>
           <p class="muted small">Off by default. When it's on, loot can turn up cooking and crafting ingredients. Turning it off only stops new ones; ingredients already in a Bag stay.</p>
+          <h3>Travel</h3>
+          ${ctx.campaign?.id === c.id ? '<button type="button" class="key travel-tables">Travel and weather tables…</button>' : '<p class="muted small">Open this campaign to change its travel and weather tables.</p>'}
+          <p class="muted small">The rumor check DC, default travel times, the d20 travel events and each climate's weather hex flowers.</p>
           <h3>Sync</h3>
           <label class="check"><input type="checkbox" name="lk" ${lk.on ? 'checked' : ''}> Sync days to LegendKeeper</label>
           <div class="indent two"><label>World or folder <input name="lkworld" value="${esc(lk.world || '')}" placeholder="e.g. Pokemon (Wed)"></label>
             <label>Calendar <input name="lkcal" value="${esc(lk.calendar || '')}" placeholder="e.g. Campaign Calendar"></label></div>
-          <p class="muted small">The calendar is a LegendKeeper timeline with a "Current Date" lane holding a Today event, and an "Events" lane. The world (the folder it's in) is only needed if more than one resource has that name. The API key is entered in End the day, and stays on your device.</p>
+          <div class="indent"><label>API key <span class="muted small">(kept on this device only)</span> <input name="lkkey" type="password" autocomplete="off" value="${esc(localStorage.getItem(LK_STORE(c.id)) || '')}" placeholder="From LegendKeeper: Project Settings → Developers → API Keys"></label></div>
+          <p class="muted small">The calendar is a LegendKeeper timeline with a "Current Date" lane holding a Today event, and an "Events" lane. The world (the folder it's in) is only needed if more than one resource has that name.</p>
           <label class="check"><input type="checkbox" name="dc" ${dc.on ? 'checked' : ''}> Post the day-end message to Discord</label>
-          <div class="indent"><label>Channel <input name="dcchan" value="${esc(dc.channel || '')}" placeholder="Channel name (a reminder; the webhook decides)"></label></div>
+          <div class="indent two"><label>Channel <input name="dcchan" value="${esc(dc.channel || '')}" placeholder="A reminder; the webhook decides"></label>
+            <label>Webhook URL <span class="muted small">(this device only)</span> <input name="webhook" type="password" autocomplete="off" value="${esc(localStorage.getItem(WEBHOOK_STORE(c.id)) || '')}" placeholder="https://discord.com/api/webhooks/…"></label></div>
           <div class="row end"><button class="primary">Save</button></div></form>`);
+        m.el.querySelector('.travel-tables')?.addEventListener('click', async () => {
+          try {
+            const [{ editTravelTables }] = await Promise.all([import('./travel.js'), ctx.campaign.need(['meta', 'biomes'])]);
+            m.close();
+            editTravelTables(ctx.campaign);
+          } catch (err) { reportError(err); }
+        });
         m.el.querySelector('form').onsubmit = async ev => {
           ev.preventDefault();
           const f = new FormData(ev.target), v = k => String(f.get(k) || '').trim();
           const sync = { ...(c.config?.sync || {}),
             legendkeeper: { ...lk, on: f.has('lk'), world: v('lkworld'), calendar: v('lkcal') },
             discord: { ...dc, on: f.has('dc'), channel: v('dcchan') } };
+          // the secrets stay on this device: never in the campaign record
+          const keep = (k, val) => { if (val) localStorage.setItem(k, val); else localStorage.removeItem(k); };
+          const hook = v('webhook');
+          if (hook && !DISCORD_PREFIXES.some(p => hook.startsWith(p))) { toast("That isn't a Discord webhook URL.", { error: true }); return; }
+          keep(LK_STORE(c.id), v('lkkey')); keep(WEBHOOK_STORE(c.id), hook);
           await ctx.backend.updateCampaign(c.id, { config: { ...(c.config || {}), tera: f.has('tera'), crafting: f.has('crafting'), sync } });
           m.close();
         };

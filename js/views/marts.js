@@ -75,7 +75,7 @@ export function mount(root, ctx, param = '') {
     return `<section class="scr mt-towns"><div class="lbl">Towns</div>
       ${list.map(({ town: p, hidden, here }) => `<button class="mt-town open-mart ${state.view !== 'list' && sel?.id === p.id ? 'sel' : ''}" data-id="${esc(p.id)}">
         <strong>${esc(p.name)}</strong><span class="small muted">${[kind(p), here ? 'the party is here' : 'closed: the party isn\'t here', hidden ? '🔒 hidden' : '', (p.mart?.tweaks || []).length ? `${p.mart.tweaks.length} tweak${p.mart.tweaks.length > 1 ? 's' : ''}` : ''].filter(Boolean).join(' · ')}</span></button>`).join('')
-        || `<p class="muted small">${travelling ? 'The party is on the road, so no Pokemart is open.' : 'The party isn\'t in a town with a Pokemart.'} Set where they are on <a href="#travel">Travel</a>.</p>`}
+        || `<p class="muted small">${travelling ? 'The party is on the road, so no Pokemart is open.' : 'The party isn\'t in a town with a Pokemart.'}${camp.isOwner ? ' Set where they are on <a href="#travel">Travel</a>.' : ''}</p>`}
       ${camp.isOwner && list.length > 1 ? '<p class="muted small">Only the party\'s town opens. The others are listed for you alone, for their tweaks.</p>' : ''}
       <span class="spacer-v"></span>
       <button class="key reg-open ${state.view === 'list' ? 'on' : ''}">Regional item list</button></section>`;

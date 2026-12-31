@@ -49,6 +49,63 @@ await t('an empty event saves nothing', async () => {
   eq(day(TODAY).events.length, 0);
 });
 
+await t('a future day plans events: they show in Coming up and become events once they happen', async () => {
+  const LATER = '2027-01-03';
+  await app.click('.next-month');
+  await app.click(`.cal-cell[data-day="${LATER}"]`);
+  await app.waitFor('Plan it');
+  ok(!app.$('form.add-event input[name=plan]'), 'a future day has no Planned box');
+  let f = app.$('form.add-event');
+  app.fill(f.text, 'Harvest festival');
+  await app.submit(f);
+  await app.waitFor(() => day(LATER)?.planned?.length === 1);
+  eq([day(LATER).planned[0].text, day(LATER).planned[0].by, (day(LATER).events || []).length], ['Harvest festival', ME, 0]);
+  await app.waitFor(() => app.$('.cal-cell[data-day="' + LATER + '"] .d-planned'), { what: 'the planned dot on the month' });
+  ok(!app.$('.planned-done'), 'a future planned event can\'t be marked as happened yet');
+  await app.waitFor(() => app.$('.soon-day[data-day="' + LATER + '"]'), { what: 'the event in Coming up' });
+  await app.click('.remove-planned');
+  await app.waitFor(() => day(LATER).planned.length === 0);
+  // today: the Planned box plans it, and It happened moves it to the day's events
+  await app.click('.to-today');
+  f = app.$('form.add-event');
+  app.fill(f.text, 'Gym match');
+  f.plan.checked = true;
+  await app.submit(f);
+  await app.waitFor(() => day(TODAY)?.planned?.length === 1);
+  eq(day(TODAY).events.length, 0);
+  await app.click('.planned-done');
+  await app.waitFor(() => day(TODAY).planned.length === 0 && day(TODAY).events.length === 1);
+  eq(day(TODAY).events[0].text, 'Gym match');
+  await app.click('.remove-event');
+  await app.waitFor(() => day(TODAY).events.length === 0);
+  app.noErrors();
+});
+
+await t('GM only saves a secret event in gm_days, and Reveal moves it to the shared day', async () => {
+  let f = app.$('form.add-event');
+  app.fill(f.text, 'Team Rocket is watching');
+  f.secret.checked = true;
+  await app.submit(f);
+  await app.waitFor(() => app.get('gm_days', TODAY)?.events?.length === 1);
+  eq(day(TODAY).events.length, 0);
+  await app.waitFor(() => app.$('.happened.secret .gm-tag'), { what: 'the GM only tag' });
+  // a secret planned event, on a later day, shows in Coming up
+  f = app.$('form.add-event');
+  app.fill(f.text, 'Ambush at the bridge');
+  f.plan.checked = true; f.secret.checked = true;
+  await app.submit(f);
+  await app.waitFor(() => app.get('gm_days', TODAY)?.planned?.length === 1);
+  eq((day(TODAY).planned || []).length, 0);
+  await app.click('.remove-planned[data-s="1"]');
+  await app.waitFor(() => app.get('gm_days', TODAY).planned.length === 0);
+  await app.click('.reveal-event');
+  await app.waitFor(() => day(TODAY).events.length === 1 && app.get('gm_days', TODAY).events.length === 0);
+  eq(day(TODAY).events[0].text, 'Team Rocket is watching');
+  await app.click('.remove-event');
+  await app.waitFor(() => day(TODAY).events.length === 0);
+  app.noErrors();
+});
+
 await t('Roll it rolls the day\'s weather and logs the 2d6', async () => {
   const rolls = app.docs('rolls').length;
   await app.click('.roll-weather');
@@ -205,6 +262,24 @@ await t('Delete asks first, then removes the note', async () => {
   app.noErrors();
 });
 
+await t('A note with no title takes its first line; tags turn into chips; Link… links a trainer', async () => {
+  await app.click('.new-note');
+  const f = await app.waitFor(() => app.$('form.note-form'));
+  app.fill(f.body, '## Met Ash at the gym\nHe wants a rematch.');
+  const tag = f.querySelector('.tag-input');
+  app.fill(tag, 'rival');
+  tag.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  await app.waitFor(() => app.$$('.nt-meta .remove-tag').some(b => b.dataset.t === 'rival'));
+  await app.click('.add-link-btn');
+  const pick = await app.waitFor(() => app.dialog()?.querySelector('.pick-link[data-k="trainer"]'));
+  await app.click(pick);
+  await app.waitFor(() => app.$$('.nt-meta .remove-link').length === 1);
+  await app.submit(app.$('form.note-form'));
+  const n = await app.waitFor(() => app.docs('notes').find(x => x.title === 'Met Ash at the gym'));
+  eq([n.tags, n.links.map(l => [l.kind, l.ref])], [['rival'], [['trainer', 't1']]]);
+  app.noErrors();
+});
+
 // ------------------------------------------------------------------ Travel
 await t('Travel: Roll the weather saves today\'s weather', async () => {
   app = await startApp({ hash: 'travel' });
@@ -226,6 +301,104 @@ await t('Travel: Set by hand… sets the weather to the one picked', async () =>
 
 await t('Travel: Set out stays off until there is somewhere to go', async () => {
   ok(app.$('.set-out').disabled, 'Set out is on with no places picked');
+  app.noErrors();
+});
+
+await t('Travel today keeps the event and checks GM-only, and records nobody\'s Travel Day', async () => {
+  const seed = BASIC();
+  seed.locations = [{ id: 'A', kind: 'town', name: 'Alton' }, { id: 'B', kind: 'town', name: 'Brook' },
+    { id: 'r1', kind: 'route', name: 'Route 1', route: { ends: ['A', 'B'], travelDays: 3 } }];
+  seed.meta = [{ id: 'party', placeId: 'A' }];
+  seed.pokemon.push({ ...seed.pokemon[0], id: 'p2', nickname: 'Rex', species: 'Eevee', order: 1 });
+  app = await startApp({ seed, hash: 'travel' });
+  const plan = await app.waitFor(() => app.$('form.plan-form'));
+  eq(plan.from.value, 'A', 'From starts where the party is');
+  app.fill(plan.to, 'B');
+  await app.waitFor(() => !app.$('.set-out').disabled);
+  await app.click('.set-out');
+  await app.waitFor(() => app.$('.travel-today'));
+  await app.click('.travel-today');
+  const j = await app.waitFor(() => app.docs('journeys')[0]?.days?.length && app.docs('journeys')[0]);
+  const x = j.days[0];
+  ok(!('event' in x) && !('encounter' in x) && !('rumor' in x), 'the shared journey has no event or checks');
+  const secret = await app.waitFor(() => app.docs('gm_travel')[0]);
+  ok(secret.event?.text && secret.encounter && secret.rumor, 'the GM record has the event and both checks');
+  ok(!app.docs('rolls').some(r => /Travel event|Encounter check|Rumor check/.test(r.why || '')), 'no secret roll in the shared roll log');
+  ok(app.get('days', x.date).events.some(e => e.text.startsWith('Travel: Route 1')) && !app.get('days', x.date).events.some(e => e.text.includes(secret.event.text)), 'the Calendar event has no travel event text');
+  ok(!app.docs('activities').some(a => a.type === 'travel'), 'no Travel Day recorded on its own');
+  ok(!app.$('.tv-days'), 'no Travel Days panel on the Travel screen');
+  app.noErrors();
+});
+
+await t('Travel: the last day counts only what\'s left, losing half of it stops short, and arriving marks the end Here', async () => {
+  const seed = BASIC();
+  seed.locations = [{ id: 'A', kind: 'town', name: 'Alton' }, { id: 'B', kind: 'town', name: 'Brook' },
+    { id: 'r1', kind: 'route', name: 'Route 1', route: { ends: ['A', 'B'], travelDays: 3 } }];
+  seed.meta = [{ id: 'party', placeId: 'r1' }];
+  seed.journeys = [{ id: 'j1', fromId: 'A', toId: 'B', fromName: 'Alton', toName: 'Brook', speed: 18, mount: 0, pace: { label: 'Steady' },
+    legs: [{ id: 'r1', kind: 'route', name: 'Route 1', from: 'A', to: 'B', days: 3, scaled: 3 }], sum: 3, total: 3, done: 2.5, days: [],
+    party: ['t1'], status: 'travelling', by: ME, at: 1, started: '2026-11-28' }];
+  app = await startApp({ seed, hash: 'travel' });
+  await app.click(await app.waitFor(() => app.$('.travel-today')));
+  let j = await app.waitFor(() => app.get('journeys', 'j1').status === 'arrived' && app.get('journeys', 'j1'));
+  eq([j.days[0].progress, j.done], [0.5, 3], 'only the half day left is counted');
+  await app.waitFor(() => app.$('.leg-line li.end .leg-state')?.textContent === 'Here');
+  ok(app.$('.leg-line li:not(.end)').classList.contains('done'), 'the leg is done');
+  await app.click('.adjust[data-n="-0.5"]');
+  j = await app.waitFor(() => app.get('journeys', 'j1').status === 'travelling' && app.get('journeys', 'j1'));
+  eq([j.days[0].progress, j.done, !!j.days[0].arrived], [0, 2.5, false]);
+  await app.waitFor(() => app.get('meta', 'party')?.placeId === 'r1');
+  await app.waitFor(() => !/arrived/.test(app.$('.tv-today').textContent));
+  await app.click('.adjust[data-n="0.5"]');
+  await app.click('.adjust[data-n="0.5"]');
+  j = await app.waitFor(() => app.get('journeys', 'j1').status === 'arrived' && app.get('journeys', 'j1'));
+  await sleep(300);
+  eq(app.get('journeys', 'j1').done, 3, 'gaining can\'t go past the destination');
+  await app.waitFor(() => app.get('meta', 'party')?.placeId === 'B');
+  app.noErrors();
+});
+
+const roadSeed = () => {
+  const seed = BASIC();
+  seed.locations = [{ id: 'A', kind: 'town', name: 'Alton' }, { id: 'B', kind: 'town', name: 'Brook' },
+    { id: 'r1', kind: 'route', name: 'Route 1', route: { ends: ['A', 'B'], travelDays: 3 } }];
+  seed.meta = [{ id: 'calendar', current: TODAY }, { id: 'party', placeId: 'r1' }];
+  seed.journeys = [{ id: 'j1', fromId: 'A', toId: 'B', fromName: 'Alton', toName: 'Brook', speed: 18, mount: 0, pace: { label: 'Steady' },
+    legs: [{ id: 'r1', kind: 'route', name: 'Route 1', from: 'A', to: 'B', days: 3, scaled: 3 }], sum: 3, total: 3, done: 1,
+    days: [{ date: TODAY, leg: 0, road: 0, weather: { key: 'clear', label: 'Clear' }, progress: 1, recorded: [] }],
+    party: ['t1'], status: 'travelling', by: ME, at: 1, started: TODAY }];
+  return seed;
+};
+
+await t('Travel: on a day the party travelled, Spend the day… starts on Travel', async () => {
+  app = await startApp({ seed: roadSeed(), hash: 'calendar' });
+  await app.waitFor(() => /on the road to Brook/.test(app.$('.spent')?.textContent || ''));
+  await app.click('.spend[data-t="t1"]');
+  const f = await app.waitFor(() => app.dialog()?.querySelector('form.spend-form'));
+  eq([f.type.value, f.note.value], ['travel', 'Alton → Brook']);
+  f.querySelector('[name=pk][value=p1]').click();
+  await app.submit(f);
+  const a = await app.waitFor(() => app.docs('activities').find(x => x.type === 'travel'));
+  eq([a.journeyId, a.applied.map(x => x.pid)], ['j1', ['p1']]);
+  app.noErrors();
+});
+
+await t('Travel: players have no Travel tab, and its address goes to the Calendar', async () => {
+  app = await startApp({ seed: roadSeed(), hash: 'travel', player: true });
+  await app.waitFor(() => app.$('.cal-dash'));
+  ok(!app.$$('nav.sections a').some(a => a.getAttribute('href') === '#travel'), 'the Travel tab shows');
+  ok(!app.$$('a[href="#travel"]').length, 'a link to Travel shows');
+  app.noErrors();
+});
+
+await t('players see no secret events and have no GM only box', async () => {
+  const s = seed();
+  s.days = [{ id: TODAY, date: TODAY, events: [{ text: 'Shared thing', by: ME }] }];
+  s.gm_days = [{ id: TODAY, date: TODAY, events: [{ text: 'Secret thing', by: ME }], planned: [{ text: 'Secret plan', by: ME }] }];
+  app = await startApp({ seed: s, hash: 'calendar', player: true });
+  await app.waitFor('Shared thing');
+  ok(!app.doc.body.textContent.includes('Secret'), 'a secret event shows to a player');
+  ok(!app.$('form.add-event input[name=secret]'), 'a player has the GM only box');
   app.noErrors();
 });
 

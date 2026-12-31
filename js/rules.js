@@ -18,10 +18,18 @@ export const KINDS = {
   app: { label: 'App' },
   definition: { label: 'Definition' },
   table: { label: 'Table' },   // the RPG Sage roll tables (encounters and loot), one row per result
+  rule: { label: 'Rule' },     // a section of a rule chapter (Rules/01 to 14): its heading and text
 };
 
+/**
+ * A link that opens the Rules panel at one section of the rule chapters, such as
+ * rulesLink('Honour'). `name` is the section's heading; `text` is what the link says.
+ */
+export const rulesLink = (name, text = 'Rules', cls = '') =>
+  `<a class="rules-link ${cls}" href="#lookup/Rule:${encodeURIComponent(name)}" title="${name.replace(/[&<>"]/g, '')}: open the rule">${text}</a>`;
+
 // Filter chips on the lookup screen, by label
-export const FILTERS = ['Pokemon', 'Move', 'Ability', 'Item', 'Archetype', 'App', 'Definition', 'Table'];
+export const FILTERS = ['Rule', 'Pokemon', 'Move', 'Ability', 'Item', 'Archetype', 'App', 'Definition', 'Table'];
 
 export class NoRulesError extends Error {
   constructor() { super("This campaign has no rules data yet."); }

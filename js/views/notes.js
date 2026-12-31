@@ -12,13 +12,21 @@
 //
 // notes/{id} or private_<email>/{id}
 //   { title, body (Markdown), tags [], day (in-game ISO date), links [{kind, ref, label}], by, at }
-import { esc, mdBlock, modal, confirmBox, toast, holdWhileTyping } from '../ui.js';
+import { esc, mdBlock, modal, confirmBox, toast, holdWhileTyping, help } from '../ui.js';
 import { newId } from '../backend.js';
 import { privateColl, isPrivateColl, visibleList } from '../store.js';
 import { load as loadRules } from '../rules.js';
 import { longDate, shortDate } from '../days.js';
 
 export const LINK_KINDS = [['trainer', 'Trainer'], ['pokemon', 'Pokemon'], ['place', 'Place'], ['item', 'Item'], ['npc', 'NPC'], ['day', 'Day']];
+/** Starting points for a new note: a title, a tag and headings to fill in. */
+const STARTERS = [
+  ['session', 'Session notes', 'session', '## What happened\n\n## Loose ends\n'],
+  ['npc', 'Someone we met', 'npc', '## Who they are\n\n## Where we met them\n\n## What they want\n'],
+  ['place', 'A place', 'place', '## What\'s here\n\n## Who\'s here\n'],
+  ['plan', 'A plan', 'plan', '## The goal\n\n## Steps\n- \n'],
+];
+const FORMAT_HELP = [['# Heading', 'a heading'], ['**bold**', 'bold'], ['*italic*', 'italic'], ['- item', 'a list'], ['> quote', 'a quote'], ['[text](https://…)', 'a link']];
 
 /** Every note this person can read, with `coll` set on each. */
 export function allNotes(camp) {
@@ -37,7 +45,7 @@ export function mount(root, ctx, param = '') {
   if (param === '@calendar') param = '';
   const me = camp.me.email;
   const mine = privateColl(me);
-  const state = { q: '', tag: '', show: 'all', open: null, editing: false, draft: null };
+  const state = { q: '', tag: '', show: 'all', open: null, editing: false, draft: null, tab: 'write' };
   const narrow = () => matchMedia('(max-width: 899px)').matches;
   const itemNames = [];
 
@@ -107,11 +115,14 @@ export function mount(root, ctx, param = '') {
     const tags = [...new Set(all.flatMap(n => n.tags || []))].sort();
     const nShared = all.filter(n => n.coll === 'notes').length;
     const chip = (k, label) => `<button class="chip show-chip ${state.show === k ? 'on' : ''}" data-show="${k}">${label}</button>`;
+    // the Shared / Private filters only once there's one of each; tags only once there are some
+    const both = nShared && nShared < all.length;
+    const chips = [both ? chip('all', `All · ${all.length}`) + chip('shared', `Shared · ${nShared}`) + chip('private', `Private · ${all.length - nShared}`) : '',
+      ...tags.map(t => `<button class="chip tag-chip ${state.tag === t ? 'on' : ''}" data-tag="${esc(t)}">#${esc(t)}</button>`)].join('');
+    if (!both && state.show !== 'all') state.show = 'all';
     return `<div class="nt-top"><input type="search" class="q" placeholder="Search notes" value="${esc(state.q)}" aria-label="Search notes"><button class="primary new-note">New note</button></div>
-      <div class="chips">${chip('all', `All · ${all.length}`)}${chip('shared', `Shared · ${nShared}`)}${chip('private', `Private · ${all.length - nShared}`)}
-        ${tags.map(t => `<button class="chip tag-chip ${state.tag === t ? 'on' : ''}" data-tag="${esc(t)}">#${esc(t)}</button>`).join('')}</div>
-      <div class="nt-items">${itemsHtml()}</div>
-      <p class="muted small">Shared notes are for the whole group. Private notes are for you alone${camp.isOwner ? ', and you can read every player\'s as the owner' : ' (the campaign owner can read them too)'}.</p>`;
+      ${chips ? `<div class="chips">${chips}</div>` : ''}
+      <div class="nt-items">${itemsHtml()}</div>`;
   }
   function itemsHtml() {
     const all = allNotes(camp), list = visible();
@@ -120,7 +131,7 @@ export function mount(root, ctx, param = '') {
       <span class="nt-row"><strong class="grow">${esc(n.title || 'Untitled')}</strong><span class="small muted">${n.day ? esc(shortDate(n.day)) : ''}</span></span>
       <span class="small nt-snip">${esc(snippet(n.body)) || '<span class="muted">No text.</span>'}</span>
       ${(n.tags || []).length || n.coll !== 'notes' ? `<span class="nt-tags small">${n.coll !== 'notes' ? `<span class="priv">${n.coll === mine ? 'Private' : `Private: ${esc(n.coll.slice(8))}`}</span> ` : ''}${(n.tags || []).map(t => `#${esc(t)}`).join(' ')}</span>` : ''}
-    </button>`).join('') || `<p class="muted small">${all.length ? 'No notes match.' : 'No notes yet. Start one with New note.'}</p>`;
+    </button>`).join('') || `<p class="muted small">${all.length ? 'No notes match.' : ''}</p>`;
   }
   const snippet = body => String(body || '').replace(/[#>*`_\[\]()-]/g, '').replace(/\s+/g, ' ').trim().slice(0, 120);
 
@@ -147,38 +158,77 @@ export function mount(root, ctx, param = '') {
       <div class="nt-foot small"><span class="grow">${esc(String(n.by || '').split('@')[0])} wrote this${n.at ? ` on ${esc(new Date(n.at).toLocaleDateString())}` : ''}</span></div>`;
   }
 
+  /** Who can read a note, for the "?" next to Shared / Private. */
+  const visHelp = () => `Shared notes are for the whole group. Private notes are for you alone${camp.isOwner ? ', and as the owner you can read every player\'s' : ' (the campaign owner can read them too)'}.`;
+
   function editHtml(n) {
     const isPriv = n.coll !== 'notes';
+    const tags = n.tags || [];
+    const others = [...new Set(allNotes(camp).flatMap(x => x.tags || []))].filter(t => !tags.includes(t)).sort();
+    const preview = state.tab === 'preview';
     return `<form class="form note-form">
-      <div class="nt-head"><input name="title" class="g nt-title" maxlength="120" value="${esc(n.title)}" placeholder="Title" required aria-label="Title">
-        <fieldset class="seg two vis-seg"><legend class="sr-only">Who can read it</legend>
-          <label class="key seg-opt"><input type="radio" name="vis" value="shared" ${!isPriv ? 'checked' : ''}> Shared</label>
-          <label class="key seg-opt"><input type="radio" name="vis" value="private" ${isPriv ? 'checked' : ''} ${isPriv && n.coll !== mine ? 'disabled' : ''}> Private</label></fieldset></div>
-      <div class="nt-links">
-        <span class="lbl">Linked to</span>
-        ${(n.links || []).map((l, i) => `<span class="chip">${esc(kindName(l))} · ${esc(linkLabel(l))} <button type="button" class="icon remove-link" data-i="${i}" aria-label="Remove link">×</button></span>`).join('') || '<span class="small muted">Nothing yet</span>'}
-        <span class="add-link"><select class="link-kind" aria-label="Link to">${LINK_KINDS.map(([k, l]) => `<option value="${k}" ${state.linkKind === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
-          ${linkPicker(state.linkKind || 'trainer')}<button type="button" class="key add-link-btn">+ Link</button></span>
+      <div class="nt-head"><input name="title" class="g nt-title" maxlength="120" value="${esc(n.title)}" placeholder="Title (optional)" aria-label="Title"></div>
+      <div class="nt-tabs"><span class="chips"><button type="button" class="chip nt-tab ${preview ? '' : 'on'}" data-tab="write">Write</button><button type="button" class="chip nt-tab ${preview ? 'on' : ''}" data-tab="preview">Preview</button></span>
+        <span class="spacer"></span>
+        <details class="fmt-help small"><summary>Formatting help</summary><ul class="plain">${FORMAT_HELP.map(([k, v]) => `<li><code>${esc(k)}</code> ${esc(v)}</li>`).join('')}</ul></details></div>
+      <textarea name="body" aria-label="The note" ${preview ? 'hidden' : ''} placeholder="Write your note…">${esc(n.body)}</textarea>
+      <div class="lcd md preview-body" ${preview ? '' : 'hidden'}>${mdBlock(n.body) || '<p class="muted">Nothing to preview yet.</p>'}</div>
+      <div class="nt-meta">
+        <span class="day-pick"><button type="button" class="chip lcd-chip pick-day">📅 <span class="day-text">${n.day ? esc(shortDate(n.day)) : 'Add a day'}</span></button>
+          <input name="day" type="date" class="day-input" value="${esc(n.day || '')}" aria-label="In-game day" tabindex="-1"></span>
+        ${tags.map(t => `<span class="chip">#${esc(t)} <button type="button" class="icon remove-tag" data-t="${esc(t)}" aria-label="Remove the tag ${esc(t)}">×</button></span>`).join('')}
+        <input name="tags" class="tag-input" list="dl-note-tags" placeholder="+ tag" aria-label="Add tags, separated by commas" autocomplete="off">
+        ${(n.links || []).map((l, i) => `<span class="chip">🔗 ${esc(kindName(l))} · ${esc(linkLabel(l))} <button type="button" class="icon remove-link" data-i="${i}" aria-label="Remove link">×</button></span>`).join('')}
+        <button type="button" class="chip add-link-btn">🔗 Link…</button>
       </div>
-      <div class="two-in nt-meta"><input name="tags" value="${esc((n.tags || []).join(', '))}" placeholder="Tags, e.g. plot, gym, rival" aria-label="Tags, separated by commas">
-        <input name="day" type="date" value="${esc(n.day || '')}" aria-label="In-game day"></div>
-      <div class="nt-write">
-        <label class="stack"><span class="lbl">Write · Markdown</span>
-          <textarea name="body" placeholder="# Heading&#10;Some **bold** text, a list:&#10;- one&#10;- two">${esc(n.body)}</textarea></label>
-        <div class="stack"><span class="lbl">Preview</span><div class="lcd md preview-body">${mdBlock(n.body)}</div></div>
-      </div>
-      <datalist id="dl-note-items">${itemNames.map(i => `<option value="${esc(i)}">`).join('')}</datalist>
+      <datalist id="dl-note-tags">${others.map(t => `<option value="${esc(t)}">`).join('')}</datalist>
+      <span class="spacer-v"></span>
       <div class="nt-foot">
         ${findNote(n.id) && canEdit(n) ? '<button type="button" class="key danger-text delete-note">Delete</button>' : ''}<span class="spacer"></span>
+        <fieldset class="seg two vis-seg"><legend class="sr-only">Who can read it</legend>
+          <label class="key seg-opt"><input type="radio" name="vis" value="shared" ${!isPriv ? 'checked' : ''}> 🌐 Shared</label>
+          <label class="key seg-opt"><input type="radio" name="vis" value="private" ${isPriv ? 'checked' : ''} ${isPriv && n.coll !== mine ? 'disabled' : ''}> 🔒 Private</label></fieldset>${help(visHelp())}
         <button type="button" class="key cancel-edit">Cancel</button><button class="primary">Save</button></div>
     </form>`;
   }
-  function linkPicker(kind) {
-    const list = targets(kind);
-    if (list) return `<select class="link-ref" aria-label="Which">${list.map(([id, name]) => `<option value="${esc(id)}">${esc(name)}</option>`).join('') || '<option value="">(none yet)</option>'}</select>`;
-    if (kind === 'day') return `<input class="link-ref" type="date" value="${esc(camp.today())}" aria-label="Day">`;
-    if (kind === 'item') return `<input class="link-ref" list="dl-note-items" placeholder="Item name" aria-label="Item">`;
-    return `<input class="link-ref" placeholder="NPC name" maxlength="80" aria-label="NPC">`;
+
+  /** Every trainer, Pokemon, place and NPC to link to, and items once something is typed. */
+  function linkDialog() {
+    const all = ['trainer', 'pokemon', 'place', 'npc'].flatMap(k => targets(k).map(([id, name]) => ({ kind: k, ref: id, name })));
+    const m = modal('Link this note to…', `<div class="form"><input type="search" class="link-q" placeholder="Search trainers, Pokemon, places, NPCs and items" aria-label="Search">
+      <div class="link-list"></div></div>`);
+    const q = m.el.querySelector('.link-q'), box = m.el.querySelector('.link-list');
+    const have = new Set((state.draft.links || []).map(l => `${l.kind}:${l.ref}`));
+    const show = () => {
+      const s = q.value.trim().toLowerCase();
+      let rows = all.filter(r => !have.has(`${r.kind}:${r.ref}`) && (!s || r.name.toLowerCase().includes(s)));
+      if (s.length >= 2) rows = rows.concat(itemNames.filter(i => i.toLowerCase().includes(s) && !have.has(`item:${i}`)).slice(0, 20).map(i => ({ kind: 'item', ref: i, name: i })));
+      const groups = LINK_KINDS.filter(([k]) => rows.some(r => r.kind === k));
+      box.innerHTML = groups.map(([k, label]) => `<div class="lbl">${esc(label)}</div><div class="chips">${rows.filter(r => r.kind === k).slice(0, 40).map(r => `<button type="button" class="chip pick-link" data-k="${r.kind}" data-r="${esc(r.ref)}">${esc(r.name)}</button>`).join('')}</div>`).join('')
+        || `<p class="muted small">${s ? 'Nothing matches.' : 'Nothing to link to yet.'}</p>`;
+    };
+    q.oninput = show;
+    box.onclick = e => {
+      const b = e.target.closest('.pick-link');
+      if (!b) return;
+      const row = all.find(x => x.kind === b.dataset.k && x.ref === b.dataset.r) || { kind: b.dataset.k, ref: b.dataset.r, name: b.dataset.r };
+      state.draft.links.push({ kind: row.kind, ref: row.ref, label: row.name });
+      m.close();
+      draw();
+    };
+    show();
+    q.focus();
+  }
+
+  /** The first line of the text, as a title for a note without one. */
+  const titleFrom = body => (String(body || '').split('\n').map(l => l.replace(/^[#>\-*\s]+/, '').replace(/[*_`[\]]/g, '').trim()).find(Boolean) || '').slice(0, 60);
+
+  function emptyHtml() {
+    return `<div class="nt-empty"><h2 class="g">No notes yet</h2>
+      <p class="muted">Write up a session, someone you met, a place or a plan. Keep it to yourself or share it with the group.</p>
+      <button class="primary big-end new-note">New note</button>
+      <div class="lbl">Or start from</div>
+      <div class="chips nt-starters">${STARTERS.map(([k, label]) => `<button class="chip starter" data-k="${k}">${esc(label)}</button>`).join('')}</div></div>`;
   }
 
   const held = holdWhileTyping(root, () => draw(), { fields: 'textarea, input:not([type=radio]):not([type=checkbox]):not(.q)', catchUp: false });
@@ -189,10 +239,11 @@ export function mount(root, ctx, param = '') {
     let n = state.open && findNote(state.open);
     if (state.open && !n) state.open = null;
     if (!state.open && !state.editing && !narrow()) { n = visible()[0] || null; state.open = n?.id || null; }
+    const solo = !allNotes(camp).length;   // no notes yet: one panel, no empty list beside it
     const main = state.editing && state.draft ? editHtml(state.draft) : n ? viewHtml(n)
-      : '<p class="muted">Pick a note, or start one with <strong>New note</strong>.</p>';
-    const showing = state.editing || (n && (narrow() ? location.hash.startsWith('#notes/') : true));
-    root.innerHTML = `<div class="notes-dash ${showing ? 'has-note' : ''}"><section class="scr nt-list">${listHtml()}</section><section class="scr nt-main">${main}</section></div>`;
+      : solo ? emptyHtml() : '<p class="muted">Pick a note from the list.</p>';
+    const showing = solo || state.editing || (n && (narrow() ? location.hash.startsWith('#notes/') : true));
+    root.innerHTML = `<div class="notes-dash ${showing ? 'has-note' : ''} ${solo ? 'solo' : ''}">${solo ? '' : `<section class="scr nt-list">${listHtml()}</section>`}<section class="scr nt-main">${main}</section></div>`;
     if (a?.classList.contains('q')) { const q = root.querySelector('.q'); q.focus(); q.setSelectionRange(q.value.length, q.value.length); }
   }
 
@@ -201,14 +252,15 @@ export function mount(root, ctx, param = '') {
     if (!f) return;
     const d = state.draft;
     d.title = f.title.value; d.body = f.body.value; d.day = f.day.value;
-    d.tags = f.tags.value.split(',').map(t => t.trim().replace(/^#/, '')).filter(Boolean);
+    d.tags = [...new Set([...(d.tags || []), ...f.tags.value.split(',').map(t => t.trim().replace(/^#/, '')).filter(Boolean)])];
     d._vis = f.querySelector('[name=vis]:checked')?.value || 'shared';
   }
 
   async function save() {
     readForm();
     const d = state.draft;
-    if (!d.title.trim()) { toast('Give the note a title.', { error: true }); return; }
+    if (!d.title.trim()) d.title = titleFrom(d.body);
+    if (!d.title.trim()) { toast('Write something first.', { error: true }); return; }
     const old = findNote(d.id);
     const wantColl = d._vis === 'private' ? (old && old.coll !== 'notes' ? old.coll : mine) : 'notes';
     const { coll, _vis, ...rec } = d;
@@ -221,7 +273,8 @@ export function mount(root, ctx, param = '') {
     } else {
       await camp.put(wantColl, rec, old ? `Note: ${rec.title}` : `New note: ${rec.title}`);
     }
-    state.editing = false; state.draft = null; state.open = rec.id;
+    state.editing = false; state.draft = null; state.open = rec.id; state.tab = 'write';
+    document.activeElement?.blur();   // the editor is going: don't hold the redraw for it
     history.replaceState(null, '', `#notes/${rec.id}`);
     draw();
   }
@@ -230,7 +283,28 @@ export function mount(root, ctx, param = '') {
   root.addEventListener('click', async e => {
     const b = e.target.closest('button');
     if (!b) return;
-    if (b.matches('.new-note')) { state.draft = blank(); state.editing = true; history.replaceState(null, '', '#notes/new'); draw(); return; }
+    if (b.matches('.new-note, .starter')) {
+      state.draft = blank(); state.editing = true; state.tab = 'write';
+      const st = STARTERS.find(x => x[0] === b.dataset.k);
+      if (st) { state.draft.title = st[0] === 'session' ? `Session: ${shortDate(camp.today())}` : ''; state.draft.tags = [st[2]]; state.draft.body = st[3]; }
+      history.replaceState(null, '', '#notes/new'); draw();
+      root.querySelector(st && st[0] !== 'session' ? '[name=title]' : '[name=body]')?.focus();
+      return;
+    }
+    if (b.matches('.nt-tab')) {
+      state.tab = b.dataset.tab;
+      const f = b.form, pv = f.querySelector('.preview-body');
+      pv.innerHTML = mdBlock(f.body.value) || '<p class="muted">Nothing to preview yet.</p>';
+      f.body.hidden = state.tab === 'preview'; pv.hidden = state.tab !== 'preview';
+      f.querySelectorAll('.nt-tab').forEach(x => x.classList.toggle('on', x === b));
+      return;
+    }
+    if (b.matches('.pick-day')) {
+      const inp = b.form.day;
+      try { inp.showPicker(); } catch { inp.classList.add('shown'); inp.focus(); }
+      return;
+    }
+    if (b.matches('.remove-tag')) { readForm(); state.draft.tags = state.draft.tags.filter(t => t !== b.dataset.t); document.activeElement?.blur(); draw(); return; }
     if (b.matches('.open-note')) {
       if (state.editing && !await confirmBox('Leave the note', 'Stop editing? Changes not saved will be lost.', { yes: 'Leave it' })) return;
       state.editing = false; state.draft = null;
@@ -242,19 +316,9 @@ export function mount(root, ctx, param = '') {
     if (b.matches('.back')) { state.open = null; history.replaceState(null, '', '#notes'); draw(); return; }
     if (b.matches('.tag-chip')) { state.tag = state.tag === b.dataset.tag ? '' : b.dataset.tag; draw(); return; }
     if (b.matches('.edit-note')) { const n = findNote(state.open); state.draft = JSON.parse(JSON.stringify(n)); state.editing = true; draw(); return; }
-    if (b.matches('.cancel-edit')) { state.editing = false; state.draft = null; document.activeElement?.blur(); history.replaceState(null, '', state.open ? `#notes/${state.open}` : '#notes'); draw(); return; }
+    if (b.matches('.cancel-edit')) { state.editing = false; state.draft = null; state.tab = 'write'; document.activeElement?.blur(); history.replaceState(null, '', state.open ? `#notes/${state.open}` : '#notes'); draw(); return; }
     if (b.matches('.remove-link')) { readForm(); state.draft.links.splice(+b.dataset.i, 1); document.activeElement?.blur(); draw(); return; }
-    if (b.matches('.add-link-btn')) {
-      readForm();
-      const kind = root.querySelector('.link-kind').value;
-      const ref = root.querySelector('.link-ref').value.trim();
-      if (!ref) { toast('Pick or type what to link to.', { error: true }); return; }
-      if (!state.draft.links.some(l => l.kind === kind && l.ref === ref)) {
-        const list = targets(kind);
-        state.draft.links.push({ kind, ref, label: list ? (list.find(([id]) => id === ref)?.[1] || '') : ref });
-      }
-      document.activeElement?.blur(); draw(); return;
-    }
+    if (b.matches('.add-link-btn')) { readForm(); linkDialog(); return; }
     if (b.matches('.delete-note')) {
       const n = findNote(state.draft.id);
       if (n && await confirmBox('Delete note', `Delete "${n.title}"? The History screen can bring it back.`, { yes: 'Delete', danger: true })) {
@@ -265,14 +329,29 @@ export function mount(root, ctx, param = '') {
     }
   });
   root.addEventListener('change', e => {
-    if (e.target.matches('.link-kind')) {
-      state.linkKind = e.target.value;
-      e.target.parentElement.querySelector('.link-ref').outerHTML = linkPicker(state.linkKind);
+    if (e.target.matches('.day-input')) {
+      e.target.classList.remove('shown');
+      e.target.form.querySelector('.day-text').textContent = e.target.value ? shortDate(e.target.value) : 'Add a day';
     } else if (e.target.matches('.show')) { state.show = e.target.value; draw(); }
   });
   root.addEventListener('input', e => {
+    // a tag picked from the suggestions becomes a chip at once
+    if (e.target.matches('.tag-input') && (!e.inputType || e.inputType === 'insertReplacementText') && others(e.target)) { addTags(e.target); return; }
     if (e.target.matches('.q')) { state.q = e.target.value; const box = root.querySelector('.nt-items'); if (box) box.innerHTML = itemsHtml(); }
-    else if (e.target.name === 'body') { const pv = root.querySelector('.preview-body'); if (pv) pv.innerHTML = mdBlock(e.target.value); }
+  });
+  /** Whether a tag box holds a tag picked from the suggestions (one already used on another note). */
+  const others = inp => [...(inp.list?.options || [])].some(o => o.value === inp.value.trim());
+  /** Turns what's typed in the tag box into chips, and keeps the box ready for the next one. */
+  function addTags(inp) {
+    if (!inp.value.trim()) return;
+    readForm();
+    document.activeElement?.blur(); draw();
+    root.querySelector('.tag-input')?.focus();
+  }
+  root.addEventListener('keydown', e => {
+    if (!e.target.matches?.('.tag-input')) return;
+    if (e.key === 'Enter' || e.key === ',') { e.preventDefault(); addTags(e.target); }
+    else if (e.key === 'Backspace' && !e.target.value && state.draft?.tags?.length) { readForm(); state.draft.tags.pop(); e.target.blur(); draw(); root.querySelector('.tag-input')?.focus(); }
   });
   root.addEventListener('submit', e => { e.preventDefault(); save(); });
 

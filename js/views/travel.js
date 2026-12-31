@@ -6,34 +6,41 @@
 // way the Region screen knows. Setting out rolls the pace (d6). Each in-game day on the road is
 // one "Travel today": the day's weather (for the leg the party is on), a travel event (d20), and
 // on a road an encounter check and a rumor check. Obstacle weather (Rules/08) brings the hourly
-// road checks for each trainer. The day goes on the Calendar as an event, and each party trainer
-// this person can edit gets a Travel Day (0.5 EXP for up to their Training Limit). One travel day
-// per in-game day: End the day on the Calendar to travel on.
+// road checks for each trainer. The day goes on the Calendar as an event, and each party trainer's
+// Spend the day… there starts on Travel, where their player picks which Pokemon get the EXP (up to
+// the Training Limit). One travel day per in-game day: End the day on the Calendar to travel on.
 //
-// Who can do what: any member can plan, travel and roll the weather (it's all in the open). The
-// encounter and the rumor a check calls for are the GM's to roll, on the Wild and Rumors screens.
+// Who can do what: this screen is the GM's (the campaign owner's) alone; players see the weather and
+// the day's travel on the Calendar. Only the GM travels a day, because the travel event, the encounter check and the
+// rumor check are the GM's alone: they're saved in gm_travel, which players can't read, and they
+// stay out of the shared roll log. The shared journey keeps only the weather and the progress.
 // A hidden route is "a hidden route" in the shared journey and the roll log.
 import { esc, modal, confirmBox, toast, reportError, holdWhileTyping } from '../ui.js';
 import { newId } from '../backend.js';
 import { roll } from '../dice.js';
 import { findPlace, KINDS } from '../region.js';
+import { rulesLink } from '../rules.js';
 import * as D from '../days.js';
 import * as T from '../travel.js';
 import * as W from '../weather.js';
-import * as A from '../activities.js';
 import * as C from '../characters.js';
+import { MOVE_BONUS } from '../combat.js';
 import { settingsOf as encSettings } from '../encounters.js';
 import * as HF from './hexflower.js';
 import * as M from '../marts.js';
 
 const NODE_KINDS = new Set(['city', 'town', 'poi', 'daycare', 'hideout']);
+/** The GM-only record of one travel day: its event, encounter check and rumor check. */
+const gmId = (jid, iso) => `${jid}_${iso}`;
+/** A Pokemon's movement speed (Rules/03): its Speed die's Movement Bonus + Rank. */
+const moveSpeed = p => (MOVE_BONUS[C.dieMax(C.pokemonDice(p).spe)] || 0) + (+p.rank || 1);
 
 export function mount(root, ctx) {
   const camp = ctx.campaign;
   const me = camp.me.email;
   const owner = camp.isOwner;
   const today = () => camp.today();
-  const state = { from: '', to: '', rail: true, ferry: true, mount: '', party: null, climate: '' };
+  const state = { from: '', to: '', rail: true, ferry: true, mountId: '', party: null };
 
   // ---------------------------------------------------------------- campaign data
   const S = () => T.settingsOf(camp);
@@ -52,6 +59,14 @@ export function mount(root, ctx) {
   /** The journey to show: the one under way, else one that travelled today (so today's result stays up). */
   const current = () => active() || journeys().find(j => j.days.some(x => x.date === today())) || null;
   const partyIds = () => state.party || new Set(trainers().map(t => t.id));
+  const pokemonOf = tid => camp.all('pokemon').filter(p => p.trainerId === tid).sort((a, b) => (a.place === 'box') - (b.place === 'box') || (a.order ?? 0) - (b.order ?? 0));
+  const pkName = p => p.nickname || p.species || 'Pokemon';
+  /** The Pokemon the party could ride: team Pokemon of the party's trainers, fastest first. */
+  const mounts = () => [...partyIds()].flatMap(tid => pokemonOf(tid).filter(p => p.place !== 'box').map(p => ({ p, t: camp.get('trainers', tid), speed: moveSpeed(p) })))
+    .filter(x => x.t && x.speed > 0).sort((a, b) => b.speed - a.speed);
+  const mountSpeed = () => { const p = state.mountId && camp.get('pokemon', state.mountId); return p ? moveSpeed(p) : 0; };
+  /** A day's GM-only part (gm_travel), or the old shared one from before it moved there. Owner only. */
+  const secretOf = (j, x) => (owner ? camp.get('gm_travel', gmId(j.id, x.date)) || (x.event ? x : null) : null);
 
   /** Plain table dice through d(sides), logged as one roll. Returns fn's result. */
   async function logged(why, fn, extra = {}) {
@@ -64,6 +79,13 @@ export function mount(root, ctx) {
     }
     return out;
   }
+  /** The same dice, but kept out of the shared roll log: the line goes in `lines`, for the GM's record. */
+  function secret(lines, why, fn) {
+    const d = sides => roll(`d${sides}`).total;
+    const out = fn(d);
+    lines.push(why(out));
+    return out;
+  }
 
   const held = holdWhileTyping(root, () => draw(), { fields: 'input:not([type=checkbox]):not([type=radio]), textarea', catchUp: false });
   // ---------------------------------------------------------------- drawing
@@ -73,39 +95,46 @@ export function mount(root, ctx) {
     const cur = current();
     root.innerHTML = `<div class="travel-dash">
       <section class="scr tv-journey">${cur ? journeyHtml(cur) : planHtml()}</section>
-      <section class="scr tv-weather">${weatherHtml()}</section>
       <section class="scr tv-today">${todayHtml(j, cur)}</section>
     </div>`;
     if (!j) preview();
   }
 
-  /** The right-hand panel: today on the road, or (with no journey) where the party is and past journeys. */
+  /** The right-hand panel: where the party is, today's weather, and today on the road. */
   function todayHtml(j, cur) {
-    const head = `<div class="lbl">Travel today · ${esc(D.shortDate(today()))} · ${esc(D.season(today(), W.hemisphere(camp)))}</div>`;
-    if (!cur) return `${head}${whereHtml(null)}<span class="spacer-v"></span>${pastHtml()}
-      <div class="small muted center">Plan a journey on the left, then travel one day at a time. End the day on the <a href="#calendar">Calendar</a> to go on.</div>`;
     const iso = today();
+    const head = `<div class="lbl">Today · ${esc(D.shortDate(iso))} · ${esc(D.season(iso, W.hemisphere(camp)))}</div>${whereHtml(j)}`;
+    const wx = weatherHtml();
+    if (!cur) return `${head}${wx}<span class="spacer-v"></span>${pastHtml()}`;
     const di = cur.days.findIndex(x => x.date === iso);
-    const l = cur.legs[T.legAt(cur.legs, cur.done)];
-    if (di >= 0) return `${head.replace('Travel today', `Travel today · ${esc(legName(cur.legs[cur.days[di].leg]))}`)}${dayResultHtml(cur, di)}`;
-    if (cur.status !== 'travelling') return `${head}<p class="small">${cur.status === 'arrived' ? `Arrived at <strong>${esc(cur.toName)}</strong>.` : 'The journey was stopped.'}</p><span class="spacer-v"></span>${pastHtml()}`;
-    const road = T.legsTouched(cur.legs, cur.done).some(i => T.onRoad(cur.legs[i]));
-    return `${head.replace('Travel today', `Travel today · ${esc(legName(l))}`)}
-      <div class="tile"><div class="lbl">Rolls when you travel</div><div class="small">The weather (if it isn't rolled yet), a travel event${road ? ', an encounter check and a rumor check' : ''}, and a Travel Day for each trainer in the party.</div></div>
-      <div class="lcd small">Travel Day: each trainer gives 0.5 EXP to up to their Training Limit of Pokemon.</div>
-      <span class="spacer-v"></span>
-      <button class="primary big-end travel-today">Travel today</button>
-      <div class="small muted center">One travel day per in-game day. End the day on the <a href="#calendar">Calendar</a> to go on.</div>`;
+    if (di >= 0) return `${head}${wx}${dayResultHtml(cur, di)}`;
+    if (cur.status !== 'travelling') return `${head}${wx}<p class="small">${cur.status === 'arrived' ? `Arrived at <strong>${esc(cur.toName)}</strong>.` : 'The journey was stopped.'}</p><span class="spacer-v"></span>${pastHtml()}`;
+    return `${head}${wx}<span class="spacer-v"></span>
+      ${owner ? '<button class="primary big-end travel-today">Travel today</button>' : ''}
+      <div class="small muted center">One travel day per in-game day.</div>`;
   }
 
+  /** One line: where the party is, with a way to change it when it isn't on the road. */
   function whereHtml(j) {
+    if (j) return `<div class="small">On the road: <strong>${esc(legName(j.legs[T.legAt(j.legs, j.done)]))}</strong></div>`;
     const here = W.partyPlaceId(camp);
-    if (j) return `<div class="tile"><div class="lbl">Where the party is</div>On the road: ${esc(j.fromName)} → ${esc(j.toName)}, on <strong>${esc(legName(j.legs[T.legAt(j.legs, j.done)]))}</strong>.</div>`;
-    return `<div class="tile"><div class="lbl">Where the party is</div>
-      <form class="where-form two-in"><select name="place" aria-label="Where the party is">
-        <option value="">Not set</option>${placeOptions(here, allPlaces().filter(p => p.kind !== 'rail' && p.kind !== 'ferry'))}</select>
-        <button class="key">Set</button></form>
-      <div class="muted small">Weather is rolled for the biome here, and a journey starts here. Arriving at the end of a journey moves the party.</div></div>`;
+    return `<div class="small">${here ? `The party is at <strong>${esc(nameFor(here))}</strong>` : 'Where the party is isn\'t set'} · <button class="link change-where">${here ? 'change' : 'set it'}</button></div>`;
+  }
+  function whereDialog() {
+    const here = W.partyPlaceId(camp);
+    const m = modal('Where the party is', `<form class="form"><label>Place <select name="place">
+      <option value="">Not set</option>${placeOptions(here, allPlaces().filter(p => p.kind !== 'rail' && p.kind !== 'ferry'))}</select></label>
+      <p class="muted small">The weather is rolled for this place's biome, and journeys start here.</p>
+      <div class="row end"><button type="button" class="cancel">Cancel</button><button class="primary">Set</button></div></form>`);
+    const f = m.el.querySelector('form');
+    m.el.querySelector('.cancel').onclick = m.close;
+    f.onsubmit = async e => {
+      e.preventDefault();
+      m.close();
+      await camp.put('meta', { id: 'party', placeId: f.place.value }, f.place.value ? `The party is at ${W.publicName(camp, f.place.value)}` : 'Where the party is: not set');
+      await stockMart();
+      state.from = '';
+    };
   }
   function placeOptions(sel, list) {
     const groups = new Map();
@@ -118,36 +147,31 @@ export function mount(root, ctx) {
     return [...groups].map(([g, ps]) => `<optgroup label="${esc(label[g] || g)}">${ps.map(p => `<option value="${esc(p.id)}" ${p.id === sel ? 'selected' : ''}>${esc(p.name)}${hiddenIds().has(p.id) ? ' 🔒' : ''}</option>`).join('')}</optgroup>`).join('');
   }
 
+  /**
+   * Today's weather, on the flower it was rolled on (so its hex is lit, even if the party has
+   * moved to another climate since). With no weather yet, the flower for where the party is.
+   */
   function weatherHtml() {
     const iso = today();
     const w = W.weatherOn(camp, iso);
     const at = W.partyPlaceId(camp);
     const cl = W.climateAt(camp, at);
-    const climate = state.climate || cl.climate;
     const info = w ? T.weatherOf(w.key) : null;
-    const f = W.flowerAt(camp, iso, { placeId: at, climate: state.climate });
-    const onFlower = w?.flower && w.flower.key === f.key;
-    const whose = f.source === 'biome' ? `${f.biome.name}'s own ${f.season} flower` : `the ${T.climateName(f.climate)} ${f.season} flower${f.source === 'campaign' ? ' (this campaign\'s)' : ''}`;
-    return `<div class="lbl">Weather · ${esc(T.climateName(climate))} · ${esc(f.season)} hex flower</div>
-      <div class="lcd flower-lcd">${HF.flowerSvg(f.cells, { current: onFlower ? w.flower.cell : null, from: onFlower ? w.flower.from : null })}</div>
-      <div class="two-tiles">
-        <div class="tile"><div class="lbl">Today</div><strong>${w ? esc(info.label || T.weatherLine(w)) : 'Not rolled'}</strong>
-          <div class="small muted">${w ? `${w.roll ? `2d6 = ${w.roll}: ${esc(w.flower?.dir === 'stay' ? 'stayed' : w.flower?.dir || '')}` : 'set by hand'}${w.placeName ? ` · ${esc(w.placeName)}` : ''}` : 'The first day starts from the centre hex.'}</div></div>
-        <div class="tile"><div class="lbl">In battle</div><strong>${w && info.battle ? esc(info.battle) : 'No weather'}</strong>
-          <div class="small muted">${w && info.obscure ? `${esc(info.obscure)} Obscurement: −1 to attack and spot rolls` : w && info.battle ? 'Until a move replaces it (Rules/14)' : '–'}</div></div>
-      </div>
-      ${w && info.obstacle ? `<div class="egg-note small"><strong>${esc(T.OBSTACLES[info.obstacle].label)} (Rules/08).</strong> ${esc(T.OBSTACLES[info.obstacle].text)} The party covers less ground on the road.</div>` : ''}
-      ${w && info.noSail ? '<div class="egg-note small">Ferries don\'t sail today.</div>' : ''}
-      <form class="weather-form wx-keys">
-        <select name="climate" aria-label="Climate">${T.CLIMATES.map(([k, l]) => `<option value="${k}" ${k === climate ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>
-        <button class="${w ? 'key' : 'primary'}">${w ? 'Roll again' : 'Roll the weather'}</button>
-        <button type="button" class="key set-weather">Set by hand…</button>
-        ${w ? '<button type="button" class="link clear-weather">Clear</button>' : ''}</form>
-      <span class="spacer-v"></span>
-      <details class="small"><summary>How the flower moves</summary>${HF.movesHtml()}
-        <p class="muted">On ${esc(whose)}.${w && !onFlower ? ' Today\'s weather was rolled on another flower.' : ''} ${cl.biome ? `The climate comes from the ${esc(cl.biome.name)} biome${cl.set ? '' : ' (a guess from its habitats: set it on the biome\'s sheet on the Region screen)'}.` : cl.region ? `This place has no biome, so the climate is ${esc(cl.region.name)}'s most common one.` : 'Set where the party is for its climate.'}
-        Seasons are ${esc(W.hemisphere(camp))} hemisphere. ⚠️ The default flowers are a first draft: change a climate's with the Tables button${owner ? '' : ' (the owner)'}, or give a biome its own on its sheet on the Region screen.</p></details>
-      ${owner ? '<button class="key edit-tables">Travel tables…</button>' : ''}`;
+    const f = (w && W.flowerOfWeather(camp, w)) || W.flowerAt(camp, iso, { placeId: at });
+    const lit = w?.flower && w.flower.key === f.key;
+    const where = w?.placeName && w.placeId && w.placeId !== at ? ` · rolled at ${esc(w.placeName)}` : '';
+    return `<div class="tv-wx">
+      <div class="lcd flower-lcd">${HF.flowerSvg(f.cells, { current: lit ? w.flower.cell : null, from: lit ? w.flower.from : null })}</div>
+      <div class="grow"><div class="lbl">Weather</div>
+        <strong class="wx-today">${w ? esc(info.label || T.weatherLine(w)) : 'Not rolled'}</strong>
+        <div class="small muted">${w ? `${w.roll ? `2d6 = ${w.roll}: ${esc(w.flower?.dir === 'stay' ? 'stayed' : w.flower?.dir || '')}` : 'set by hand'}${where}` : 'The first day starts from the centre hex.'}</div>
+        <div class="small muted">${esc(T.climateName(f.climate))} · ${esc(f.season)}${f.biome ? ` · ${esc(f.biome.name)}'s own flower` : ''}${!w && cl.biome && !cl.set ? ` <span title="Guessed from the biome's habitats: set its climate on its sheet on the Region screen">(climate guessed)</span>` : ''}</div>
+        <form class="weather-form wx-keys">
+          <button class="${w ? 'key' : 'primary'}">${w ? 'Roll again' : 'Roll the weather'}</button>
+          <button type="button" class="key set-weather">Set by hand…</button>
+          ${w ? '<button type="button" class="link clear-weather">Clear</button>' : ''}</form></div></div>
+      ${w && info.obstacle ? `<div class="egg-note small"><strong>${esc(T.OBSTACLES[info.obstacle].label)}.</strong> ${esc(T.OBSTACLES[info.obstacle].text)} The party covers less ground on the road.</div>` : ''}
+      ${w && info.noSail ? '<div class="egg-note small">Ferries don\'t sail today.</div>' : ''}`;
   }
 
   // ---------------------------------------------------------------- planning a journey
@@ -156,19 +180,23 @@ export function mount(root, ctx) {
     const from = state.from || (nodes().some(p => p.id === here) ? here : '');
     state.from = from;
     const ids = partyIds();
+    const rides = mounts();
+    if (state.mountId && !rides.some(x => x.p.id === state.mountId)) state.mountId = '';
     return `<div class="lbl">Plan a journey</div><h1 class="g tv-title">Where to?</h1>
       <form class="form plan-form">
         <div class="two"><label>From <select name="from"><option value="">Pick a place…</option>${placeOptions(from, nodes())}</select></label>
           <label>To <select name="to"><option value="">Pick a place…</option>${placeOptions(state.to, nodes())}</select></label></div>
-        <div class="row wrap"><label class="check"><input type="checkbox" name="rail" ${state.rail ? 'checked' : ''}> Railways</label>
-          <label class="check"><input type="checkbox" name="ferry" ${state.ferry ? 'checked' : ''}> Ferries</label>
-          <label class="small">Riding a Pokemon: its movement speed <input name="mount" type="number" min="0" max="30" value="${esc(state.mount)}" placeholder="on foot" inputmode="numeric" style="width:6rem"></label></div>
+        <label>Travel by <select name="mount"><option value="">On foot (${T.travelSpeed(0)} miles a day)</option>
+          ${rides.map(x => `<option value="${esc(x.p.id)}" ${x.p.id === state.mountId ? 'selected' : ''}>Riding ${esc(pkName(x.p))} (${esc(x.t.name)}): ${T.travelSpeed(x.speed)} miles a day</option>`).join('')}</select></label>
         <fieldset class="choices party"><legend>Party</legend><div class="row wrap">${trainers().map(t => `<label class="check"><input type="checkbox" class="party-t" value="${esc(t.id)}" ${ids.has(t.id) ? 'checked' : ''}> ${esc(t.name)}</label>`).join('') || '<span class="muted small">No trainers yet.</span>'}</div></fieldset>
+        <details class="small" ${state.rail && state.ferry ? '' : 'open'}><summary>Route options</summary><div class="row wrap">
+          <label class="check"><input type="checkbox" name="rail" ${state.rail ? 'checked' : ''}> Railways</label>
+          <label class="check"><input type="checkbox" name="ferry" ${state.ferry ? 'checked' : ''}> Ferries</label></div></details>
         ${(() => { const hp = here ? findPlace(camp, here) : null; return hp?.route && !from ? `<p class="small muted">The party is on ${esc(hp.name)}: start from ${hp.route.ends.map(e => esc(nameFor(e))).join(' or ')}.</p>` : ''; })()}
         <div class="route-preview"></div>
         <button class="primary big-end set-out" disabled>Set out (roll the pace)</button>
       </form>
-      <details class="small muted"><summary>How long a journey takes</summary><p>On foot the party covers 18 miles a day (Rules/03). Riding a Pokemon, it's that Pokemon's movement speed × 3. Each road leg takes its travel time from the Region screen; ⚠️ a route with none set counts as ${S().routeDays} day, a railway hop as ${S().railDays} and a ferry crossing as ${S().ferryDays}. The pace d6 (1 slow ×1.5, 6 good going ×0.75) changes the road legs.</p></p></details>`;
+      <div class="small">${rulesLink('Travel Day', 'How long a journey takes')}</div>`;
   }
 
   /** The legs for the planned journey, or null. */
@@ -188,14 +216,22 @@ export function mount(root, ctx) {
       el.innerHTML = `<p class="small warn-text">No way from ${esc(nameFor(state.from))} to ${esc(nameFor(state.to))} by ${['road', state.rail && 'rail', state.ferry && 'ferry'].filter(Boolean).join(', ')}. On the Region screen, check that the routes have both their ends set.</p>`;
       btn.disabled = true; return;
     }
-    const p = T.plan(legs, { speed: T.travelSpeed(state.mount) });
+    const p = T.plan(legs, { speed: T.travelSpeed(mountSpeed()) });
     el.innerHTML = `<ol class="legs">${p.legs.map(l => `<li>${legLine(l)}</li>`).join('')}</ol>
-      <p class="small">About <strong>${esc(p.total)} day${p.total === 1 ? '' : 's'}</strong> before the pace roll${state.mount ? ` (riding: ${T.travelSpeed(state.mount)} miles a day)` : ''}.</p>`;
+      ${guessNote(p.legs)}
+      <p class="small">About <strong>${esc(p.total)} day${p.total === 1 ? '' : 's'}</strong> before the pace roll.</p>`;
     btn.disabled = false;
   }
-  function legLine(l, cur = false) {
+  function legLine(l) {
     const kind = { route: 'Road', rail: 'Rail', ferry: 'Ferry' }[l.kind];
-    return `<span class="${cur ? 'cur-leg' : ''}">${cur ? '▶ ' : ''}<strong>${esc(legName(l))}</strong> <span class="muted small">${kind}: ${esc(nameFor(l.from))} → ${esc(nameFor(l.to))} · ${fmtDays(l.scaled ?? l.days)}${l.guessed ? ' ⚠️' : ''}${l.hops > 1 ? `, ${l.hops} stops` : ''}</span></span>`;
+    return `<strong>${esc(legName(l))}</strong> <span class="muted small">${kind}: ${esc(nameFor(l.from))} → ${esc(nameFor(l.to))} · ${fmtDays(l.scaled ?? l.days)}${l.hops > 1 ? `, ${l.hops} stops` : ''}</span>`;
+  }
+  /** One note for every leg with no travel time set, in place of a warning on each. */
+  function guessNote(legs) {
+    const n = legs.filter(l => l.guessed).length;
+    if (!n) return '';
+    const s = S();
+    return `<p class="small muted">⚠ ${n === legs.length ? (n === 1 ? 'This leg has' : `All ${n} legs have`) : `${n} of the ${legs.length} legs have`} no travel time set, so each counts as ${s.routeDays} day (a railway hop ${s.railDays}, a ferry ${s.ferryDays}). Set them on the Region screen.</p>`;
   }
   const fmtDays = n => `${+(+n).toFixed(2)} day${+n === 1 ? '' : 's'}`;
 
@@ -204,13 +240,15 @@ export function mount(root, ctx) {
     if (!legs) return;
     if (active()) { toast('There\'s already a journey under way.', { error: true }); return; }
     const pace = await logged(x => `Travel pace, ${nameFor(state.from)} → ${pubName(state.to)}: d6 ${x.roll} → ${x.label}`, d => T.paceFor(d(6), S()));
-    const speed = T.travelSpeed(state.mount);
+    const ms = mountSpeed();
+    const speed = T.travelSpeed(ms);
     const p = T.plan(legs, { pace, speed });
     const hid = hiddenIds();
+    const ride = state.mountId && camp.get('pokemon', state.mountId);
     const j = {
       id: newId(), fromId: state.from, toId: state.to, fromName: pubName(state.from), toName: pubName(state.to),
       legs: p.legs.map(l => ({ ...l, name: l.hidden ? (l.kind === 'route' ? 'a hidden route' : 'a hidden link') : l.name, hidden: !!l.hidden || hid.has(l.id) })),
-      speed, mount: +state.mount || 0, pace, sum: p.sum, total: p.total, done: 0, days: [], party: [...partyIds()],
+      speed, mount: ms, mountName: ride ? pkName(ride) : '', pace, sum: p.sum, total: p.total, done: 0, days: [], party: [...partyIds()],
       status: 'travelling', by: me, at: Date.now(), started: today(),
     };
     await camp.put('journeys', j, `Journey: ${j.fromName} → ${j.toName}`);
@@ -222,59 +260,64 @@ export function mount(root, ctx) {
   function journeyHtml(j) {
     const iso = today();
     const di = j.days.findIndex(x => x.date === iso);
-    const cur = T.legAt(j.legs, j.done);
+    const there = j.status === 'arrived';
+    const cur = there ? j.legs.length : T.legAt(j.legs, j.done);   // arrived: every leg done, and the party is at the end
     const pct = Math.min(100, Math.round(j.done / j.sum * 100));
     const status = j.status !== 'travelling';
     const dayN = j.days.length + (di >= 0 ? 0 : 1);
+    const left = T.daysLeft(j);
     const stateOf = i => i < cur ? ['done', 'Done'] : i === cur ? ['now', j.status === 'travelling' ? 'Today' : 'Here'] : ['next', `≈ ${fmtDays(j.legs[i].scaled ?? j.legs[i].days)}`];
+    const earlier = j.days.filter(x => x.date !== iso);
     return `<div class="lbl">Journey · day ${Math.max(dayN, 1)} of about ${esc(j.total)}${status ? ` · ${j.status}` : ''}</div>
       <h1 class="g tv-title">${esc(j.fromName)} → ${esc(j.toName)}</h1>
-      <div class="small">Set out ${esc(D.shortDate(j.started))} · pace d6 rolled ${esc(j.pace.roll)}: ${esc(j.pace.label)}${j.mount ? ` · riding, ${j.speed} miles a day` : ''}</div>
+      <div class="small">Set out ${esc(D.shortDate(j.started))} · pace: ${esc(j.pace.label)}${j.mount ? ` · riding${j.mountName ? ` ${esc(j.mountName)}` : ''}, ${j.speed} miles a day` : ''}</div>
       <div class="journey-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><span style="width:${pct}%"></span></div>
-      <div class="small muted">${fmtDays(j.done)} of ${fmtDays(j.sum)} travelled · about ${T.daysLeft(j)} day${T.daysLeft(j) === 1 ? '' : 's'} left</div>
+      ${status ? '' : `<div class="small muted" title="${esc(fmtDays(j.done))} of ${esc(fmtDays(j.sum))} travelled">About ${left} day${left === 1 ? '' : 's'} left</div>`}
       <ol class="leg-line">${j.legs.map((l, i) => { const [k, label] = stateOf(i), kind = { route: 'Road', rail: 'Rail', ferry: 'Ferry' }[l.kind];
         return `<li class="${k}"><span class="leg-rail"><span class="leg-dot"></span><span class="leg-bar"></span></span>
-          <span class="grow"><strong>${esc(legName(l))}</strong><span class="small muted">${kind}: ${esc(nameFor(l.from))} → ${esc(nameFor(l.to))}${l.guessed ? ' ⚠️ no travel time set' : ''}${l.hops > 1 ? `, ${l.hops} stops` : ''}</span></span>
+          <span class="grow"><strong>${esc(legName(l))}</strong><span class="small muted">${kind}: ${esc(nameFor(l.from))} → ${esc(nameFor(l.to))}${l.hops > 1 ? `, ${l.hops} stops` : ''}</span></span>
           <span class="leg-state">${label}</span></li>`; }).join('')}
-        <li class="end ${j.status === 'arrived' ? 'done' : ''}"><span class="leg-rail"><span class="leg-dot"></span></span><span class="grow"><strong>${esc(j.toName)}</strong></span></li></ol>
+        <li class="end ${there ? 'done now' : ''}"><span class="leg-rail"><span class="leg-dot"></span></span><span class="grow"><strong>${esc(j.toName)}</strong></span>${there ? '<span class="leg-state">Here</span>' : ''}</li></ol>
+      ${guessNote(j.legs)}
       <div class="small muted">Party: ${j.party.map(id => esc(camp.get('trainers', id)?.name || '?')).join(', ') || 'nobody'}</div>
-      ${j.days.filter(x => x.date !== iso).length ? `<details><summary class="small">Earlier days on this journey</summary><ol class="plain small">${j.days.filter(x => x.date !== iso).map(x => `<li>${esc(D.shortDate(x.date))}: ${esc(dayText(j, x))}</li>`).join('')}</ol></details>` : ''}
+      ${earlier.length ? `<details><summary class="small">Earlier days on this journey</summary><ol class="plain small">${earlier.map(x => `<li>${esc(D.shortDate(x.date))}: ${esc(dayText(j, x))}</li>`).join('')}</ol></details>` : ''}
       <span class="spacer-v"></span>
-      <div class="row wrap">${j.status === 'travelling' ? `<button class="key stop-journey">${j.done ? 'Stop here' : 'Call it off'}</button>` : '<span class="small muted">Plan the next journey once the party moves on.</span>'}</div>`;
+      <div class="row wrap">${j.status === 'travelling' ? '<button class="key stop-journey">Stop the journey</button>' : '<span class="small muted">Plan the next journey once the party moves on.</span>'}</div>`;
   }
 
+  /** A day on the road in one line. The event, encounter and rumor are in it for the GM only. */
   function dayText(j, x) {
     const l = j.legs[x.leg];
-    return [`${legName(l)}`, T.weatherOf(x.weather?.key).label, x.event?.text, x.encounter?.pass ? 'an encounter' : '', x.rumor?.pass ? 'a rumor' : '', `+${fmtDays(x.progress)}`].filter(Boolean).join(' · ');
+    const s = secretOf(j, x);
+    return [`${legName(l)}`, T.weatherOf(x.weather?.key).label, s?.event?.text, s?.encounter?.pass ? 'an encounter' : '', s?.rumor?.pass ? 'a rumor' : '', `+${fmtDays(x.progress)}`].filter(Boolean).join(' · ');
   }
 
   function dayResultHtml(j, di) {
     const x = j.days[di];
     const l = j.legs[x.leg];
-    const w = x.weather;
-    const info = T.weatherOf(w?.key);
-    const tags = x.event?.tags || [];
+    const info = T.weatherOf(x.weather?.key);
     const tiles = [];
-    const tile = (lbl, body, sub = '') => `<div class="tile"><div class="lbl">${lbl}</div><strong>${body}</strong>${sub ? `<div class="small muted">${sub}</div>` : ''}</div>`;
-    tiles.push(tile('Weather', esc(info.label || T.weatherLine(w)), [l.kind === 'ferry' && info.noSail ? '<span class="warn-text">the ferry doesn\'t sail today</span>' : '', l.kind === 'route' && info.slows ? `<span class="warn-text">slow going (${fmtDays(S().slowed)})</span>` : ''].filter(Boolean).join(' · ')));
-    if (x.event) tiles.push(tile(`Travel event · d20 = ${x.event.roll}`, esc(x.event.text), eventLinks(tags, l)));
-    const rl = x.road !== null && x.road !== undefined ? j.legs[x.road] : l;
-    if (x.encounter) tiles.push(tile(`Encounter check${rl !== l ? ` on ${esc(legName(rl))}` : ''} · d20 = ${x.encounter.roll} vs ${x.encounter.dc}`, x.encounter.pass ? 'An encounter' : 'No encounter', x.encounter.pass ? encLink(rl) : ''));
-    else if (tags.includes('encounter')) tiles.push(tile('Encounter', 'From the travel event', encLink(rl)));
-    if (x.rumor) tiles.push(tile(`Rumor check · d20 = ${x.rumor.roll} vs ${x.rumor.dc}`, x.rumor.pass ? 'A rumor on the road' : 'No rumor today', x.rumor.pass ? rumorLink() : ''));
-    if (!x.encounter && !T.onRoad(l)) tiles.push(`<div class="small muted">On ${l.kind === 'rail' ? 'the train' : 'the ferry'} all day: no encounter or rumor checks.</div>`);
-    tiles.push(tile('Progress', `${fmtDays(x.progress)}${x.arrived ? ` · arrived at ${esc(j.toName)}` : ''}`, x.adjust ? `adjusted ${x.adjust > 0 ? '+' : '−'}${fmtDays(Math.abs(x.adjust))}` : ''));
-    const rec = trainers().filter(t => j.party.includes(t.id)).map(t => {
-      const done = (x.recorded || []).includes(t.id) || A.spentDay(camp, t.id, x.date);
-      return `<li class="row wrap">${esc(t.name)}: ${done ? 'Travel Day recorded <span class="muted small">(change it on the Calendar)</span>'
-        : canEdit(t) ? `<button class="key record-day" data-t="${esc(t.id)}">Record the Travel Day</button>` : '<span class="muted small">their player records it</span>'}</li>`;
-    }).join('');
+    const tile = (lbl, body, sub = '', note = '') => `<div class="tile"><div class="lbl">${lbl}${note ? ` <span class="muted">${note}</span>` : ''}</div><strong>${body}</strong>${sub ? `<div class="small">${sub}</div>` : ''}</div>`;
+    const warn = [l.kind === 'ferry' && info.noSail ? 'The ferry doesn\'t sail today.' : '', l.kind === 'route' && info.slows ? `Slow going in this weather (${fmtDays(S().slowed)}).` : ''].filter(Boolean);
+    if (warn.length) tiles.push(`<div class="small warn-text">${warn.map(esc).join(' ')}</div>`);
+    // the GM's part: the travel event, the encounter check and the rumor check
+    const sec = secretOf(j, x);
+    if (sec) {
+      const tags = sec.event?.tags || [];
+      const rl = x.road !== null && x.road !== undefined ? j.legs[x.road] : l;
+      tiles.push('<div class="lbl gm-only">GM only</div>');
+      if (sec.event) tiles.push(tile('Travel event', esc(sec.event.text), eventLinks(tags, l), `d20 = ${sec.event.roll}`));
+      if (sec.encounter) tiles.push(tile(`Encounter${rl !== l ? ` on ${esc(legName(rl))}` : ''}`, sec.encounter.pass ? 'An encounter' : 'No encounter', sec.encounter.pass ? encLink(rl) : '', `d20 = ${sec.encounter.roll} vs ${sec.encounter.dc}`));
+      else if (tags.includes('encounter')) tiles.push(tile('Encounter', 'From the travel event', encLink(rl)));
+      if (sec.rumor) tiles.push(tile('Rumor', sec.rumor.pass ? 'A rumor on the road' : 'No rumor today', sec.rumor.pass ? rumorLink() : '', `d20 = ${sec.rumor.roll} vs ${sec.rumor.dc}`));
+      if (!sec.encounter && !T.onRoad(l)) tiles.push(`<div class="small muted">On ${l.kind === 'rail' ? 'the train' : 'the ferry'} all day: no encounter or rumor checks.</div>`);
+    }
+    tiles.push(tile('Progress', `${fmtDays(x.progress)}${x.arrived ? ` · arrived at ${esc(j.toName)}` : ''}`, x.adjust && owner ? `<span class="muted">adjusted ${x.adjust > 0 ? '+' : '−'}${fmtDays(Math.abs(x.adjust))}</span>` : ''));
     return `${tiles.join('')}
       ${info.obstacle ? `<div class="tile">${checksHtml(j, di)}</div>` : ''}
-      <div class="lcd small tv-days"><div><strong>Travel Days</strong><ul class="plain">${rec || '<li>No party trainers.</li>'}</ul></div></div>
       <span class="spacer-v"></span>
-      ${j.status !== 'stopped' ? `<div class="two-in"><button class="key adjust" data-n="-0.5">Lose half a day</button><button class="key adjust" data-n="0.5">Gain half a day</button></div>
-        <div class="small muted center">End the day on the <a href="#calendar">Calendar</a> to travel on tomorrow.</div>` : ''}`;
+      ${j.status !== 'stopped' && owner ? `<details class="small"><summary>Adjust progress</summary><div class="two-in"><button class="key adjust" data-n="-0.5">Lose half a day</button><button class="key adjust" data-n="0.5">Gain half a day</button></div></details>` : ''}
+      ${j.status !== 'stopped' ? '<div class="small muted center">End the day on the <a href="#calendar">Calendar</a> to travel on tomorrow.</div>' : ''}`;
   }
   function eventLinks(tags, l) {
     const out = [];
@@ -282,20 +325,20 @@ export function mount(root, ctx) {
     if (tags.includes('item')) out.push('<a href="#encounters/loot">Roll an interesting item</a>');
     if (tags.includes('npc')) out.push('<a href="#npcgen">Roll a random NPC</a>');
     if (tags.includes('oracle')) out.push('<a href="#oracle">Roll an oracle event</a>');
-    if (tags.includes('delay')) out.push('<span class="muted small">(half a day lost)</span>');
-    if (tags.includes('ahead') && l.kind === 'route') out.push('<span class="muted small">(half a day gained)</span>');
+    if (tags.includes('delay')) out.push('<span class="muted small">(half a day lost: already counted)</span>');
+    if (tags.includes('ahead') && l.kind === 'route') out.push('<span class="muted small">(half a day gained: already counted)</span>');
     return out.join(' · ');
   }
-  const encLink = l => (owner ? `<a href="#encounters/place/loc:${esc(l.id)}">Roll it on the Wild screen</a>` : 'The GM rolls it on the Wild screen.');
-  const rumorLink = () => (owner ? '<a href="#rumors">Draw a rumor</a> (Story → Rumors)' : 'The GM draws it on Story → Rumors.');
+  const encLink = l => `<a href="#encounters/place/loc:${esc(l.id)}">Roll it on the Wild screen</a>`;
+  const rumorLink = () => '<a href="#rumors">Draw a rumor</a>';
 
   function checksHtml(j, di) {
     const x = j.days[di];
     const ob = T.weatherOf(x.weather.key).obstacle;
-    const head = `<h4>${esc(T.OBSTACLES[ob].label)}: the road checks (Rules/08)</h4><p class="small muted">${esc(T.OBSTACLES[ob].text)} ⚠️ The app rolls the stat die + Trainer Level.</p>`;
+    const head = `<h4>${esc(T.OBSTACLES[ob].label)}: the road checks</h4><p class="small muted">${esc(T.OBSTACLES[ob].text)} The app rolls the stat die + Trainer Level.</p>`;
     if (!x.checks) return `${head}<form class="row wrap road-form"><label class="small">Hours on the road <input name="hours" type="number" min="1" max="12" value="12" inputmode="numeric" style="width:5rem"></label>
       <button class="road-checks">Roll the road checks</button></form>
-      <p class="muted small">Fewer hours means sheltering for the rest of the day: fewer checks, and the day's progress shrinks to match. Rules/08 suggests playing an obstacle day hour by hour, as an Adventure Day.</p>`;
+      <p class="muted small">Fewer hours means sheltering for the rest of the day: fewer checks, and less progress.</p>`;
     return `${head}<p class="small">${x.checks.hours ?? 12} hours on the road.</p>${ob === 'thunderstorm' ? `<p class="small">Lightning: ${x.checks.strikes.length ? x.checks.strikes.map(s => `hour ${s.hour} (${s.chance}%, d100 ${s.roll})`).join(', ') : 'no strikes'}.</p>` : ''}
       <ul class="plain small">${x.checks.trainers.map(c => {
         const t = camp.get('trainers', c.id);
@@ -306,9 +349,14 @@ export function mount(root, ctx) {
   }
 
   // ---------------------------------------------------------------- travelling
+  /**
+   * The GM travels one day. The weather and the progress go in the shared journey; the travel
+   * event and the encounter and rumor checks go in gm_travel, and their dice stay out of the shared
+   * roll log. Nobody's Travel Day is recorded here: each player spends it on the Calendar.
+   */
   async function travelToday() {
     const j = active();
-    if (!j) return;
+    if (!j || !owner) return;
     const iso = today();
     if (j.days.some(x => x.date === iso)) return;
     const s = S();
@@ -318,53 +366,36 @@ export function mount(root, ctx) {
     // the weather: today's if it's rolled already, else rolled for the leg
     let w = W.weatherOn(camp, iso);
     if (!w) w = await W.rollDayWeather(camp, iso, { placeId: l.id });
-    const event = await logged(x => `Travel event (${where}): d20 ${x.roll} → ${x.text}`, d => T.rollEvent(s.events, d));
+    const lines = [];
+    const event = secret(lines, x => `Travel event (${where}): d20 ${x.roll} → ${x.text}`, d => T.rollEvent(s.events, d));
     // a day that starts on a train or a ferry can still reach a road: its checks are on that road
     const ri = T.legsTouched(j.legs, j.done).find(i => T.onRoad(j.legs[i]));
     const road = ri === undefined ? null : j.legs[ri];
-    const roadName = road ? (road.hidden ? 'a hidden route' : road.name) : '';
     let encounter = null, rumor = null;
     if (road) {
       const route = findPlace(camp, road.id);
       const dc = route?.route?.dc ?? encSettings(camp).dc;
-      encounter = await logged(x => `Encounter check on the road (${roadName}): d20 ${x.roll} vs DC ${dc} → ${x.pass ? 'an encounter' : 'nothing'}`, d => { const n = d(20); return { roll: n, dc, pass: n >= dc }; });
-      rumor = await logged(x => `Rumor check on the road (${roadName}): d20 ${x.roll} vs DC ${s.rumorDC} → ${x.pass ? 'a rumor' : 'nothing'}`, d => { const n = d(20); return { roll: n, dc: s.rumorDC, pass: n >= s.rumorDC }; });
+      const roadName = nameFor(road.id, road.name);
+      encounter = secret(lines, x => `Encounter check (${roadName}): d20 ${x.roll} vs DC ${dc} → ${x.pass ? 'an encounter' : 'nothing'}`, d => { const n = d(20); return { roll: n, dc, pass: n >= dc }; });
+      rumor = secret(lines, x => `Rumor check (${roadName}): d20 ${x.roll} vs DC ${s.rumorDC} → ${x.pass ? 'a rumor' : 'nothing'}`, d => { const n = d(20); return { roll: n, dc: s.rumorDC, pass: n >= s.rumorDC }; });
     }
-    const progress = T.progressFor(l, w.key, event.tags, s);
+    await camp.put('gm_travel', { id: gmId(j.id, iso), journeyId: j.id, date: iso, event, encounter, rumor, rolls: lines, by: me, at: Date.now() }, `Travel (GM): ${D.shortDate(iso)}`);
     const fresh = camp.get('journeys', j.id);
-    const day = { date: iso, leg: li, road: ri ?? null, weather: { key: w.key, label: w.label, battle: w.battle || '', obstacle: w.obstacle || '' }, event, encounter, rumor, progress, recorded: [] };
+    // the last day counts only the distance left, so losing half of it can stop the party short
+    const progress = Math.min(T.progressFor(l, w.key, event.tags, s), toGo(fresh));
+    const day = { date: iso, leg: li, road: ri ?? null, weather: { key: w.key, label: w.label, battle: w.battle || '', obstacle: w.obstacle || '' }, progress, recorded: [] };
     fresh.days = [...fresh.days, day];
     fresh.done = Math.round((fresh.done + progress) * 100) / 100;
     if (T.arrived(fresh)) { fresh.status = 'arrived'; fresh.arrivedOn = iso; day.arrived = true; }
     await camp.put('journeys', fresh, `Travel: ${where}, ${D.shortDate(iso)}`);
-    // the Calendar: an event, and each trainer's Travel Day
+    // the Calendar: an event everyone can see (the weather and where), without the GM's part
     const covered = T.legsTouched(fresh.legs, j.done, Math.max(progress, 0.01)).map(i => fresh.legs[i]).map(x => (x.hidden ? (x.kind === 'route' ? 'a hidden route' : 'a hidden link') : x.name));
-    const text = `Travel: ${[...new Set(covered)].join(' and ')} (${w.label}). ${event.text}${encounter?.pass || event.tags.includes('encounter') ? ' An encounter.' : ''}${rumor?.pass ? ' A rumor on the road.' : ''}${day.arrived ? ` Arrived at ${fresh.toName}.` : ''}`;
+    const text = `Travel: ${[...new Set(covered)].join(' and ')} (${w.label}).${day.arrived ? ` Arrived at ${fresh.toName}.` : ''}`;
     const d = camp.get('days', iso) || { id: iso, date: iso, events: [] };
     d.events = [...(d.events || []), { text: text.slice(0, 280), by: me, journeyId: j.id }];
     await camp.put('days', d, `Event: travel ${D.shortDate(iso)}`);
     if (day.arrived) { await camp.put('meta', { id: 'party', placeId: fresh.toId }, `The party arrived at ${fresh.toName}`); await stockMart(); }
-    const recorded = await recordDays(fresh, iso);
-    if (day.arrived) toast(`Arrived at ${fresh.toName}.`);
-    else if (recorded.length) toast(`Travel Day recorded for ${recorded.join(', ')}.`);
-  }
-
-  /** Records a Travel Day for each party trainer this person can edit who hasn't spent today. */
-  async function recordDays(j, iso, only = null) {
-    const names = [];
-    for (const tid of only ? [only] : j.party) {
-      const t = camp.get('trainers', tid);
-      if (!t || !canEdit(t) || A.spentDay(camp, tid, iso)) continue;
-      if (D.exhausted(t)) { toast(`${t.name} is exhausted and can't complete a Day until they complete a Night.`, { error: true }); continue; }
-      await A.applyActivity(camp, { date: iso, trainer: t, type: 'travel', gains: A.travelGains(camp, t, iso), note: `${j.fromName} → ${j.toName}`, extra: { journeyId: j.id } });
-      names.push(t.name);
-    }
-    if (names.length) {
-      const fresh = camp.get('journeys', j.id);
-      const x = fresh.days.find(y => y.date === iso);
-      if (x) { x.recorded = [...new Set([...(x.recorded || []), ...(only ? [only] : j.party.filter(id => names.includes(camp.get('trainers', id)?.name)))])]; await camp.put('journeys', fresh, `Travel Days: ${names.join(', ')}`); }
-    }
-    return names;
+    toast(`${day.arrived ? `Arrived at ${fresh.toName}.` : 'Travelled.'} Each player's Spend the day… on the Calendar now starts on Travel.`);
   }
 
   async function roadChecks(hours = 12) {
@@ -414,6 +445,9 @@ export function mount(root, ctx) {
     toast(`${t.name}: ${c.text}.`);
   }
 
+  /** The distance left on a journey, in days (never below 0). */
+  const toGo = j => Math.max(0, Math.round((j.sum - j.done) * 100) / 100);
+
   async function adjust(n, why = '') {
     const j = current();
     const x = j?.days.find(y => y.date === today());
@@ -421,7 +455,7 @@ export function mount(root, ctx) {
     const fresh = camp.get('journeys', j.id);
     const y = fresh.days.find(z => z.date === today());
     const was = y.progress;
-    y.progress = Math.max(0, Math.round((y.progress + n) * 100) / 100);
+    y.progress = Math.max(0, Math.min(Math.round((y.progress + n) * 100) / 100, Math.round((y.progress + toGo(fresh)) * 100) / 100));   // not past the destination
     y.adjust = Math.round(((y.adjust || 0) + (y.progress - was)) * 100) / 100;
     fresh.done = Math.max(0, Math.round((fresh.done + (y.progress - was)) * 100) / 100);
     const wasArrived = fresh.status === 'arrived';
@@ -437,7 +471,7 @@ export function mount(root, ctx) {
     if (!j) return;
     const at = j.legs[T.legAt(j.legs, j.done)];
     const where = j.done ? (at.hidden && !owner ? at.name : nameFor(at.id, at.name)) : j.fromName;
-    if (!await confirmBox(j.done ? 'Stop here' : 'Call it off', j.done ? `Stop the journey on ${where}? The party stays there. Days already travelled stay on the Calendar.` : `Call off the journey to ${j.toName}? The party stays in ${j.fromName}.`, { yes: j.done ? 'Stop here' : 'Call it off' })) return;
+    if (!await confirmBox('Stop the journey', j.done ? `Stop the journey on ${where}? The party stays there. Days already travelled stay on the Calendar.` : `Stop the journey to ${j.toName} before it starts? The party stays in ${j.fromName}.`, { yes: 'Stop the journey' })) return;
     const fresh = camp.get('journeys', j.id);
     fresh.status = 'stopped'; fresh.stoppedOn = today();
     await camp.put('journeys', fresh, `Journey stopped: ${j.fromName} → ${j.toName}`);
@@ -456,73 +490,27 @@ export function mount(root, ctx) {
   }
 
   // ---------------------------------------------------------------- weather by hand
+  /** Sets today's weather by hand, or rolls it on another climate's flower. */
   function setWeatherDialog() {
     const iso = today();
     const cur = W.weatherOn(camp, iso);
+    const here = W.climateAt(camp, W.partyPlaceId(camp)).climate;
     const m = modal(`Weather for ${D.shortDate(iso)}`, `<form class="form"><label>Weather <select name="key">${Object.entries(T.WEATHER).map(([k, v]) => `<option value="${k}" ${k === cur?.key ? 'selected' : ''}>${v.icon} ${esc(v.label)}${v.battle ? ` (battles: ${esc(v.battle)})` : ''}${v.obstacle ? ' · road obstacle' : ''}</option>`).join('')}</select></label>
+      <details class="small"><summary>Roll on another climate's flower</summary>
+        <div class="row wrap"><select name="climate" aria-label="Climate" style="width:auto">${T.CLIMATES.map(([k, l]) => `<option value="${k}" ${k === here ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>
+        <button type="button" class="key roll-climate">Roll on it</button></div></details>
       <div class="row end"><button type="button" class="cancel">Cancel</button><button class="primary">Set</button></div></form>`);
     const f = m.el.querySelector('form');
     m.el.querySelector('.cancel').onclick = m.close;
+    f.querySelector('.roll-climate').onclick = async () => {
+      m.close();
+      try { await W.rollDayWeather(camp, iso, { climate: f.climate.value === here ? '' : f.climate.value }); } catch (err) { reportError(err); }
+    };
     f.onsubmit = async e => {
       e.preventDefault();
-      const at = W.partyPlaceId(camp);
-      const climate = state.climate || W.climateAt(camp, at).climate;
-      const rec = W.handWeather(camp, iso, f.key.value, { placeId: at, climate: state.climate });
+      const rec = W.handWeather(camp, iso, f.key.value, { placeId: W.partyPlaceId(camp) });
       m.close();
       await W.saveDayWeather(camp, iso, rec);
-    };
-  }
-
-  // ---------------------------------------------------------------- the owner's tables
-  function editTables() {
-    const s = S();
-    const { weather: _old, ...own } = camp.get('meta', 'travel') || {};   // weather: the d20 tables before hex flowers
-    const m = modal('Travel and weather tables', `<form class="form travel-tables">
-      <div class="two"><label>Rumor check DC (d20) <input name="rumorDC" type="number" min="1" max="21" value="${esc(s.rumorDC)}"></label>
-        <label>Progress in obstacle weather (days) <input name="slowed" type="number" min="0" max="1" step="0.25" value="${esc(s.slowed)}"></label></div>
-      <div class="two"><label>A route with no travel time (days) <input name="routeDays" type="number" min="0.25" max="30" step="0.25" value="${esc(s.routeDays)}"></label>
-        <label>A ferry with no travel time (days) <input name="ferryDays" type="number" min="0.25" max="30" step="0.25" value="${esc(s.ferryDays)}"></label></div>
-      <label>Each railway hop (days) <input name="railDays" type="number" min="0" max="5" step="0.05" value="${esc(s.railDays)}"></label>
-      <label>Travel events, one per d20 row <textarea name="events" rows="10">${esc(s.events.join('\n'))}</textarea></label>
-      <p class="muted small">Tags in braces also do something: ${T.EVENT_TAGS.map(t => `{${t}}`).join(' ')}. {delay} and {ahead} change the day's progress by half a day on a road.</p>
-      <h3>Weather hex flowers</h3>
-      <p class="muted small">The flower each climate uses in each season, unless a biome has its own (on its sheet on the Region screen).</p>
-      <div class="row wrap"><label class="small">Climate <select class="fl-climate">${T.CLIMATES.map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join('')}</select></label>
-        <span class="chips fl-seasons">${T.SEASONS.map((se, i) => `<button type="button" class="chip fl-season ${i ? '' : 'on'}" data-se="${se}">${se}</button>`).join('')}</span>
-        <button type="button" class="small fl-reset">Default for this season</button></div>
-      <div class="fl-editor"></div>${HF.movesHtml()}
-      <p class="neg err" role="alert"></p>
-      <div class="row end"><button type="button" class="reset">Defaults</button><button type="button" class="cancel">Cancel</button><button class="primary">Save</button></div></form>`);
-    m.el.querySelector('.modal').classList.add('wide');
-    const f = m.el.querySelector('form');
-    m.el.querySelector('.cancel').onclick = m.close;
-    // a working copy of every climate's flowers; only ones that differ from the default are saved
-    const work = Object.fromEntries(T.CLIMATES.map(([c]) => [c, Object.fromEntries(T.SEASONS.map(se => [se, [...(s.flowers[c]?.[se] || T.defaultFlower(c, se))]]))]));
-    const fl = { c: 'temperate', se: T.SEASONS[0] };
-    f.querySelector('.fl-climate').value = fl.c;
-    const ed = HF.flowerEditor(f.querySelector('.fl-editor'), work[fl.c][fl.se], cells => { work[fl.c][fl.se] = cells; });
-    const showFl = () => { ed.set(work[fl.c][fl.se]); f.querySelectorAll('.fl-season').forEach(b => b.classList.toggle('on', b.dataset.se === fl.se)); };
-    f.querySelector('.fl-climate').onchange = e => { fl.c = e.target.value; showFl(); };
-    f.querySelectorAll('.fl-season').forEach(b => { b.onclick = () => { fl.se = b.dataset.se; showFl(); }; });
-    f.querySelector('.fl-reset').onclick = () => { work[fl.c][fl.se] = T.defaultFlower(fl.c, fl.se); showFl(); };
-    m.el.querySelector('.reset').onclick = async () => {
-      if (!await confirmBox('Default tables', 'Put the travel and weather tables and settings back to the defaults?', { yes: 'Reset' })) return;
-      await camp.put('meta', { id: 'travel' }, 'Travel tables reset');
-      m.close();
-    };
-    f.onsubmit = async e => {
-      e.preventDefault();
-      const err = f.querySelector('.err');
-      const events = f.events.value.split('\n').map(x => x.trim()).filter(Boolean);
-      if (events.length !== 20) { err.textContent = `Travel events need 20 lines (there are ${events.length}).`; return; }
-      const flowers = {};
-      for (const [c] of T.CLIMATES) for (const se of T.SEASONS) {
-        if (JSON.stringify(work[c][se]) !== JSON.stringify(T.defaultFlower(c, se))) { flowers[c] = flowers[c] || {}; flowers[c][se] = work[c][se]; }
-      }
-      await camp.put('meta', { ...own, id: 'travel', rumorDC: +f.rumorDC.value, slowed: +f.slowed.value, routeDays: +f.routeDays.value, ferryDays: +f.ferryDays.value,
-        railDays: +f.railDays.value, events, flowers }, 'Travel and weather tables');
-      m.close();
-      toast('Saved.');
     };
   }
 
@@ -533,46 +521,93 @@ export function mount(root, ctx) {
     try {
       if (b.matches('.set-out')) { e.preventDefault(); b.disabled = true; await setOut(); }
       else if (b.matches('.travel-today')) { b.disabled = true; await travelToday(); }
-      else if (b.matches('.record-day')) { const j = current(); if (j) { const n = await recordDays(j, today(), b.dataset.t); if (n.length) toast(`Travel Day recorded for ${n[0]}.`); } }
       else if (b.matches('.road-checks')) { e.preventDefault(); b.disabled = true; await roadChecks(Math.max(1, Math.min(12, Math.round(+b.form.hours.value || 12)))); }
       else if (b.matches('.apply-check')) { const j = current(); if (j) await applyCheck(j.id, b.dataset.t); }
-      else if (b.matches('.adjust')) await adjust(+b.dataset.n);
+      else if (b.matches('.adjust') && owner) await adjust(+b.dataset.n);
       else if (b.matches('.stop-journey')) await stopJourney();
+      else if (b.matches('.change-where')) whereDialog();
       else if (b.matches('.set-weather')) setWeatherDialog();
       else if (b.matches('.clear-weather')) { if (await confirmBox('Clear the weather', `Clear the weather for ${D.shortDate(today())}? The roll stays in the roll log.`, { yes: 'Clear' })) await W.saveDayWeather(camp, today(), null); }
-      else if (b.matches('.edit-tables') && owner) editTables();
     } catch (err) { reportError(err); draw(); }
   });
   root.addEventListener('change', e => {
     const f = e.target.form;
-    if (f?.matches('.plan-form')) {
-      if (e.target.name === 'from') state.from = e.target.value;
-      else if (e.target.name === 'to') state.to = e.target.value;
-      else if (e.target.name === 'rail') state.rail = e.target.checked;
-      else if (e.target.name === 'ferry') state.ferry = e.target.checked;
-      else if (e.target.classList.contains('party-t')) state.party = new Set([...f.querySelectorAll('.party-t:checked')].map(x => x.value));
-      preview();
-    } else if (f?.matches('.weather-form') && e.target.name === 'climate') { state.climate = e.target.value === W.climateAt(camp, W.partyPlaceId(camp)).climate ? '' : e.target.value; draw(); }
-  });
-  root.addEventListener('input', e => {
-    if (e.target.name === 'mount' && e.target.form?.matches('.plan-form')) { state.mount = e.target.value; preview(); }
+    if (!f?.matches('.plan-form')) return;
+    if (e.target.name === 'from') state.from = e.target.value;
+    else if (e.target.name === 'to') state.to = e.target.value;
+    else if (e.target.name === 'rail') state.rail = e.target.checked;
+    else if (e.target.name === 'ferry') state.ferry = e.target.checked;
+    else if (e.target.name === 'mount') state.mountId = e.target.value;
+    else if (e.target.classList.contains('party-t')) { state.party = new Set([...f.querySelectorAll('.party-t:checked')].map(x => x.value)); draw(); return; }   // the riders follow the party
+    preview();
   });
   root.addEventListener('submit', async e => {
     e.preventDefault();
     const f = e.target;
     document.activeElement?.blur();
     try {
-      if (f.matches('.where-form')) {
-        await camp.put('meta', { id: 'party', placeId: f.place.value }, f.place.value ? `The party is at ${W.publicName(camp, f.place.value)}` : 'Where the party is: not set');
-        await stockMart();
-        state.from = '';
-      } else if (f.matches('.weather-form')) {
-        await W.rollDayWeather(camp, today(), { climate: f.climate.value });
-      } else if (f.matches('.plan-form')) await setOut();
+      if (f.matches('.weather-form')) await W.rollDayWeather(camp, today());
+      else if (f.matches('.plan-form')) await setOut();
     } catch (err) { reportError(err); }
   });
 
   draw();
-  const watched = new Set(['journeys', 'days', 'meta', 'trainers', 'locations', 'gm_locations', 'biomes', 'activities', 'campaigns']);
+  const watched = new Set(['journeys', 'days', 'meta', 'trainers', 'pokemon', 'locations', 'gm_locations', 'gm_travel', 'biomes', 'activities', 'campaigns']);
   return { update: coll => { if (watched.has(coll)) draw(); } };
+}
+
+/**
+ * The owner's travel and weather tables: the rumor DC, default travel times, the d20 travel events
+ * and each climate's hex flowers. Opened from Campaign options (campaigns.js), on the open campaign.
+ */
+export function editTravelTables(camp) {
+  const s = T.settingsOf(camp);
+  const { weather: _old, ...own } = camp.get('meta', 'travel') || {};   // weather: the d20 tables before hex flowers
+  const m = modal('Travel and weather tables', `<form class="form travel-tables">
+    <div class="two"><label>Rumor check DC (d20) <input name="rumorDC" type="number" min="1" max="21" value="${esc(s.rumorDC)}"></label>
+      <label>Progress in obstacle weather (days) <input name="slowed" type="number" min="0" max="1" step="0.25" value="${esc(s.slowed)}"></label></div>
+    <div class="two"><label>A route with no travel time (days) <input name="routeDays" type="number" min="0.25" max="30" step="0.25" value="${esc(s.routeDays)}"></label>
+      <label>A ferry with no travel time (days) <input name="ferryDays" type="number" min="0.25" max="30" step="0.25" value="${esc(s.ferryDays)}"></label></div>
+    <label>Each railway hop (days) <input name="railDays" type="number" min="0" max="5" step="0.05" value="${esc(s.railDays)}"></label>
+    <label>Travel events, one per d20 row <textarea name="events" rows="10">${esc(s.events.join('\n'))}</textarea></label>
+    <p class="muted small">Tags in braces also do something: ${T.EVENT_TAGS.map(t => `{${t}}`).join(' ')}. {delay} and {ahead} change the day's progress by half a day on a road.</p>
+    <h3>Weather hex flowers</h3>
+    <p class="muted small">The flower each climate uses in each season, unless a biome has its own (on its sheet on the Region screen).</p>
+    <div class="row wrap"><label class="small">Climate <select class="fl-climate">${T.CLIMATES.map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join('')}</select></label>
+      <span class="chips fl-seasons">${T.SEASONS.map((se, i) => `<button type="button" class="chip fl-season ${i ? '' : 'on'}" data-se="${se}">${se}</button>`).join('')}</span>
+      <button type="button" class="small fl-reset">Default for this season</button></div>
+    <div class="fl-editor"></div>${HF.movesHtml()}
+    <p class="neg err" role="alert"></p>
+    <div class="row end"><button type="button" class="reset">Defaults</button><button type="button" class="cancel">Cancel</button><button class="primary">Save</button></div></form>`);
+  m.el.querySelector('.modal').classList.add('wide');
+  const f = m.el.querySelector('form');
+  m.el.querySelector('.cancel').onclick = m.close;
+  // a working copy of every climate's flowers; only ones that differ from the default are saved
+  const work = Object.fromEntries(T.CLIMATES.map(([c]) => [c, Object.fromEntries(T.SEASONS.map(se => [se, [...(s.flowers[c]?.[se] || T.defaultFlower(c, se))]]))]));
+  const fl = { c: 'temperate', se: T.SEASONS[0] };
+  f.querySelector('.fl-climate').value = fl.c;
+  const ed = HF.flowerEditor(f.querySelector('.fl-editor'), work[fl.c][fl.se], cells => { work[fl.c][fl.se] = cells; });
+  const showFl = () => { ed.set(work[fl.c][fl.se]); f.querySelectorAll('.fl-season').forEach(b => b.classList.toggle('on', b.dataset.se === fl.se)); };
+  f.querySelector('.fl-climate').onchange = e => { fl.c = e.target.value; showFl(); };
+  f.querySelectorAll('.fl-season').forEach(b => { b.onclick = () => { fl.se = b.dataset.se; showFl(); }; });
+  f.querySelector('.fl-reset').onclick = () => { work[fl.c][fl.se] = T.defaultFlower(fl.c, fl.se); showFl(); };
+  m.el.querySelector('.reset').onclick = async () => {
+    if (!await confirmBox('Default tables', 'Put the travel and weather tables and settings back to the defaults?', { yes: 'Reset' })) return;
+    await camp.put('meta', { id: 'travel' }, 'Travel tables reset');
+    m.close();
+  };
+  f.onsubmit = async e => {
+    e.preventDefault();
+    const err = f.querySelector('.err');
+    const events = f.events.value.split('\n').map(x => x.trim()).filter(Boolean);
+    if (events.length !== 20) { err.textContent = `Travel events need 20 lines (there are ${events.length}).`; return; }
+    const flowers = {};
+    for (const [c] of T.CLIMATES) for (const se of T.SEASONS) {
+      if (JSON.stringify(work[c][se]) !== JSON.stringify(T.defaultFlower(c, se))) { flowers[c] = flowers[c] || {}; flowers[c][se] = work[c][se]; }
+    }
+    await camp.put('meta', { ...own, id: 'travel', rumorDC: +f.rumorDC.value, slowed: +f.slowed.value, routeDays: +f.routeDays.value, ferryDays: +f.ferryDays.value,
+      railDays: +f.railDays.value, events, flowers }, 'Travel and weather tables');
+    m.close();
+    toast('Saved.');
+  };
 }

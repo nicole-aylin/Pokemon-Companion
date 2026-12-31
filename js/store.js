@@ -49,8 +49,10 @@ export const SHARED = ['chat', 'rolls', 'reactions', 'seen', 'handouts', 'histor
   'trainers', 'pokemon', 'ledger', 'days', 'activities', 'marts', 'stock', 'trades', 'threads', 'npcs', 'countdowns', 'encounters', 'rumors', 'journeys', 'battles', 'contests', 'eggs', 'breeding'];
 // Owner only: hidden places, GM notes on places, hidden towns' mart stock, hidden threads, unmet NPCs,
 // unrevealed countdowns, every wild Pokemon list in full (gm_lists, region.js), unheard rumors, and the
-// history of changes to those. gm_notes also holds each NPC's and rumor's GM-only part (people.js).
-export const GM_ONLY = ['gm_history', 'gm_locations', 'gm_notes', 'gm_stock', 'gm_threads', 'gm_npcs', 'gm_countdowns', 'gm_lists', 'gm_rumors'];
+// history of changes to those. gm_notes also holds each NPC's and rumor's GM-only part (people.js),
+// and gm_travel each travel day's event, encounter check and rumor check (views/travel.js).
+// gm_days holds each day's secret events and secret planned events (views/calendar.js).
+export const GM_ONLY = ['gm_history', 'gm_locations', 'gm_notes', 'gm_stock', 'gm_threads', 'gm_npcs', 'gm_countdowns', 'gm_lists', 'gm_rumors', 'gm_travel', 'gm_days'];
 export const COLLECTIONS = [...SHARED, ...GM_ONLY];
 // Shared collections only the owner can change, and ones only the owner can delete from: the same
 // lists as ownerWrites() and ownerDeletes() in firestore.rules. Keep them in step.

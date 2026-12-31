@@ -50,6 +50,14 @@ await t('mdBlock: only http(s) links, opened safely', () => {
   const links = [...d.querySelectorAll('a')];
   eq(links.map(a => [a.getAttribute('href'), a.target, a.rel]), [['https://example.com/a?b=1', '_blank', 'noopener noreferrer']]);
   eq(d.textContent.includes('[bad](javascript:alert(1))'), true, 'left as text');
+  eq(dom(U.mdBlock('See [Honour](02-Creating.md#honour).')).textContent, 'See Honour.', 'a link to a rules file: its words only');
+});
+
+await t('mdBlock: a Markdown table', () => {
+  const d = dom(U.mdBlock('Before\n| Die | Cost |\n|---|---|\n| d4 | **1** |\n| d6 | 2 |\nAfter'));
+  eq([...d.querySelectorAll('th')].map(x => x.textContent), ['Die', 'Cost']);
+  eq([...d.querySelectorAll('tbody tr')].map(r => [...r.children].map(x => x.innerHTML)), [['d4', '<strong>1</strong>'], ['d6', '2']]);
+  eq([...d.querySelectorAll('p')].map(x => x.textContent), ['Before', 'After']);
 });
 
 await t('mdBlock never lets markup through, in any block', () => {

@@ -22,10 +22,18 @@ export function mdBlock(text) {
     .replace(/`([^`]+)`/g, '<code>$1</code>')
     .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
     .replace(/(^|[^*])\*(?!\s)(.+?)\*/g, '$1<em>$2</em>')
-    .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>')
+    .replace(/\[([^\]]+)\]\((?![a-z][a-z0-9+.-]*:)[^\s)]+\)/gi, '$1');   // a link to another rules file (no scheme): its words only
   const out = [];
-  let list = null, para = [], quote = [];
+  let list = null, para = [], quote = [], table = [];
+  const cells = row => row.trim().replace(/^\||\|$/g, '').split('|').map(c => c.trim());
   const flush = () => {
+    if (table.length) {
+      const rows = table.filter(r => !/^\s*\|?\s*:?-{3,}/.test(r)).map(cells);
+      const [head, ...body] = rows;
+      out.push(`<table class="md-table"><thead><tr>${head.map(c => `<th>${inline(c)}</th>`).join('')}</tr></thead><tbody>${body.map(r => `<tr>${r.map(c => `<td>${inline(c)}</td>`).join('')}</tr>`).join('')}</tbody></table>`);
+      table = [];
+    }
     if (para.length) { out.push(`<p>${para.map(inline).join('<br>')}</p>`); para = []; }
     if (quote.length) { out.push(`<blockquote>${quote.map(inline).join('<br>')}</blockquote>`); quote = []; }
     if (list) { out.push(`<${list.tag}>${list.items.map(i => `<li>${inline(i)}</li>`).join('')}</${list.tag}>`); list = null; }
@@ -34,6 +42,8 @@ export function mdBlock(text) {
     const line = raw.trimEnd();
     let m;
     if (!line.trim()) { flush(); continue; }
+    if (/^\s*\|/.test(line)) { if (!table.length) flush(); table.push(line); continue; }
+    if (table.length) flush();
     if ((m = line.match(/^(#{1,3})\s+(.*)$/))) { flush(); const n = m[1].length + 2; out.push(`<h${n}>${inline(m[2])}</h${n}>`); continue; }
     if (/^\s*(-{3,}|\*{3,})\s*$/.test(line)) { flush(); out.push('<hr>'); continue; }
     if ((m = line.match(/^\s*>\s?(.*)$/))) { if (para.length || list) flush(); quote.push(m[1]); continue; }
@@ -130,3 +140,18 @@ export function download(filename, text) {
 }
 
 export const slug = s => String(s || 'campaign').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'campaign';
+
+/** A "?" that explains something on hover or focus, in place of a paragraph on the screen. */
+export const help = text => `<span class="qhelp" tabindex="0" role="note" title="${esc(text)}" aria-label="${esc(text)}">?</span>`;
+
+/** A small drop-down menu: a button that opens a list of actions (rare or risky ones, such as Delete).
+ *  The actions are plain buttons, so a view's click handler sees them as usual. */
+export const menu = (summary, body, { label = '', right = false, cls = '' } = {}) =>
+  `<details class="menu ${right ? 'right' : ''} ${cls}"><summary class="key"${label ? ` aria-label="${esc(label)}" title="${esc(label)}"` : ''}>${summary}</summary><div class="menu-body">${body}</div></details>`;
+
+// a menu closes when someone clicks outside it, or picks something in it
+document.addEventListener('click', e => {
+  for (const d of document.querySelectorAll('details.menu[open]')) {
+    if (!d.contains(e.target) || (e.target.closest('.menu-body button') && !e.target.closest('.menu-body .keep-open'))) d.open = false;
+  }
+});

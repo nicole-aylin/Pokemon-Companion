@@ -24,11 +24,12 @@ export function buildRecap(camp, iso, { weatherLine = w => w?.label || '' } = {}
   const trainer = id => camp.get('trainers', id)?.name || 'someone';
   const pk = id => { const p = camp.get('pokemon', id); return p ? p.nickname || p.species || 'Pokemon' : ''; };
   const holder = h => (h === 'stash' ? 'Party stash' : trainer(h));
-  const out = [`# ${recapTitle(iso)}`, '', `*${D.longDate(iso)}*`];
+  // the note's title carries the date, so the text starts with the day itself
+  const out = [];
   const section = (title, lines) => { if (lines.length) out.push('', `## ${title}`, ...lines); };
 
   const day = camp.get('days', iso) || {};
-  if (day.weather) out.push('', `Weather: ${weatherLine(day.weather)}${day.weather.placeName ? ` (${day.weather.placeName})` : ''}.`);
+  if (day.weather) out.push(`Weather:${weatherLine(day.weather)}${day.weather.placeName ? ` (${day.weather.placeName})` : ''}.`);
   section('Events', (day.events || []).map(e => `- ${e.text}`));
 
   const acts = camp.all('activities').filter(a => a.date === iso).sort((a, b) => (a.at || 0) - (b.at || 0));
@@ -44,8 +45,9 @@ export function buildRecap(camp, iso, { weatherLine = w => w?.label || '' } = {}
     return `- ${e.placeName ? `At ${e.placeName}: ` : ''}${wild.join('; ') || 'no Pokemon'}`;
   }));
 
-  const battles = camp.all('battles').filter(b => b.gameDate === iso).sort((a, b) => (a.at || 0) - (b.at || 0));
-  section('Battles', battles.map(b => `- ${b.title || 'A battle'}: ${b.status === 'done' ? b.result?.label || 'ended' : `still going (round ${b.round || 1})`}`));
+  // only finished battles: one left open is usually abandoned (the Calendar's recap dialog says so)
+  const battles = camp.all('battles').filter(b => b.gameDate === iso && b.status === 'done').sort((a, b) => (a.at || 0) - (b.at || 0));
+  section('Battles', battles.map(b => `- ${b.title || 'A battle'}: ${b.result?.label || 'ended'}`));
 
   const contests = camp.all('contests').filter(c => c.gameDate === iso);
   section('Contests', contests.map(c => {
@@ -93,6 +95,6 @@ export function buildRecap(camp, iso, { weatherLine = w => w?.label || '' } = {}
     if (e.swarm !== null && e.swarm !== undefined) lines.push(`- Monday swarm roll: ${e.swarm}${e.swarm === 4 ? ' (a swarm occurs)' : ''}`);
     section('Day end', lines);
   }
-  if (out.length === 3) out.push('', 'Nothing was recorded for this day.');
-  return out.join('\n');
+  if (!out.length) out.push('Nothing was recorded for this day.');
+  return out.join('\n').replace(/^\n+/, '');
 }

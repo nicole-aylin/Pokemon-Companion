@@ -11,7 +11,6 @@ export const TYPE = {
   Rock: ['#7a6a30', '#fff'], Ghost: ['#5b4a8c', '#fff'], Dragon: ['#4a3ec0', '#fff'], Dark: ['#3d3530', '#fff'],
   Steel: ['#66727f', '#fff'], Fairy: ['#c2407e', '#fff'],
 };
-export const TYPE_NAMES = Object.keys(TYPE);
 const look = t => TYPE[t] || ['#6b7178', '#fff'];
 
 /** A type lozenge: one half per type, each in its own colour. types: ['Fairy', 'Steel'] or 'Fairy/Steel'. */

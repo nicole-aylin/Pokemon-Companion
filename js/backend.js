@@ -37,10 +37,11 @@ import { FIREBASE_CONFIG, GOOGLE_CLIENT_ID, SPRITE_BUCKET } from './firebase-con
 // own browser, which stays signed in) used to read the live campaign each time, and on 30 Dec 2026
 // that used up the day's free reads. ?local still works, and ?live uses the real campaigns.
 // None of this applies to the hosted app.
+export const onThisComputer = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
 const params = new URLSearchParams(location.search);
-const forceLocal = ['localhost', '127.0.0.1'].includes(location.hostname) && !params.has('live');
+const forceLocal = onThisComputer && !params.has('live');
 export const firebaseEnabled = !!FIREBASE_CONFIG.apiKey && !forceLocal;
-// ?local&player also shows every campaign as a player sees it: someone else is the GM. It only changes
+// ?player also shows every campaign as a player sees it: someone else is the GM. It only changes
 // what's read; nothing saved changes (testing the player view without a second account).
 const asPlayer = forceLocal && params.has('player');
 const GM_STAND_IN = 'gm@this-browser';

@@ -4,7 +4,7 @@ import { esc, modal, confirmBox, toast, download, slug, when } from '../ui.js';
 import { Campaign, importCollections, deleteCampaignData } from '../store.js';
 import { newCode } from './setup.js';
 import { checkRulesFile, saveRulesFile } from '../rules.js';
-import { uploadsOn, deleteFile } from '../backend.js';
+import { uploadsOn, deleteFile, onThisComputer } from '../backend.js';
 
 const inGameDate = c => {
   const d = c.config?.calendar?.current || c.config?.calendar?.start;
@@ -14,8 +14,6 @@ const inGameDate = c => {
 };
 const inviteLink = c => `${location.origin}${location.pathname}#join/${c.id}/${c.inviteCode}`;
 const appLink = () => `${location.origin}${location.pathname}`;
-// links made on a local test server point at this computer, so nobody else can open them
-const onThisComputerOnly = () => /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
 
 const SETTINGS = { tasmere: 'Tasmere', standard: 'Standard', custom: 'Custom' };
 
@@ -97,7 +95,7 @@ export function mount(root, ctx) {
     const addedNotice = () => !added ? '' : `
       <div class="note warn-note added-notice"><p><strong>No email is sent.</strong> ${esc(added)} won't hear about this from the app.
         Send them ${c.inviteCode ? 'the invite link' : 'the app’s address'} yourself (by Discord or text), and ask them to sign in with Google${c.inviteCode ? '.' : ` using exactly <strong>${esc(added)}</strong>.`}</p>
-        ${onThisComputerOnly() ? '<p class="small"><strong>This link only works on this computer</strong>, because the app is running on a local test server. Host the app first (SETUP.md, Hosting) and send the hosted link.</p>' : ''}
+        ${onThisComputer ? '<p class="small"><strong>This link only works on this computer</strong>, because the app is running on a local test server. Host the app first (SETUP.md, Hosting) and send the hosted link.</p>' : ''}
         <div class="row"><input class="link-box" readonly value="${esc(link())}" aria-label="Link to send"><button class="copy-msg">Copy message</button></div>
         ${c.inviteCode ? '' : '<p class="small muted">Tip: an invite link works whichever Google account they sign in with. Make one below.</p>'}</div>`;
     const render = () => `
@@ -284,7 +282,7 @@ export function mount(root, ctx) {
     try { data = JSON.parse(await file.text()); checkRulesFile(data); }
     catch (e) { toast(e instanceof SyntaxError ? "That file isn't valid JSON." : e.message, { error: true }); return; }
     if (c.rulesBuilt && !await confirmBox('Load rules data', `Replace ${c.name}'s rules data (built ${c.rulesBuilt}) with this file (built ${data.built})?`, { yes: 'Replace' })) return;
-    const camp = ctx.campaign?.id === c.id ? ctx.campaign : await new Campaign(ctx.backend, c).open().whenLoaded();
+    const camp = ctx.campaign?.id === c.id ? ctx.campaign : await new Campaign(ctx.backend, c).open(['rules']).need(['rules']);
     try { await saveRulesFile(camp, data); toast(`Rules data loaded into ${c.name}.`); }
     finally { if (camp !== ctx.campaign) camp.close(); }
   }

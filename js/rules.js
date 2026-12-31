@@ -27,6 +27,9 @@ export class NoRulesError extends Error {
   constructor() { super("This campaign has no rules data yet."); }
 }
 
+/** Which Pokedex and item list the campaign uses: 'standard' or 'tasmere'. */
+export const settingOf = camp => camp.record.config?.dex || (camp.record.setting === 'standard' ? 'standard' : 'tasmere');
+
 /** The build date and file list of a campaign's rules data, or null if it has none. */
 export function rulesInfo(camp) {
   return camp.get('rules', 'manifest');

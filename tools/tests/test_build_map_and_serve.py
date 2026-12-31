@@ -9,11 +9,6 @@ import serve
 
 
 class Lines(unittest.TestCase):
-    def test_slug_matches_build_region(self):
-        import build_region
-        for s in ['Route 1: The Coast Road', 'Kate’s *Inn*', 'The harbour warehouse']:
-            self.assertEqual(M.slug(s), build_region.slug(s))
-
     def test_simplify_drops_points_on_the_line(self):
         self.assertEqual(M.simplify([(0, 0), (5, 0.2), (10, 0)]), [(0, 0), (10, 0)])
         self.assertEqual(M.simplify([(0, 0), (5, 5), (10, 0)]), [(0, 0), (5, 5), (10, 0)], 'a corner stays')

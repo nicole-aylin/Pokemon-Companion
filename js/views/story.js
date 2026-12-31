@@ -10,7 +10,7 @@
 // Hidden records (villain plans, unmet NPCs, unrevealed countdowns) are the owner's alone, in the
 // gm_ collections. Revealing one moves it to the shared collection. An NPC's GM-only notes (the real
 // basis, hooks) are in gm_notes/{npc id} (people.js).
-import { esc, md, mdBlock, modal, confirmBox, toast } from '../ui.js';
+import { esc, opt, md, mdBlock, modal, confirmBox, toast } from '../ui.js';
 import { newId, uploadsOn, uploadFile, deleteFile, firebaseEnabled } from '../backend.js';
 import { avatar, checkSprite, asDataUrl, npcSpritePath, UPLOAD_RULE } from '../sprites.js';
 import { roll } from '../dice.js';
@@ -19,7 +19,6 @@ import * as S from '../story.js';
 import * as P from '../people.js';
 
 const TABS = [['threads', 'Threads'], ['people', 'People'], ['factions', 'Factions'], ['rumors', 'Rumors'], ['npcgen', 'Random NPC']];
-const opt = (v, l, sel) => `<option value="${esc(v)}" ${sel ? 'selected' : ''}>${esc(l)}</option>`;
 const STEP_DICE = [20, 12, 10, 8, 6];
 const LOG_KINDS = [['forward', 'Moved forward'], ['back', 'Set back'], ['note', 'Note']];
 

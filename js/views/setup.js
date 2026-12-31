@@ -264,7 +264,7 @@ export function mount(root, ctx, param = '') {
       } else if (s.regionMode === 'copy' && s.copyFrom) {
         btn.textContent = 'Copying the setup…';
         const srcRec = ctx.campaigns.find(c => c.id === s.copyFrom);
-        const src = ctx.campaign?.id === srcRec.id ? ctx.campaign : await new Campaign(ctx.backend, srcRec).open().whenLoaded();
+        const src = ctx.campaign?.id === srcRec.id ? ctx.campaign : await new Campaign(ctx.backend, srcRec).open(SETUP_COLLECTIONS).need(SETUP_COLLECTIONS);
         // a newly picked rules file wins over the copied one
         // the mart list is the Marts step's choice
         await copySetup(src, camp, SETUP_COLLECTIONS.filter(c => c !== 'marts' && !(s.rulesData && c === 'rules')));
@@ -275,7 +275,7 @@ export function mount(root, ctx, param = '') {
       let martNote = '';
       if (s.martMode === 'copy' && s.martFrom) {
         const srcRec = ctx.campaigns.find(c => c.id === s.martFrom);
-        const src = ctx.campaign?.id === srcRec?.id ? ctx.campaign : srcRec ? await new Campaign(ctx.backend, srcRec).open().whenLoaded() : null;
+        const src = ctx.campaign?.id === srcRec?.id ? ctx.campaign : srcRec ? await new Campaign(ctx.backend, srcRec).open(['marts']).need(['marts']) : null;
         const list = src?.get('marts', 'regional');
         if (list) await camp.put('marts', { ...list, id: 'regional' }, `Regional mart list copied from ${srcRec.name}`);
         else martNote = ` ${srcRec?.name || 'That campaign'} has no mart list, so the list starts empty.`;

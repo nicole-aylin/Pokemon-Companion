@@ -20,7 +20,7 @@
 import { esc, md, mdBlock, toast, confirmBox, when, modal } from '../ui.js';
 import { parse, roll, formatExpr, DiceError } from '../dice.js';
 import { shortDate } from '../days.js';
-import { avatar, hasSprite } from '../sprites.js';
+import { avatar, hasSprite, asDataUrl } from '../sprites.js';
 import { EMOJI, recentEmoji, useEmoji, convertSpan, convertLast, codeOf } from '../emoji.js';
 import { uploadsOn, uploadFile, deleteFile, newId } from '../backend.js';
 import { partyPlaceId, publicName, weatherOn } from '../weather.js';
@@ -343,7 +343,7 @@ export function mount(root, ctx) {
         const player = to ? (camp.isOwner ? to : me) : null;
         const h = { id, title, w: img.w, h: img.h };
         if (uploadsOn) { h.path = X.handoutPath(camp.id, player, id); await uploadFile(h.path, img.blob); }
-        else h.data = await blobToDataUrl(img.blob);
+        else h.data = await asDataUrl(img.blob);
         await X.saveHandout(camp, h, player);
         msg.handout = { id, title };
         await camp.addChat(msg);
@@ -355,7 +355,6 @@ export function mount(root, ctx) {
       }
     });
   }
-  const blobToDataUrl = blob => new Promise((resolve, reject) => { const r = new FileReader(); r.onload = () => resolve(r.result); r.onerror = reject; r.readAsDataURL(blob); });
   function viewHandout(id) {
     const h = handoutById(id);
     if (!h) { toast('That handout was removed.'); return; }

@@ -17,7 +17,7 @@
 //   days/{iso}         { date, events [{text, by}], ended, end {...} }
 //   activities/{id}    { date, trainerId, owner, type, night, pokemon [ids], applied [{pid, exp,
 //                        friendship, before, after}], funds, ledgerId, note, by, at }
-import { trainingLimit, GROWTH, COMPANION, speciesInfo } from './characters.js';
+import { trainingLimit, COMPANION, speciesInfo } from './characters.js';
 
 // ------------------------------------------------------------------ dates (ISO, no time zone)
 export const toDate = iso => new Date(iso + 'T00:00:00Z');
@@ -158,8 +158,6 @@ export function evolutionStatus(p, dexRow) {
   if (p.evolvedAtRank && rank <= +p.evolvedAtRank) return { ready: [], options: opts, blocked: 'It must Rank up once before it can evolve again.' };
   return { ready: reached, options: opts, blocked: '' };
 }
-/** The EXP a Pokemon needs for each Rank, for showing the growth table. */
-export const growthTable = p => GROWTH[p.growth] || GROWTH.Standard;
 
 // ------------------------------------------------------------------ size and rations (Rules/03, 12)
 export const SIZE_CLASSES = ['Small', 'Medium', 'Large', 'Huge', 'Massive'];

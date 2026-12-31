@@ -26,6 +26,8 @@ import sys
 from datetime import date
 from pathlib import Path
 
+from build_region import slug  # a place's key, as the region import makes it
+
 ROOT = Path(__file__).resolve().parents[2]
 SETTING = ROOT / 'Setting'
 APP = ROOT / 'app'
@@ -45,12 +47,6 @@ def load_map_script():
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
-
-
-def slug(s):
-    """As build_region.py makes a place's key."""
-    s = re.sub(r'[*_`]', '', s).lower().replace('’', "'")
-    return re.sub(r'[^a-z0-9]+', '-', s).strip('-')
 
 
 def simplify(pts, tol=0.75):

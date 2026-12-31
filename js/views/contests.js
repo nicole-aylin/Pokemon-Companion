@@ -26,8 +26,8 @@ export function mount(root, ctx, param = '') {
   let stage = null;   // the stage shown: 'talent', 'r0'..'r2' or 'results' (null: the first not finished)
 
   const contest = () => (id ? camp.get('contests', id) : null);
-  const canEdit = rec => camp.isOwner || rec?.owner === me;
-  const trainers = () => camp.all('trainers').sort((a, b) => (b.owner === me) - (a.owner === me) || String(a.name ?? '').localeCompare(String(b.name ?? '')));
+  const canEdit = rec => camp.canEdit(rec);
+  const trainers = () => camp.trainersMineFirst();
   const teamOf = tid => camp.all('pokemon').filter(p => p.trainerId === tid && p.place !== 'box').sort((a, b) => (a.order ?? 99) - (b.order ?? 99));
   const halls = () => camp.all('locations').filter(l => l.services?.contestHall).sort((a, b) => String(a.name ?? '').localeCompare(String(b.name ?? '')));
   const entrant = (c, eid) => c.entrants.find(e => e.eid === eid);

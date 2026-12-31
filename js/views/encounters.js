@@ -16,7 +16,7 @@
 import { esc, modal, toast, confirmBox } from '../ui.js';
 import { newId } from '../backend.js';
 import { roll } from '../dice.js';
-import { load as loadRules } from '../rules.js';
+import { load as loadRules, settingOf } from '../rules.js';
 import { effectiveLists, findPlace, fullOf, COLUMNS } from '../region.js';
 import * as C from '../characters.js';
 import * as E from '../encounters.js';
@@ -33,7 +33,7 @@ const COL_LABEL = Object.fromEntries(COLUMNS);
 export function mount(root, ctx, param = '') {
   const camp = ctx.campaign;
   const me = camp.me.email;
-  const setting = camp.record.config?.dex || (camp.record.setting === 'standard' ? 'standard' : 'tasmere');
+  const setting = settingOf(camp);
   const itemSetting = camp.record.config?.items || setting;
   const R = { dex: new Map(), items: new C.ItemMap(), moves: new Map(), tables: new Map(), loaded: false, noRules: false };
   // 🏠 the ingredient tables are left out unless the campaign's Crafting option is on
@@ -54,8 +54,8 @@ export function mount(root, ctx, param = '') {
 
   // ---------------------------------------------------------------- campaign data
   const S = () => E.settingsOf(camp);
-  const trainers = () => camp.all('trainers').sort((a, b) => (b.owner === me) - (a.owner === me) || String(a.name ?? '').localeCompare(String(b.name ?? '')));
-  const canEdit = t => camp.isOwner || t?.owner === me;
+  const trainers = () => camp.trainersMineFirst();
+  const canEdit = rec => camp.canEdit(rec);
   const mine = () => trainers().filter(canEdit);
   const partyIds = () => state.party || new Set(trainers().map(t => t.id));
   const teamOf = tid => camp.all('pokemon').filter(p => p.trainerId === tid && p.place !== 'box');
@@ -455,7 +455,7 @@ export function mount(root, ctx, param = '') {
       ev.preventDefault();
       const name = [...R.dex.keys()].find(k => k.toLowerCase() === f.species.value.trim().toLowerCase());
       if (!name) { toast(`${f.species.value} isn't in this campaign's dex.`, { error: true }); return; }
-      const rank = Math.max(1, Math.min(10, +f.rank.value || 1)), count = Math.max(1, Math.min(6, +f.count.value || 1));
+      const rank = C.clampRank(+f.rank.value || 1), count = Math.max(1, Math.min(6, +f.count.value || 1));
       const d = { wild: [], place: null };
       await genWild(d, name, count, rank);
       const e = eid ? camp.get('encounters', eid) : { id: newId(), gameDate: camp.today(), placeId: null, placeName: '', hidden: false, steps: [], band: null, mode: null, partyAvg: null, wild: [], status: 'open', by: me, at: Date.now(), title: `Wild ${name}` };

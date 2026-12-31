@@ -146,10 +146,9 @@ export function bandFor(total, settings = DEFAULTS) {
 export function partyAverage(pokemon) {
   const ranks = (pokemon || []).map(p => +p.rank || 1);
   if (!ranks.length) return null;
-  return Math.max(1, Math.min(10, Math.round(ranks.reduce((a, b) => a + b, 0) / ranks.length)));
+  return C.clampRank(Math.round(ranks.reduce((a, b) => a + b, 0) / ranks.length));
 }
 
-const clampRank = r => Math.max(1, Math.min(10, r));
 
 /**
  * What a band sets for `players` players (the GM not counted, at least 1): mode 'rank' (one
@@ -157,8 +156,8 @@ const clampRank = r => Math.max(1, Math.min(10, r));
  */
 export function plan(band, mode, avg, players = 1) {
   const base = avg || 1, n = Math.max(1, Math.trunc(+players) || 1);
-  if (mode === 'number') return { count: Math.max(1, Math.min(12, n + (+band.extra || 0))), rank: clampRank(base) };
-  return { count: n, rank: clampRank(base + (+band.rankStep || 0)) };
+  if (mode === 'number') return { count: Math.max(1, Math.min(12, n + (+band.extra || 0))), rank: C.clampRank(base) };
+  return { count: n, rank: C.clampRank(base + (+band.rankStep || 0)) };
 }
 
 // Species that live in groups default to Number (feature 7). ⚠️ The dex has no "lives in packs"

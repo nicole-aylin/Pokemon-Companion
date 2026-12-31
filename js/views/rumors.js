@@ -12,7 +12,7 @@
 // Two generators: Random rumor (the spec's tables, filled in from the campaign's places, swarms,
 // hidden Pokemon and NPCs) for plot leads, and Town gossip (the app's own tables, people.js) for
 // everyday talk from a random local or around town, which needs nothing from the campaign.
-import { esc, md, mdBlock, modal, confirmBox, toast } from '../ui.js';
+import { esc, opt, md, mdBlock, modal, confirmBox, toast } from '../ui.js';
 import { newId } from '../backend.js';
 import { roll } from '../dice.js';
 import { shortDate } from '../days.js';
@@ -21,7 +21,6 @@ import * as E from '../encounters.js';
 import * as P from '../people.js';
 import * as S from '../story.js';
 
-const opt = (v, l, sel) => `<option value="${esc(v)}" ${sel ? 'selected' : ''}>${esc(l)}</option>`;
 const STORY_TABS = [['threads', 'Threads'], ['people', 'People'], ['factions', 'Factions'], ['rumors', 'Rumors'], ['npcgen', 'Random NPC']];
 const TOWNISH = ['city', 'town', 'poi', 'daycare'];
 

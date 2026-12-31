@@ -248,7 +248,6 @@ export function eggPrice(o, selling = false) {
   return { total: Math.round(x), parts, tier, available: true };
 }
 
-export const priceText = r => (r.total === null ? 'no listed price' : `P${r.total.toLocaleString()}`);
 export const partsText = r => r.parts.map(p => (p.base ? `${p.label} P${p.base.toLocaleString()}` : p.times ? `${p.label} ×${p.times}` : `${p.label} +P${p.plus.toLocaleString()}`)).join(', ');
 
 /** A Pokemon's selling factors from its sheet and dex row. */

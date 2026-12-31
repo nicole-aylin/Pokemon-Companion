@@ -8,22 +8,21 @@
 // shared roll log, so the ones they don't keep stay there. The owner's rolls stay out of it unless
 // they untick "secret", so GM prep doesn't show. The tables are the campaign's (people.js); only
 // the owner changes them.
-import { esc, modal, toast, confirmBox } from '../ui.js';
+import { esc, opt, modal, toast, confirmBox } from '../ui.js';
 import { newId } from '../backend.js';
 import { roll } from '../dice.js';
-import { load as loadRules } from '../rules.js';
+import { load as loadRules, settingOf } from '../rules.js';
 import * as C from '../characters.js';
 import * as E from '../encounters.js';
 import * as P from '../people.js';
 import * as S from '../story.js';
 
-const opt = (v, l, sel) => `<option value="${esc(v)}" ${sel ? 'selected' : ''}>${esc(l)}</option>`;
 
 export function mount(root, ctx, param = '') {
   const embed = param === '@embed';   // the right half of the Rumors screen
   const camp = ctx.campaign;
   const owner = camp.isOwner;
-  const setting = camp.record.config?.dex || (camp.record.setting === 'standard' ? 'standard' : 'tasmere');
+  const setting = settingOf(camp);
   const R = { dex: new Map(), loaded: false, noRules: false };
   const state = { draft: null, secret: owner, place: '', hidden: false };
   const run = fn => Promise.resolve().then(fn).catch(err => { console.error(err); toast(err.message || String(err), { error: true }); });

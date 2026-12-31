@@ -45,13 +45,17 @@ export function tidy(camp, now = Date.now()) {
   if (!camp.isOwner) return Promise.resolve({ chat: 0, rolls: 0, battles: 0 });
   if (done.get(camp)) return done.get(camp);
   const run = (async () => {
+    const out = { chat: 0, rolls: 0, battles: 0 };
+    const scan = readScan(camp.id);
+    const due = !(scan.ran > now - SCAN_EVERY_HOURS * 36e5);
+    // between scans, days and battles aren't read just for this: battles are slimmed then only if
+    // a screen has loaded them anyway
+    if (!due && camp.isLoaded?.('battles') === false) return out;
     await camp.need?.(['days', 'battles']);
     const posted = new Set(camp.all('days').filter(d => d.end?.posted).map(d => d.date));
     const cutoff = now - CHAT_KEEP_DAYS * DAY;
     const onDiscord = m => posted.has(m?.gameDate);
-    const out = { chat: 0, rolls: 0, battles: 0 };
-    const scan = readScan(camp.id);
-    if (posted.size && !(scan.ran > now - SCAN_EVERY_HOURS * 36e5)) {
+    if (posted.size && due) {
       const opts = { after: scan.to ? scan.to - RESCAN_DAYS * DAY : 0 };
       out.chat = await camp.removeOlder('chat', cutoff, onDiscord, undefined, opts);
       out.rolls = await camp.removeOlder('rolls', cutoff, onDiscord, undefined, opts);

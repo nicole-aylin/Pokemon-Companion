@@ -111,6 +111,13 @@ export class Campaign {
 
   get me() { return this.backend.me; }
   get isOwner() { return this.record.ownerEmail === this.me.email; }
+  /** Whether this person may change `rec`: the owner may change anything, a player their own. */
+  canEdit(rec) { return this.isOwner || rec?.owner === this.me.email; }
+  /** The trainers, this person's first, then by name. */
+  trainersMineFirst() {
+    const me = this.me.email;
+    return this.all('trainers').sort((a, b) => (b.owner === me) - (a.owner === me) || String(a.name ?? '').localeCompare(String(b.name ?? '')));
+  }
 
   /** Private collections this person can read: their own, and every member's for the owner. */
   get privateColls() {

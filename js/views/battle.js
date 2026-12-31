@@ -13,7 +13,7 @@
 import { esc, md, modal, toast, confirmBox } from '../ui.js';
 import { newId } from '../backend.js';
 import { roll, formatResult } from '../dice.js';
-import { load as loadRules } from '../rules.js';
+import { load as loadRules, settingOf } from '../rules.js';
 import * as C from '../characters.js';
 import * as D from '../days.js';
 import * as E from '../encounters.js';
@@ -34,7 +34,7 @@ const clone = v => JSON.parse(JSON.stringify(v));
 export function mount(root, ctx, param = '') {
   const camp = ctx.campaign;
   const me = camp.me.email;
-  const setting = camp.record.config?.dex || (camp.record.setting === 'standard' ? 'standard' : 'tasmere');
+  const setting = settingOf(camp);
   const itemSetting = camp.record.config?.items || setting;
   const R = { moves: new Map(), dex: new Map(), items: new C.ItemMap(), archetypes: new Map() };
   const [head, encParam] = String(param || '').split('/');
@@ -43,10 +43,10 @@ export function mount(root, ctx, param = '') {
   const view = { sel: null, last: {}, mapHidden: false, stagesOpen: new Set() };   // the combatant shown in the middle panel, the last stat roll of each, and the map folded away
 
   const battle = () => (id ? camp.get('battles', id) : null);
-  const canEdit = rec => camp.isOwner || rec?.owner === me;
+  const canEdit = rec => camp.canEdit(rec);
   const teraOn = () => C.teraOn(camp);
   const teamOf = tid => camp.all('pokemon').filter(p => p.trainerId === tid && p.place !== 'box').sort((a, b) => (a.order ?? 99) - (b.order ?? 99));
-  const trainers = () => camp.all('trainers').sort((a, b) => (b.owner === me) - (a.owner === me) || String(a.name ?? '').localeCompare(String(b.name ?? '')));
+  const trainers = () => camp.trainersMineFirst();
   const byCid = (b, cid) => b.combatants.find(c => c.cid === cid);
   /** A trainer's uploaded sprite, from their sheet. */
   const spriteOf = c => (c.kind === 'trainer' && c.ref?.coll === 'trainers' ? camp.get('trainers', c.ref.id)?.sprite || null : null);
@@ -780,14 +780,14 @@ ${endBtn()}</div>`;
       for (const r of rows.querySelectorAll('.foe-row')) {
         const species = r.querySelector('.foe-species').value.trim();
         if (!species) continue;
-        const rank = Math.max(1, Math.min(10, Math.round(+r.querySelector('.foe-rank').value || 1)));
+        const rank = C.clampRank(Math.round(+r.querySelector('.foe-rank').value || 1));
         const count = Math.max(1, Math.min(6, Math.round(+r.querySelector('.foe-count').value || 1)));
         for (let i = 0; i < count; i++) foes.push({ species, rank });
       }
       for (const x of foes) {
         const name = findSpecies(x.species);
         if (!name) { err.textContent = `${x.species} isn't in this campaign's dex${R.dex.size ? ' (pick a form, such as one from the Add a Pokemon list)' : ' (load the rules data first)'}.`; return; }
-        x.species = name; x.rank = Math.max(1, Math.min(10, x.rank));
+        x.species = name; x.rank = C.clampRank(x.rank);
       }
       const picked = [...f.querySelectorAll('input[name="t"]:checked')].map(i => i.value);
       const combatants = [];
@@ -1135,7 +1135,7 @@ ${endBtn()}</div>`;
       ev.preventDefault();
       const name = findSpecies(f.species.value);
       if (!name) { f.querySelector('.err').textContent = `${f.species.value} isn't in this campaign's dex.`; return; }
-      const p = genFoe(name, Math.max(1, Math.min(10, +f.rank.value || 1)));
+      const p = genFoe(name, C.clampRank(+f.rank.value || 1));
       await change(x => {
         const c = B.foe(p, f.side.value, f.trainer.value || null);
         if (f.now.checked) joinBattle(x, c);
@@ -1199,7 +1199,7 @@ ${endBtn()}</div>`;
       ev.preventDefault();
       const name = findSpecies(f.species.value);
       if (!name) { f.querySelector('.err').textContent = `${f.species.value} isn't in this campaign's dex.`; return; }
-      const p = genFoe(name, Math.max(1, Math.min(10, +f.rank.value || 1)), bonus);
+      const p = genFoe(name, C.clampRank(+f.rank.value || 1), bonus);
       await change(x => {
         const nc = B.foe(p, 'enemy', null);
         joinBattle(x, nc);
@@ -1402,7 +1402,7 @@ ${endBtn()}</div>`;
     if (btn.matches('.hp')) return change(b => { const c = byCid(b, cid); const n = +btn.dataset.d; const h = n < 0 ? B.hurt(c, -n) : B.heal(c, n); c.dirty = true; if (h.fainted) addLog(b, `${c.name} faints.`); if (h.died) addLog(b, `${c.name} has died (Rules/03).`); }, 'Battle: Health');
     if (btn.matches('.c-unobscure')) return change(b => { const c = byCid(b, cid); c.obscure = ''; addLog(b, `${c.name} is out of the Obscurement.`); }, 'Battle: Obscurement');
     if (btn.matches('.c-unstatus')) return change(b => { const c = byCid(b, cid); B.loseStatus(c, btn.dataset.s); c.dirty = true; addLog(b, `${c.name} is no longer ${btn.dataset.s}.`); }, 'Battle: status');
-    if (btn.matches('.stage-btn')) return change(b => { const c = byCid(b, cid); const k = btn.dataset.k; c.stages = { ...c.stages, [k]: Math.max(-B.STAGE_MAX, Math.min(B.STAGE_MAX, (c.stages?.[k] || 0) + +btn.dataset.d)) }; addLog(b, `${c.name}: ${STAT_LABEL[k]} stage ${c.stages[k] > 0 ? '+' : ''}${c.stages[k]}.`); }, 'Battle: stage');
+    if (btn.matches('.stage-btn')) return change(b => { const c = byCid(b, cid); const k = btn.dataset.k; c.stages = { ...c.stages, [k]: B.addStage(c.stages?.[k], btn.dataset.d) }; addLog(b, `${c.name}: ${STAT_LABEL[k]} stage ${c.stages[k] > 0 ? '+' : ''}${c.stages[k]}.`); }, 'Battle: stage');
     if (btn.matches('.sos') && cid) { btn.disabled = true; return sosCall(cid); }
     if (btn.matches('.dodge')) return change(b => { const c = byCid(b, cid); c.dodge = !c.dodge; addLog(b, c.dodge ? `${c.name} ${c.kind === 'trainer' ? 'does a Dodge Dance' : 'Dodges'}: Advantage on defending rolls until ${c.kind === 'trainer' ? 'their' : 'its'} next turn.` : `${c.name} stops dodging.`); }, 'Battle: Dodge');
     if (btn.matches('.return')) return change(b => { const c = byCid(b, cid); c.inBattle = false; c.joinNext = false; c.stages = B.emptyStages(); for (const s of B.LEAVES_WITH_BATTLE) if ((c.status || []).includes(s)) B.loseStatus(c, s); if (c.timers?.['Poisoned (Badly)']) c.timers['Poisoned (Badly)'] = 0; c.dirty = true; addLog(b, `${c.name} returns.`); }, 'Battle: return');

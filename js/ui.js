@@ -1,6 +1,8 @@
 // Small UI helpers shared by the views.
 
 export const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+/** An <option> for a <select>, escaped. */
+export const opt = (value, label, selected) => `<option value="${esc(value)}" ${selected ? 'selected' : ''}>${esc(label)}</option>`;
 
 /** Very small Markdown for rules text: **bold**, *italic*, `code`, newlines. Escapes first. */
 export function md(text) {

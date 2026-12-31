@@ -11,7 +11,7 @@
 import { esc, md, modal, confirmBox, toast } from '../ui.js';
 import { newId, uploadsOn, uploadFile, deleteFile, firebaseEnabled } from '../backend.js';
 import { roll, formatResult } from '../dice.js';
-import { load as loadRules } from '../rules.js';
+import { load as loadRules, settingOf } from '../rules.js';
 import * as C from '../characters.js';
 import * as D from '../days.js';
 import { heldItemDamage, moveInfo } from '../combat.js';
@@ -53,7 +53,7 @@ export function mount(root, ctx, param) {
   }
   // the Breeding tab is the breeding view, kept between redraws so its own choices stay
   let breed = null;
-  const setting = camp.record.config?.dex || (camp.record.setting === 'standard' ? 'standard' : 'tasmere');
+  const setting = settingOf(camp);
   const itemSetting = camp.record.config?.items || setting;
   const tera = () => C.teraOn(camp);
   // skOpen: the trainer card's skills fold starts open on desktop and folded on phones
@@ -61,10 +61,10 @@ export function mount(root, ctx, param) {
   const R = { dex: new Map(), moves: new Map(), abilities: new Map(), items: new C.ItemMap(), archetypes: [] };
   let pending = false;
 
-  const trainers = () => camp.all('trainers').sort((a, b) => (b.owner === me) - (a.owner === me) || String(a.name ?? '').localeCompare(String(b.name ?? '')));
+  const trainers = () => camp.trainersMineFirst();
   const pokemonOf = tid => camp.all('pokemon').filter(p => p.trainerId === tid).sort((a, b) => (a.order ?? 0) - (b.order ?? 0) || (a.at || 0) - (b.at || 0));
   const ledger = () => camp.all('ledger').sort((a, b) => (a.at || 0) - (b.at || 0));
-  const canEdit = rec => camp.isOwner || rec?.owner === me;
+  const canEdit = rec => camp.canEdit(rec);
   const trainerId = () => param && camp.get('trainers', param) ? param : null;
 
   // ---------------------------------------------------------------- rules data
@@ -535,27 +535,6 @@ export function mount(root, ctx, param) {
     return `<p class="small size-line">${how}</p>`;
   }
 
-  // ---------------------------------------------------------------- Pokemon tab
-  function pokemonTab(t, edit) {
-    const all = pokemonOf(t.id);
-    const team = all.filter(p => p.place !== 'box'), box = all.filter(p => p.place === 'box');
-    const row = p => {
-      const max = C.pokemonMaxHealth(p), hp = p.health ?? max, ei = C.expInfo(p);
-      return `<li class="card pk-row"><button class="open-pk row-btn" data-id="${esc(p.id)}">
-        <span class="name">${esc(p.nickname || p.species || 'Unnamed')}${p.nickname && p.species ? ` <span class="muted small">${esc(p.species)}</span>` : ''}${p.shiny ? ' ✦' : ''}</span>
-        <span class="small">${typeLoz(p.types || [])} Rank ${+p.rank || 1} · ${esc(D.sizeDetails(p, R.dex.get(p.species)).category)}${p.size && p.size !== 'Average' ? ` (${esc(p.size)})` : ''}${ei.canRankUp ? ' <span class="badge safe">Can Rank up</span>' : ''}${D.evolutionStatus(p, R.dex.get(p.species)).ready.length ? ' <span class="badge safe">Can evolve</span>' : ''}${p.movesPending ? ' <span class="badge warn">New moves</span>' : ''}${p.readyOn && p.readyOn > camp.today() ? ` <span class="badge warn" title="Newly hatched (Rules/04)">Can battle from ${esc(D.shortDate(p.readyOn))}</span>` : ''}</span>
-        <span class="row small">${healthBar(hp, max)} ${hp}/${max}${hp <= 0 ? ' <span class="badge unsafe">Fainted</span>' : ''} ${(p.status || []).map(s => `<span class="badge status">${esc(s)}</span>`).join(' ')}</span>
-      </button></li>`;
-    };
-    return `<section class="card"><header class="row wrap"><h2>Team <span class="badge ${team.length > 6 ? 'unsafe' : ''}">${team.length}/6</span></h2><span class="spacer"></span>
-      <button class="primary add-pk" ${dis(edit)}>Add a Pokemon</button></header>
-      <p class="muted small">Training Limit ${C.trainingLimit(t.level)}: each Pokemon over it in one battle gives your Pokemon a cumulative Disadvantage.</p></section>
-      <ul class="plain">${team.map(row).join('') || '<li class="card muted">No Pokemon on the team.</li>'}</ul>
-      <section class="card"><h2>Box <span class="badge">${box.length}</span></h2>${box.length ? '' : '<p class="muted small">Pokemon in storage show here.</p>'}</section>
-      <ul class="plain">${box.map(row).join('')}</ul>
-      ${eggsCard(t)}`;
-  }
-
   /** The trainer's Eggs (feature 32): they're tracked on the sheet until they hatch. */
   function eggsCard(t) {
     const eggs = camp.all('eggs').filter(e => e.trainerId === t.id && e.status === 'egg').sort((a, b) => (a.hatchOn || '9').localeCompare(b.hatchOn || '9'));
@@ -591,7 +570,7 @@ export function mount(root, ctx, param) {
       e.preventDefault();
       const species = matchName(R.dex, f.species.value) || f.species.value.trim();
       const info = C.speciesInfo(R.dex.get(species)) || { types: [], base: {}, abilities: [], hidden: '', speciesSkill: '', growth: 'Standard' };
-      const rank = Math.max(1, Math.min(10, +f.rank.value || 1));
+      const rank = C.clampRank(+f.rank.value || 1);
       const p = {
         id: newId(), owner: t.owner, trainerId: t.id, place: f.place.value, order: Date.now(), at: Date.now(),
         species, nickname: f.nickname.value.trim(), rank, exp: C.GROWTH[info.growth][rank - 1], growth: info.growth,
@@ -1398,7 +1377,7 @@ export function mount(root, ctx, param) {
       }
       if (/^(skills\.|(typeSpecs|specs)\.\d+\.points$|fame\.)/.test(f)) v = Math.max(0, Math.min(f.startsWith('fame') ? 100 : C.SKILL_MAX, +v || 0));
       if (f === 'level') v = Math.max(0, Math.min(10, +v || 0));
-      if (f === 'rank') v = Math.max(1, Math.min(10, +v || 1));
+      if (f === 'rank') v = C.clampRank(+v || 1);
       setPath(r.rec, f, v);
       if (f.startsWith('archetypes.')) {
         r.rec.archetypes = r.rec.archetypes.map(a => a || '');

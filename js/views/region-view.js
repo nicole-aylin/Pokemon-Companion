@@ -6,7 +6,7 @@
 //
 // Wild Pokemon lists are the GM's (region.js): only the owner sees them in full and changes them.
 // Players see the Pokemon the GM has made visible, and "?" for the rest.
-import { esc, md, modal, confirmBox, toast } from '../ui.js';
+import { esc, opt, md, modal, confirmBox, toast } from '../ui.js';
 import { newId, uploadsOn, uploadFile, deleteFile, firebaseEnabled } from '../backend.js';
 import * as X from '../chat-extras.js';
 import {
@@ -18,11 +18,13 @@ import * as HF from './hexflower.js';
 import { season as seasonOf } from '../days.js';
 import * as W from '../weather.js';
 import { notesFor } from './notes.js';
+import { settingOf } from '../rules.js';
+import { asDataUrl } from '../sprites.js';
 
 export function mount(root, ctx, param = '') {
   const camp = ctx.campaign;
   const owner = camp.isOwner;
-  const setting = camp.record.config?.dex || (camp.record.setting === 'standard' ? 'standard' : 'tasmere');
+  const setting = settingOf(camp);
   const state = { group: 'towns', q: '', region: '', showHidden: true, sel: null };   // sel: { kind: 'place'|'biome', id }
   let pane = null;   // the place or biome shown in the middle of the screen: a sheet that lives in the page
   const narrow = () => matchMedia('(max-width: 899px)').matches;
@@ -366,7 +368,7 @@ export function mount(root, ctx, param = '') {
       const img = await X.shrinkImage(file, uploadsOn ? {} : { side: X.HANDOUT_LOCAL_SIDE, maxKb: X.HANDOUT_LOCAL_KB });
       const ref = { w: img.w, h: img.h };
       if (uploadsOn) { ref.path = X.handoutPath(camp.id, null, `town_${newId()}`); await uploadFile(ref.path, img.blob); }
-      else ref.data = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = no; r.readAsDataURL(img.blob); });
+      else ref.data = await asDataUrl(img.blob);
       const old = findPlace(camp, p.id)?.refImage;
       await camp.put(collOf(p.id), { ...findPlace(camp, p.id), refImage: ref }, `Reference image: ${p.name}`);
       if (old?.path && uploadsOn) await deleteFile(old.path).catch(err => console.warn('old town image', err));
@@ -466,7 +468,6 @@ export function mount(root, ctx, param = '') {
   }
 
   // ---------------------------------------------------------------- forms
-  const opt = (v, label, sel) => `<option value="${esc(v)}" ${sel ? 'selected' : ''}>${esc(label)}</option>`;
   const regionSelect = sel => `<select name="regionId"><option value="">No region</option>${regions().map(r => opt(r.id, r.name, r.id === sel)).join('')}</select>`;
   const biomeSelect = (sel, name = 'biomeId') => `<select name="${name}"><option value="">No biome</option>${regions().map(r => {
     const bs = biomes().filter(b => b.regionId === r.id);

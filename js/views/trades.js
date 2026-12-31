@@ -9,7 +9,7 @@ import { esc, modal, toast, confirmBox, when } from '../ui.js';
 import * as C from '../characters.js';
 import * as D from '../days.js';
 import * as T from '../trades.js';
-import { load as loadRules } from '../rules.js';
+import { load as loadRules, settingOf } from '../rules.js';
 
 const NPC = '@npc';
 
@@ -21,7 +21,7 @@ export function mount(root, ctx, param = '') {
   const me = camp.me.email;
   const [mode, fromId] = param.split('/');
   let sel = mode && mode !== 'new' ? mode : null;   // #trades/<id>: that trade
-  const setting = camp.record.config?.dex || (camp.record.setting === 'standard' ? 'standard' : 'tasmere');
+  const setting = settingOf(camp);
   const itemKind = `item-${camp.record.config?.items || setting}`;
   const lists = { species: [], items: [] };
 
@@ -100,7 +100,7 @@ export function mount(root, ctx, param = '') {
       const money = Math.max(0, Math.trunc(+s.money || 0));
       if (k === 'b' && tid === NPC) {
         return { trainerId: null, owner: null, name: draft.npc.trim(), items, money,
-          pokemon: s.npcPokemon.filter(p => p.species.trim() || p.nickname.trim()).map(p => ({ species: matchSpecies(p.species), nickname: p.nickname.trim(), rank: Math.max(1, Math.min(10, +p.rank || 1)) })) };
+          pokemon: s.npcPokemon.filter(p => p.species.trim() || p.nickname.trim()).map(p => ({ species: matchSpecies(p.species), nickname: p.nickname.trim(), rank: C.clampRank(+p.rank || 1) })) };
       }
       const t = camp.get('trainers', tid);
       return { trainerId: tid, owner: t?.owner || '', name: t?.name || '', items, money,

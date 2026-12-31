@@ -37,8 +37,8 @@ export function mount(root, ctx) {
 
   // ---------------------------------------------------------------- campaign data
   const S = () => T.settingsOf(camp);
-  const trainers = () => camp.all('trainers').sort((a, b) => (b.owner === me) - (a.owner === me) || String(a.name ?? '').localeCompare(String(b.name ?? '')));
-  const canEdit = t => owner || t?.owner === me;
+  const trainers = () => camp.trainersMineFirst();
+  const canEdit = rec => camp.canEdit(rec);
   const shared = () => camp.all('locations');
   const hidden = () => (owner ? camp.all('gm_locations') : []);
   const allPlaces = () => [...shared(), ...hidden()];

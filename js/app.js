@@ -30,7 +30,7 @@ import * as npcgenView from './views/npcgen.js';
 import * as travelView from './views/travel.js';
 import * as mapView from './views/map.js';
 import * as chatView from './views/chat.js';
-import { settleMine } from './trades.js';
+import { settleMine, SETTLE_COLLECTIONS } from './trades.js';
 import { secureLists } from './region.js';
 import { toast, modal } from './ui.js';
 import { tidy } from './housekeeping.js';
@@ -39,7 +39,7 @@ import { tidy } from './housekeeping.js';
 // belongs to one of them (navAs). A tab with `sections` shows them as tabs along the top of each of
 // its screens. Dice, Oracle and Rules aren't tabs: header buttons open them over the current screen.
 const VIEWS = {
-  team: { label: 'Team', icon: '☺', mod: teamView, needsCampaign: true, needs: ['breeding', 'eggs', 'ledger', 'locations', 'notes', 'pokemon', 'rules', 'seen', 'trainers'] },
+  team: { label: 'Team', icon: '☺', mod: teamView, needsCampaign: true, needs: ['breeding', 'eggs', 'ledger', 'locations', 'notes', 'pokemon', 'rules', 'trainers'] },
   battles: { label: 'Battle', icon: '⚔', mod: battleView, needsCampaign: true, sections: ['encounters', 'battles', 'contests'], tabLabel: 'Battles', needs: ['battles', 'biomes', 'encounters', 'gm_npcs', 'ledger', 'npcs', 'pokemon', 'trainers'] },
   calendar: { label: 'Calendar', icon: '▦', mod: calendarView, needsCampaign: true, sections: ['calendar', 'travel', 'notes'], tabLabel: 'Calendar', needs: ['activities', 'biomes', 'days', 'eggs', 'journeys', 'ledger', 'notes', 'pokemon', 'rolls', 'trainers'] },
   region: { label: 'World', icon: '⌖', mod: regionView, needsCampaign: true, sections: ['region', 'map', 'story', 'marts'], tabLabel: 'Region', needs: ['biomes', 'gm_lists', 'gm_locations', 'gm_notes', 'gm_npcs', 'locations', 'notes', 'npcs', 'regions', 'rules', 'swarms'] },
@@ -56,7 +56,7 @@ const VIEWS = {
   npcgen: { label: 'Random NPC', mod: npcgenView, needsCampaign: true, hidden: true, navAs: 'region', section: 'story', needs: ['gm_locations', 'gm_npcs', 'locations', 'npcs', 'pokemon', 'rules', 'rumors', 'threads', 'trainers'] },
   history: { label: 'History', mod: historyView, needsCampaign: true, hidden: true, navAs: 'campaigns', needs: ['gm_history', 'history', 'pokemon'] },
   setup: { label: 'New campaign', mod: setupView, needsCampaign: false, hidden: true, navAs: 'campaigns', section: 'campaigns', needs: ['biomes', 'marts', 'rules'] },
-  bag: { label: 'Bag', mod: { mount: (root, ctx) => teamView.mount(root, ctx, '@bag') }, needsCampaign: true, hidden: true, navAs: 'team', needs: ['breeding', 'eggs', 'ledger', 'locations', 'notes', 'pokemon', 'rules', 'seen', 'trainers'] },
+  bag: { label: 'Bag', mod: { mount: (root, ctx) => teamView.mount(root, ctx, '@bag') }, needsCampaign: true, hidden: true, navAs: 'team', needs: ['breeding', 'eggs', 'ledger', 'locations', 'notes', 'pokemon', 'rules', 'trainers'] },
   breeding: { label: 'Breeding', mod: { mount: (root, ctx, param) => teamView.mount(root, ctx, `@breeding/${param || ''}`) }, needsCampaign: true, hidden: true, navAs: 'team', needs: ['activities', 'breeding', 'days', 'eggs', 'ledger', 'notes', 'pokemon', 'rules', 'trainers'] },
   notes: { label: 'Notes', mod: notesView, needsCampaign: true, hidden: true, navAs: 'calendar', needs: ['gm_locations', 'gm_npcs', 'locations', 'notes', 'npcs', 'pokemon', 'trainers'] },
   travel: { label: 'Travel', mod: travelView, needsCampaign: true, hidden: true, navAs: 'calendar', needs: ['activities', 'biomes', 'days', 'gm_locations', 'journeys', 'locations', 'stock', 'trainers'] },
@@ -153,11 +153,11 @@ function openCampaign(id, { quiet = false, view = 'team' } = {}) {
   // finish my part of any accepted trade (moving my Pokemon), whichever screen is open
   const camp = ctx.campaign;
   camp.need(CORE(camp)).then(() => {
-    // settling moves Pokemon, items and Pokedex entries, so everything loads first; only when
-    // there's an accepted trade, which is rare
+    // settling moves Pokemon and Pokedex entries, so what it reads loads first; only when there's
+    // an accepted trade, which is rare
     const settle = async () => {
       if (ctx.campaign !== camp || !camp.all('trades').some(t => t.status === 'accepted')) return;
-      await camp.whenLoaded();
+      await camp.need(SETTLE_COLLECTIONS);
       if (ctx.campaign === camp) settleMine(camp).catch(e => console.error('trade', e));
     };
     settle();

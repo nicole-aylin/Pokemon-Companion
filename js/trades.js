@@ -23,7 +23,7 @@ import { newId } from './backend.js';
 import * as C from './characters.js';
 import * as D from './days.js';
 import { roll } from './dice.js';
-import { load as loadRules } from './rules.js';
+import { load as loadRules, settingOf } from './rules.js';
 
 export const SIDES = ['a', 'b'];
 /** 🏠 Rules/03: Companion Points after a trade: Rage or Fear is kept as it is; otherwise 1 Friendship. */
@@ -123,7 +123,7 @@ export function evolutionFlags(t, dex) {
 }
 
 async function dexMap(camp) {
-  const setting = camp.record.config?.dex || (camp.record.setting === 'standard' ? 'standard' : 'tasmere');
+  const setting = settingOf(camp);
   const dex = new Map();
   try { for (const e of (await loadRules(camp)).entries) if (e.kind === `pokemon-${setting}`) dex.set(e.name, e.row); } catch { /* no rules data */ }
   return dex;
@@ -178,6 +178,9 @@ const busy = new Map();   // trade id → the settling in progress, so a second 
  * Does every part of an accepted trade that this person can: moves a side's Pokemon to the other
  * trainer, and adds what that side received to its trainer's Pokedex. Safe to call often.
  */
+/** What settleMine reads and writes: load these first. */
+export const SETTLE_COLLECTIONS = ['trades', 'trainers', 'pokemon', 'rules', 'rolls', 'meta'];
+
 export async function settleMine(camp, { only = null, dex = null } = {}) {
   const open = camp.all('trades').filter(t => t.status === 'accepted' && (!only || t.id === only));
   for (const t0 of open) {
@@ -255,7 +258,7 @@ async function addToDex(camp, trainerId, species, dex) {
 async function makePokemon(camp, trainer, np, dex, t) {
   const species = [...dex.keys()].find(k => k.toLowerCase() === String(np.species).trim().toLowerCase()) || String(np.species).trim();
   const info = C.speciesInfo(dex.get(species)) || { types: [], base: {}, abilities: [], hidden: '', speciesSkill: '', growth: 'Standard' };
-  const rank = Math.max(1, Math.min(10, +np.rank || 1));
+  const rank = C.clampRank(+np.rank || 1);
   const tera = C.teraOn(camp);
   const team = camp.all('pokemon').filter(p => p.trainerId === trainer.id && p.place !== 'box').length;
   const p = {

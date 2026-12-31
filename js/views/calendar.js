@@ -55,10 +55,10 @@ export function mount(root, ctx, param = '') {
   }).catch(() => {});
 
   // ---------------------------------------------------------------- data
-  const trainers = () => camp.all('trainers').sort((a, b) => (b.owner === me) - (a.owner === me) || String(a.name ?? '').localeCompare(String(b.name ?? '')));
+  const trainers = () => camp.trainersMineFirst();
   const pokemonOf = tid => camp.all('pokemon').filter(p => p.trainerId === tid).sort((a, b) => (a.place === 'box') - (b.place === 'box') || (a.order ?? 0) - (b.order ?? 0));
   const teamOf = tid => pokemonOf(tid).filter(p => p.place !== 'box');
-  const canEdit = rec => camp.isOwner || rec?.owner === me;
+  const canEdit = rec => camp.canEdit(rec);
   const pkName = p => p ? (p.nickname || p.species || 'Pokemon') : 'a released Pokemon';
   const dayDoc = iso => camp.get('days', iso) || { id: iso, date: iso, events: [] };
   const activitiesOn = iso => camp.all('activities').filter(a => a.date === iso).sort((a, b) => (a.at || 0) - (b.at || 0));

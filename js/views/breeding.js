@@ -9,7 +9,7 @@
 import { esc, modal, confirmBox, toast } from '../ui.js';
 import { newId } from '../backend.js';
 import { roll, formatResult } from '../dice.js';
-import { load as loadRules } from '../rules.js';
+import { load as loadRules, settingOf } from '../rules.js';
 import * as C from '../characters.js';
 import * as D from '../days.js';
 import * as E from '../encounters.js';
@@ -22,18 +22,18 @@ import { avatar } from '../sprites.js';
 export function mount(root, ctx, param = '', { embed = false } = {}) {
   const camp = ctx.campaign;
   const me = camp.me.email;
-  const setting = camp.record.config?.dex || (camp.record.setting === 'standard' ? 'standard' : 'tasmere');
+  const setting = settingOf(camp);
   const tera = () => C.teraOn(camp);
   const dex = new Map();
   let rows = [];
   let noRules = false;
   const state = { shop: 'buy', what: 'egg' };
 
-  const trainers = () => camp.all('trainers').sort((a, b) => (b.owner === me) - (a.owner === me) || String(a.name ?? '').localeCompare(String(b.name ?? '')));
+  const trainers = () => camp.trainersMineFirst();
   const pick = () => camp.get('trainers', param) || trainers()[0] || null;
   const pokemonOf = tid => camp.all('pokemon').filter(p => p.trainerId === tid).sort((a, b) => (a.place === 'box') - (b.place === 'box') || (a.order ?? 0) - (b.order ?? 0));
   const eggsOf = tid => camp.all('eggs').filter(e => e.trainerId === tid).sort((a, b) => (a.hatchOn || '9').localeCompare(b.hatchOn || '9') || (a.at || 0) - (b.at || 0));
-  const canEdit = rec => camp.isOwner || rec?.owner === me;
+  const canEdit = rec => camp.canEdit(rec);
   const pkName = p => (p ? p.nickname || p.species || 'Pokemon' : 'a Pokemon no longer here');
   const sym = p => ({ Female: '♀', Male: '♂' }[p?.gender] || '');
   const money = t => C.holdings(camp.all('ledger'), t.id).money;
@@ -342,7 +342,7 @@ export function mount(root, ctx, param = '', { embed = false } = {}) {
       const p = B.buyPokemonPrice(opts());
       if (!info || p.total === null) return;
       const o = opts();
-      const rank = Math.max(1, Math.min(10, +f.rank.value || 1));
+      const rank = C.clampRank(+f.rank.value || 1);
       const { wild } = await logged(`${t.name} bought ${info.name} from a breeder: the rolls for what wasn't paid for`, d => E.generate(row(info.name), rank, d, { tera: tera() }));
       if (f.nature.value) wild.nature = f.nature.value;
       if (f.ability.value) wild.ability = f.ability.value;

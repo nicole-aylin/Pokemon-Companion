@@ -174,17 +174,11 @@ export function checkArchetype(prereq, t, team = []) {
 export const POKE_STATS = [
   ['hp', 'HP'], ['atk', 'Attack'], ['def', 'Defense'], ['spa', 'Sp. Atk'], ['spd', 'Sp. Def'], ['spe', 'Speed'],
 ];
+/** A Rank kept within 1–10. */
+export const clampRank = r => Math.max(1, Math.min(10, r));
+
 export const TYPES = ['Normal', 'Fire', 'Water', 'Electric', 'Grass', 'Ice', 'Fighting', 'Poison', 'Ground',
   'Flying', 'Psychic', 'Bug', 'Rock', 'Ghost', 'Dragon', 'Dark', 'Steel', 'Fairy'];
-export const TERA_TYPES = [...TYPES, 'Stellar'];
-/** Colour and symbol for each type, for the badge case. */
-export const TYPE_LOOK = {
-  Normal: ['#a8a77a', '⭐'], Fire: ['#ee8130', '🔥'], Water: ['#6390f0', '💧'], Electric: ['#f7d02c', '⚡'],
-  Grass: ['#7ac74c', '🌿'], Ice: ['#96d9d6', '❄️'], Fighting: ['#c22e28', '👊'], Poison: ['#a33ea1', '☠️'],
-  Ground: ['#e2bf65', '⛰️'], Flying: ['#a98ff3', '🕊️'], Psychic: ['#f95587', '🔮'], Bug: ['#a6b91a', '🐛'],
-  Rock: ['#b6a136', '🗿'], Ghost: ['#735797', '👻'], Dragon: ['#6f35fc', '🐉'], Dark: ['#705746', '🌙'],
-  Steel: ['#b7b7ce', '⚙️'], Fairy: ['#d685ad', '✨'],
-};
 
 // Natures (Rules/03): first d6 raises that stat one size, second d6 lowers one
 const NATURE_ORDER = ['hp', 'atk', 'def', 'spa', 'spd', 'spe'];
@@ -395,7 +389,6 @@ export function genRollEntries(rolled, prefix) {
 }
 
 // ------------------------------------------------------------------ inventory ledger (feature 2)
-export const REASONS = ['bought', 'found', 'used', 'sold', 'traded', 'gifted', 'reward', 'crafted', 'starting', 'other'];
 
 /** Entries that have been reversed (undone), as a Set of their ids. */
 export function reversedIds(entries) {

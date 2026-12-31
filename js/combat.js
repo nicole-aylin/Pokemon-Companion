@@ -144,7 +144,6 @@ export const foeTrainer = ({ name, phy = 'd6', level = 0, athletics = 0 }) => ({
 export const isPokemon = c => c.kind !== 'trainer';
 export const fainted = c => c.health <= 0;
 export const dead = c => c.health <= c.deathAt;
-export const canAct = c => c.inBattle && !fainted(c) && !c.fled;
 
 // ------------------------------------------------------------------ rolls
 /** The Speed roll for turn order (Rules/06), or a trainer's Athletics (Physique) check (🏠). */

@@ -29,7 +29,7 @@
 // ever rolled or seen.
 import { addDays, weekday, longDate } from './days.js';
 import { itemPrice, ItemMap } from './characters.js';
-import { load as loadRules } from './rules.js';
+import { load as loadRules, settingOf } from './rules.js';
 
 export const DEFAULT_PICKS = 20;
 /** Berries a mart rolls each week when its surrounds don't say. */
@@ -218,7 +218,7 @@ export function berryRows(items) {
 /** The setting's items (Map name → row with `_section`), as the Bag reads them, with `.species`
  *  (the setting's species names). Empty without rules data. */
 export async function loadItems(camp) {
-  const setting = camp.record.config?.dex || (camp.record.setting === 'standard' ? 'standard' : 'tasmere');
+  const setting = settingOf(camp);
   const kind = `item-${camp.record.config?.items || setting}`;
   const items = new ItemMap();
   items.species = [];   // the setting's species, for a Pokedoll's shape

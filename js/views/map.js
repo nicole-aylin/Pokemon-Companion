@@ -17,6 +17,7 @@
 import { esc, toast } from '../ui.js';
 import { KINDS, placeName, setLocalPlaceVisible } from '../region.js';
 import * as W from '../weather.js';
+import { visibleList } from '../store.js';
 
 const LEAFLET = 'https://unpkg.com/leaflet@1.9.4/dist/';
 // Subresource Integrity: the browser refuses the files if unpkg ever serves anything else.
@@ -301,7 +302,7 @@ export function mount(root, ctx) {
         } else {
           const p = byName.get(norm(doc.name));
           if (p?.at) {
-            const town = [...camp.all('locations'), ...camp.all('gm_locations')].find(t => norm(t.name) === norm(p.at));
+            const town = visibleList(camp, 'locations').find(t => norm(t.name) === norm(p.at));
             if (town) pos = { at: town.id, how: p.how === 'near' ? 'near' : 'in' };
           } else if (p) pos = { x: p.x, y: p.y, drawn: !!p.drawn };
         }

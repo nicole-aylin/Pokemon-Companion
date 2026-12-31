@@ -378,6 +378,20 @@ async function firebaseBackend() {
     return `about ${total} reads since this page opened`;
   };
 
+  // A listener's snapshot handler that unpacks only the documents that changed (the rest are kept
+  // from the last snapshot), then hands the whole collection on as a new Map.
+  function changesInto(coll, cb) {
+    const docs = new Map();
+    return snap => {
+      count(coll, snap, true);
+      for (const ch of snap.docChanges()) {
+        const v = ch.type === 'removed' ? null : unpack(ch.doc, coll);
+        if (v) docs.set(ch.doc.id, v); else docs.delete(ch.doc.id);
+      }
+      cb(new Map(docs));
+    };
+  }
+
   const email = user.email.toLowerCase();
   const me = { email, name: user.displayName || email };
   // `owner` is copied out of the JSON so the Firestore rules can check who may change a sheet
@@ -469,19 +483,13 @@ async function firebaseBackend() {
       await Fs.deleteDoc(cdoc(id));
     },
     watch(cid, coll, cb) {
-      return Fs.onSnapshot(ccol(cid, coll), snap => {
-        count(coll, snap, true);
-        cb(new Map(snap.docs.map(d => [d.id, unpack(d, coll)]).filter(([, v]) => v)));
-      }, err => { console.warn(coll, err.code); cb(new Map()); });
+      return Fs.onSnapshot(ccol(cid, coll), changesInto(coll, cb), err => { console.warn(coll, err.code); cb(new Map()); });
     },
     // `updated` is saved beside the JSON (pack), so Firestore can sort on it. A long chat costs
     // one read per document loaded, so only the newest are watched (Spark's daily read limit).
     watchLatest(cid, coll, n, cb) {
       const q = Fs.query(ccol(cid, coll), Fs.orderBy('updated', 'desc'), Fs.limit(n));
-      return Fs.onSnapshot(q, snap => {
-        count(coll, snap, true);
-        cb(new Map(snap.docs.map(d => [d.id, unpack(d, coll)]).filter(([, v]) => v)));
-      }, err => { console.warn(coll, err.code); cb(new Map()); });
+      return Fs.onSnapshot(q, changesInto(coll, cb), err => { console.warn(coll, err.code); cb(new Map()); });
     },
     async fetchAll(cid, coll) {
       const snap = await Fs.getDocs(ccol(cid, coll));

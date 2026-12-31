@@ -236,9 +236,11 @@ label.file-pick { display: block; margin-top: .6rem; font-weight: 500; }
 .tab-body label.inline, .sheet-body label.inline { display: inline-flex; align-items: center; gap: .4rem; margin: 0; }
 .tab-body label.check, .sheet-body label.check { display: flex; align-items: center; gap: .4rem; font-weight: 400; }
 .tab-body input:not([type=checkbox]), .tab-body select, .tab-body textarea,
-.sheet-body input:not([type=checkbox]), .sheet-body select, .sheet-body textarea { width: 100%; }
-.tab-body .row input:not([type=checkbox]), .tab-body .row select, .sheet-body .row select { width: auto; }
-input.pts { width: 4.5rem !important; }
+.sheet-body :where(input:not([type=checkbox]), select, textarea) { width: 100%; }
+/* fields in a row size to their content. These rules weigh no more than input.pts, so the small
+   fields below set their own widths without !important */
+:where(.tab-body .row) :is(input:not([type=checkbox]), select), .sheet-body .row :where(select) { width: auto; }
+input.pts { width: 4.5rem; }
 input:disabled, select:disabled, textarea:disabled { opacity: .85; background: transparent; }
 .attack-form select[name="tgt"]:disabled { opacity: .5; color: var(--muted); cursor: not-allowed; }
 .stat-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr)); gap: .4rem .8rem; }
@@ -260,7 +262,7 @@ table.skills td:last-child .roll-btn { margin: .1rem 0; }
 .badge.status { background: #f6e2e0; color: var(--danger); }
 .badge .icon, .status-row .icon { min-width: 0; min-height: 0; padding: 0 .2rem; border: 0; background: none; font-size: 1rem; line-height: 1; color: inherit; }
 .status-row { gap: .4rem; margin: .4rem 0 .6rem; align-items: center; }
-.status-row .add-status { width: 12rem !important; }
+.status-row .add-status { width: 12rem; }
 .trainer-list .row-btn, .pk-row .row-btn { display: flex; flex-direction: column; align-items: flex-start; gap: .25rem; width: 100%; text-align: left; }
 .trainer-list .name, .pk-row .name { font-weight: 600; font-size: 1.05rem; }
 .mini-team { display: flex; flex-wrap: wrap; gap: .3rem; }
@@ -276,7 +278,7 @@ ul.prog li .icon { margin-left: auto; }
 details.arch { margin: -.2rem 0 .7rem; }
 details summary { cursor: pointer; }
 .add-prog, .add-dex { gap: .4rem; margin-top: .5rem; }
-.add-prog input, .add-prog select, .add-dex input { flex: 1 1 9rem; width: auto !important; }
+.add-prog input, .add-prog select, .add-dex input { flex: 1 1 9rem; width: auto; }
 @media (prefers-color-scheme: dark) { .badge.status { background: #3d2422; } }
 @media (max-width: 480px) {
   table.stats td, table.stats th { padding: .3rem .15rem; }
@@ -308,7 +310,7 @@ i.dot.d-note { background: #7a52a8; }
 .spent > li:first-child { border-top: 0; }
 .spent .act { gap: .3rem; padding: .2rem 0; }
 .pick-list li { padding: .15rem 0; }
-.end-form table input.pts { width: 4rem !important; }
+.end-form table input.pts { width: 4rem; }
 .end-form table select { width: 100%; }
 
 /* notes */
@@ -360,7 +362,7 @@ li.trade.mine { outline: 2px solid var(--accent); }
 li.trade dl.fields { margin: .3rem 0; }
 table.mart-list input:disabled, table.tweaks input:disabled { opacity: .35; }
 @media (max-width: 480px) {
-  table.shelf input.pts { width: 3.2rem !important; padding: .3rem; }
+  table.shelf input.pts { width: 3.2rem; padding: .3rem; }
   table.shelf td.row { flex-wrap: wrap; }
   table.shelf th, table.shelf td { padding-left: .25rem; padding-right: .25rem; }
 }
@@ -1202,9 +1204,13 @@ main:has(.breed-dash) { max-width: 2200px; }
 @media (prefers-color-scheme: dark) { .due-note { background: #3a3320; color: var(--ink); } .egg-shell { background: #d9c9a6; } }
 
 /* ================================================================ Calendar (as P-Calendar): month | the day | End the day */
-main:has(.cal-dash) { max-width: 2200px; }
-.cal-dash { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); }
-.cal-dash > .scr { margin: 0; display: flex; flex-direction: column; gap: 10px; }
+/* the wide dashboards (Calendar, Travel, Shopping, Trades): one column on phones, their own columns wider */
+main:has(.cal-dash), main:has(.travel-dash), main:has(.mart-dash), main:has(.trades-dash), main:has(.tr-new) { max-width: 2200px; }
+.cal-dash, .travel-dash, .mart-dash, .trades-dash { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); }
+.cal-dash > .scr, .travel-dash > .scr, .mart-dash > .scr, .trades-dash > .scr { margin: 0; display: flex; flex-direction: column; gap: 10px; }
+.travel-dash > .scr, .mart-dash > .scr, .trades-dash > .scr { min-width: 0; }
+/* a dashboard's highlighted panel */
+.cal-end, .tv-today, .mt-basket { border-color: var(--yellow) !important; }
 @media (min-width: 1000px) { .cal-dash { grid-template-columns: minmax(280px, 330px) minmax(0, 1fr); } .cal-end { grid-column: 1 / -1; } }
 @media (min-width: 1280px) { .cal-dash { grid-template-columns: minmax(290px, 340px) minmax(0, 1fr) minmax(260px, 310px); min-height: calc(100dvh - 100px); } .cal-end { grid-column: auto; } }
 .cal-nav { display: flex; align-items: center; gap: 6px; }
@@ -1239,7 +1245,6 @@ i.dot.d-event { background: #c8102e; } i.dot.d-activity { background: #3a9be0; }
 .cal-day .trainer-day button { min-height: 34px; }
 .cal-day > h3 { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 4px 0 0; }
 .day-foot { display: flex; gap: 16px; align-items: center; font-size: 13px; border-top: 1px solid var(--line); padding-top: 10px; flex-wrap: wrap; }
-.cal-end { border-color: #f3c623 !important; }
 .end-list { margin: 0; padding-left: 18px; line-height: 1.6; }
 .egg-note { background: #fff6d6; border: 1px solid #c9a227; border-radius: 10px; padding: 8px 10px; color: #1a1d22; }
 .big-end { min-height: 52px; font-size: 15px; width: 100%; }
@@ -1264,12 +1269,8 @@ a.key:hover { filter: brightness(.97); }
 .seg.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 
 /* ================================================================ Travel (as P-Travel): journey | weather | travel today */
-main:has(.travel-dash) { max-width: 2200px; }
-.travel-dash { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); }
-.travel-dash > .scr { margin: 0; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 @media (min-width: 1000px) { .travel-dash { grid-template-columns: minmax(0, 1fr) minmax(320px, 380px); } .tv-today { grid-column: 1 / -1; } }
 @media (min-width: 1280px) { .travel-dash { grid-template-columns: minmax(0, 1fr) minmax(320px, 380px) minmax(300px, 340px); min-height: calc(100dvh - 150px); } .tv-today { grid-column: auto; } }
-.tv-today { border-color: #f3c623 !important; }
 .tv-title { margin: 2px 0 0; font-size: 24px; }
 .flower-lcd { justify-content: center; border-width: 3px; border-radius: 14px; padding: 8px 0; }
 .flower-lcd svg { max-width: 100%; height: auto; }
@@ -1475,10 +1476,7 @@ a.st-card:hover, a.st-cd:hover { border-color: var(--bezel); }
 .breed-dash { align-items: start; }
 
 /* ================================================================ Shopping (as P-Mart and P-Trades) */
-main:has(.mart-dash), main:has(.trades-dash), main:has(.tr-new) { max-width: 2200px; }
 .shop-bar .chip.on { background: #fff; color: #a30d25; font-weight: 700; }
-.mart-dash, .trades-dash { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); }
-.mart-dash > .scr, .trades-dash > .scr { margin: 0; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 @media (min-width: 900px) { .mart-dash { grid-template-columns: 230px minmax(0, 1fr); } .mt-basket { grid-column: 1 / -1; } .trades-dash { grid-template-columns: minmax(260px, 320px) minmax(0, 1fr); min-height: calc(100dvh - 210px); } }
 @media (min-width: 1280px) { .mart-dash { grid-template-columns: 230px minmax(0, 1fr) 320px; min-height: calc(100dvh - 210px); } .mt-basket { grid-column: auto; } }
 .mt-town { display: flex; flex-direction: column; align-items: flex-start; text-align: left; border: 1px solid var(--slot); border-bottom-width: 1px; border-radius: 10px; background: var(--card); padding: 7px 10px; min-height: 44px; }
@@ -1494,7 +1492,6 @@ main:has(.mart-dash), main:has(.trades-dash), main:has(.tr-new) { max-width: 220
 .mt-left.pos { color: #1f6b35; font-weight: 600; } .mt-left.neg { color: #a30d25; font-weight: 600; }
 .mt-empty { flex: 1; display: flex; flex-direction: column; gap: 10px; align-items: flex-start; justify-content: center; }
 .mt-week select { width: auto; }
-.mt-basket { border-color: #f3c623 !important; }
 .mt-basket label.stack { display: flex; flex-direction: column; gap: 4px; }
 .mt-line { display: flex; align-items: center; gap: 8px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 6px 8px; }
 .mt-line .q { width: 22px; text-align: center; }

@@ -13,7 +13,7 @@
 // stays on the GM's screen until they save it, which shares it with everyone in the Open tab. Any
 // member can then track it; a ball can only be thrown by a trainer the person can edit (their own,
 // or any for the owner), because the catch adds a Pokemon to that trainer.
-import { esc, modal, toast, confirmBox } from '../ui.js';
+import { esc, modal, toast, confirmBox, attempt, holdWhileTyping } from '../ui.js';
 import { newId } from '../backend.js';
 import { roll } from '../dice.js';
 import { load as loadRules, settingOf } from '../rules.js';
@@ -50,7 +50,6 @@ export function mount(root, ctx, param = '') {
     lootTable: 'InterestingItem', lootTimes: 1,
     sel: head === 'open' ? rest[0] || '' : '',   // the open encounter shown
   };
-  let pending = false;
 
   // ---------------------------------------------------------------- campaign data
   const S = () => E.settingsOf(camp);
@@ -267,11 +266,10 @@ export function mount(root, ctx, param = '') {
     }
   }
 
+  const held = holdWhileTyping(root, () => draw());
   // ---------------------------------------------------------------- drawing
   function draw(force = false) {
-    const el = document.activeElement;
-    if (!force && el && root.contains(el) && el.matches('input, textarea, select')) { pending = true; return; }
-    pending = false;
+    if (!force && held()) return;
     const nOpen = encounters().filter(e => e.status === 'open').length;
     root.innerHTML = `<div class="st-bar wild-bar"><span class="chips" role="tablist">${TABS.map(([k, l]) => `<button class="chip tab ${state.tab === k ? 'on' : ''}" data-tab="${k}" role="tab" aria-selected="${state.tab === k}">${l}${k === 'open' ? ` · ${nOpen}` : ''}</button>`).join('')}</span>
       <span class="spacer"></span><button class="key settings">${camp.isOwner ? 'Settings' : 'Table settings'}</button></div>
@@ -548,7 +546,7 @@ export function mount(root, ctx, param = '') {
   }
 
   // ---------------------------------------------------------------- events
-  const run = fn => Promise.resolve().then(fn).catch(err => { console.error(err); toast(err.message || String(err), { error: true }); draw(true); });
+  const run = fn => attempt(fn, () => draw(true));
 
   root.addEventListener('click', e => {
     const b = e.target.closest('button');
@@ -647,7 +645,6 @@ export function mount(root, ctx, param = '') {
     });
   });
 
-  root.addEventListener('focusout', () => setTimeout(() => { if (pending) draw(); }, 0));
 
   draw(true);
   loadData();

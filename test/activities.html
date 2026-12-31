@@ -5,12 +5,8 @@
 <p>Records days against a fake campaign, and checks what is written to the Pokemon sheets and the ledger.</p>
 <ol id="out"></ol><p id="sum"></p>
 <script type="module">
+import { t, eq, done } from './report.js';
 import * as A from '../js/activities.js';
-const out = document.getElementById('out');
-let pass = 0, fail = 0;
-const t = async (name, fn) => { try { await fn(); pass++; out.insertAdjacentHTML('beforeend', `<li class="ok">${name}</li>`); }
-  catch (e) { fail++; out.insertAdjacentHTML('beforeend', `<li class="bad">${name}: ${e.message}</li>`); } };
-const eq = (a, b, m = '') => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${m} expected ${JSON.stringify(b)}, got ${JSON.stringify(a)}`); };
 
 const trainer = { id: 't1', owner: 'me@x', name: 'Ash', level: 3 };
 function fakeCamp(pokemon = [], activities = []) {
@@ -102,5 +98,5 @@ await t('a Travel Day: 0.5 EXP for the first TL team Pokemon, in team order', ()
   eq(A.travelGains(camp, { ...trainer, fatigue: 2 }, '2026-12-31').map(g => g.pid), ['b'], 'Fatigue lowers the TL');
 });
 
-document.getElementById('sum').textContent = `${pass} passed, ${fail} failed`;
+await done();
 </script></body></html>

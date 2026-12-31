@@ -19,22 +19,13 @@ import sys
 from datetime import date
 from pathlib import Path
 
+from mdtable import cells, plain, table_at  # noqa: F401
+
 ROOT = Path(__file__).resolve().parents[2]
 SETTING = ROOT / 'Setting'
 OUT = ROOT / 'App-Import' / 'tasmere-story.json'
 
 problems = []
-
-
-def plain(s):
-    """Strips Markdown bold, italics and code marks, and trims."""
-    s = re.sub(r'\*\*(.+?)\*\*', r'\1', s)
-    s = re.sub(r'(?<!\*)\*(?!\s)(.+?)\*', r'\1', s)
-    return s.replace('`', '').strip()
-
-
-def cells(line):
-    return [c.strip() for c in line.strip().strip('|').split('|')]
 
 
 def bullets(block):
@@ -135,15 +126,9 @@ def gym_leaders():
 
 
 def table_rows(lines, start):
-    i = start
-    while i < len(lines) and not lines[i].startswith('|'):
-        i += 1
-    header = cells(lines[i])
-    rows, i = [], i + 2
-    while i < len(lines) and lines[i].startswith('|'):
-        rows.append(dict(zip(header, cells(lines[i]))))
-        i += 1
-    return rows
+    """The first table at or after line index start, as one dict per row."""
+    header, rows = table_at(lines, start)
+    return [dict(zip(header, r)) for r in rows]
 
 
 def villains():

@@ -20,6 +20,7 @@
 // ("a Pokemon lives here"). Every filled slot starts hidden.
 import { load as loadRules } from './rules.js';
 import { newId } from './backend.js';
+import { toast } from './ui.js';
 
 export const COLUMNS = [['common', 'Common'], ['uncommon', 'Uncommon'], ['rare', 'Rare']];
 export const emptyLists = () => ({ common: Array(6).fill(null), uncommon: Array(6).fill(null), rare: Array(6).fill(null) });
@@ -144,6 +145,32 @@ const LIST_COLLS = ['biomes', 'locations', 'gm_locations'];
  * the owner's gm_history. Owner only; runs when the owner opens the campaign and after changes to
  * places and biomes. Returns how many lists moved.
  */
+/**
+ * Wild Pokemon lists are the GM's: moves any still on players' records into gm_lists, on the
+ * owner's device, once the World screen (or anything else) has loaded the places, biomes and lists,
+ * and again after a change to them (an undo or a copied setup can put a full list back on a shared
+ * record). Returns an off function.
+ */
+export function startSecuring(camp) {
+  if (!camp.isOwner) return () => {};
+  const LISTS = ['history', 'gm_history', 'gm_lists', 'biomes', 'locations', 'gm_locations'];
+  let on = true, busy = false, again = false, t;
+  const secure = async () => {
+    if (!on || !LISTS.every(c => camp.isLoaded(c))) return;
+    if (busy) { again = true; return; }
+    busy = true;
+    try {
+      const n = await secureLists(camp);
+      if (n && on) toast(`${n} wild Pokemon list${n > 1 ? 's are' : ' is'} now hidden from players. Reveal Pokemon one by one on the Region screen.`);
+    } catch (e) { console.error('lists', e); }
+    busy = false;
+    if (again) { again = false; secure(); }
+  };
+  secure();
+  const off = camp.onChange(coll => { if (LISTS.includes(coll)) { clearTimeout(t); t = setTimeout(secure, 400); } });
+  return () => { on = false; clearTimeout(t); off(); };
+}
+
 export async function secureLists(camp) {
   if (!camp.isOwner) return 0;
   // old history entries with full lists: players can read `history`, so they go to gm_history

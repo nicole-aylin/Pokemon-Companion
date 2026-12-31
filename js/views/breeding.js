@@ -6,7 +6,7 @@
 // A trainer's Eggs show on their Team sheet too. Only the trainer's player and the campaign owner
 // can breed, hatch, buy or sell for a trainer (firestore.rules: eggs and breeding carry an owner,
 // like the sheets). Money goes through the ledger, so the Bag's history shows every purchase and sale.
-import { esc, modal, confirmBox, toast } from '../ui.js';
+import { esc, modal, confirmBox, toast, reportError, holdWhileTyping } from '../ui.js';
 import { newId } from '../backend.js';
 import { roll, formatResult } from '../dice.js';
 import { load as loadRules, settingOf } from '../rules.js';
@@ -47,10 +47,10 @@ export function mount(root, ctx, param = '', { embed = false } = {}) {
     draw();
   }).catch(() => { noRules = true; draw(); });
 
+  const held = holdWhileTyping(root, () => draw(), { fields: 'input:not([type=checkbox]):not([type=radio]), textarea', catchUp: false });
   // ---------------------------------------------------------------- drawing
   function draw() {
-    const a = document.activeElement;
-    if (a && root.contains(a) && a.matches('input:not([type=checkbox]):not([type=radio]), textarea')) return;
+    if (held()) return;
     const t = pick();
     if (!t) { root.innerHTML = '<section class="card"><h1>Breeding and eggs</h1><p>No trainers yet. Add one on the <a href="#team">Team screen</a>.</p></section>'; return; }
     const edit = canEdit(t);
@@ -503,7 +503,7 @@ export function mount(root, ctx, param = '', { embed = false } = {}) {
       else if (b.matches('.get-egg')) eggDialog(t, 'bought');
       else if (b.matches('.found-egg')) eggDialog(t, 'found');
       else if (b.matches('.sell-pk')) sellPokemonDialog(t);
-    } catch (err) { console.error(err); toast(err.message || String(err), { error: true }); }
+    } catch (err) { reportError(err); }
   });
 
   draw();

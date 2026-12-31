@@ -3,12 +3,8 @@
 <style>body{font:14px system-ui;padding:1rem} .ok{color:#2f7a3d} .bad{color:#a3302a;font-weight:700}</style></head>
 <body><h1>Story tests</h1><p>Threads, NPC attitudes and faction countdowns (Rules/09).</p><ol id="out"></ol><p id="sum"></p>
 <script type="module">
+import { t, eq, done } from './report.js';
 import * as S from '../js/story.js';
-const out = document.getElementById('out');
-let pass = 0, fail = 0;
-const t = async (name, fn) => { try { await fn(); pass++; out.insertAdjacentHTML('beforeend', `<li class="ok">${name}</li>`); }
-  catch (e) { fail++; out.insertAdjacentHTML('beforeend', `<li class="bad">${name}: ${e.message}</li>`); } };
-const eq = (a, b, m = '') => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${m} expected ${JSON.stringify(b)}, got ${JSON.stringify(a)}`); };
 /** A random source that rolls these faces on a die of this many sides. */
 const faces = (sides, ...fs) => () => (fs.shift() - 1) / sides + 0.001;
 
@@ -158,5 +154,5 @@ await t('the villain queue: players queue, the owner rolls each villain countdow
   eq(camp.get('meta', S.QUEUE).requests, []);
 });
 
-document.getElementById('sum').textContent = `${pass} passed, ${fail} failed`;
+await done();
 </script></body></html>

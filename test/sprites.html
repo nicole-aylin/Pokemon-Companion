@@ -5,15 +5,11 @@
 <p>Runs in this-browser-only mode (<code>?local</code>), so nothing is fetched from the sprite bucket.</p>
 <ol id="out"></ol><p id="sum"></p><div id="scratch"></div>
 <script type="module">
+import { t, eq, done } from './report.js';
 // The sprite source is fixed when backend.js loads, so make sure it loads in local mode.
 if (!new URLSearchParams(location.search).has('local')) location.replace(`${location.pathname}?local`);
 const S = await import('../js/sprites.js');
 const { spritesFromBucket } = await import('../js/backend.js');
-const out = document.getElementById('out');
-let pass = 0, fail = 0;
-const t = async (name, fn) => { try { await fn(); pass++; out.insertAdjacentHTML('beforeend', `<li class="ok">${name}</li>`); }
-  catch (e) { fail++; out.insertAdjacentHTML('beforeend', `<li class="bad">${name}: ${e.message}</li>`); } };
-const eq = (a, b, m = '') => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${m} expected ${JSON.stringify(b)}, got ${JSON.stringify(a)}`); };
 /** The avatar's HTML as an element. */
 const el = html => { const d = document.getElementById('scratch'); d.innerHTML = html; return d.firstElementChild; };
 
@@ -126,5 +122,5 @@ await t('lazy loading: only sprites near the screen are fetched, later ones as t
   } finally { stop(); box.remove(); scrollTo(0, 0); }
 });
 
-document.getElementById('sum').textContent = `${pass} passed, ${fail} failed`;
+await done();
 </script></body></html>

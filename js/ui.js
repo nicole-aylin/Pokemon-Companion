@@ -59,6 +59,28 @@ export function when(ms) {
   return sameDay ? time : `${d.toLocaleDateString([], { day: 'numeric', month: 'short' })}, ${time}`;
 }
 
+/**
+ * A redraw guard for a screen: held() is true while the person is typing in one of root's
+ * `fields` (a redraw would lose what they typed), and the screen redraws once they leave the
+ * field, so a change that arrived meanwhile isn't lost. `when(el)` can narrow which fields count.
+ * A screen with half-filled forms (a redraw would empty them) passes catchUp: false, and redraws
+ * at its next change instead.
+ */
+export function holdWhileTyping(root, redraw, { fields = 'input, textarea, select', when = () => true, catchUp = true } = {}) {
+  let pending = false;
+  const typing = () => { const a = document.activeElement; return !!a && root.contains(a) && a.matches(fields) && when(a); };
+  if (catchUp) root.addEventListener('focusout', () => setTimeout(() => { if (pending && !typing()) { pending = false; redraw(); } }, 0));
+  return () => { pending = typing(); return pending; };
+}
+
+/** Logs an error and tells the person (a failed save says so instead of only reaching the console). */
+export function reportError(err) {
+  console.error(err);
+  toast(err?.message || String(err), { error: true });
+}
+/** Runs fn (sync or async), reporting any error; `after` runs after a failure (to redraw, say). */
+export const attempt = (fn, after) => Promise.resolve().then(fn).catch(err => { reportError(err); after?.(); });
+
 export function toast(message, { error = false } = {}) {
   document.querySelectorAll('.toast').forEach(t => t.remove());
   const el = document.createElement('div');

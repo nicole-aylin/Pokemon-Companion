@@ -8,6 +8,7 @@ import { Campaign, SETUP_COLLECTIONS } from '../store.js';
 import { fromImport, saveImport, copySetup } from '../region.js';
 import { checkRulesFile, saveRulesFile } from '../rules.js';
 import { defaultList, loadItems, DEFAULT_PICKS } from '../marts.js';
+import { longDate } from '../days.js';
 
 const STEPS = ['Basics', 'Setting', 'Calendar', 'Sync', 'Players', 'Region', 'Marts', 'Review'];
 const SETTINGS = {
@@ -147,10 +148,7 @@ export function mount(root, ctx, param = '') {
   const hasRules = () => !!s.rulesData || (s.regionMode === 'copy' && !!ctx.campaigns.find(c => c.id === s.copyFrom)?.rulesBuilt);
   const ownCampaigns = () => ctx.campaigns.filter(c => c.ownerEmail === ctx.backend.me.email);
   const emailList = () => [...new Set(s.emails.split(/[\s,;]+/).map(e => e.trim().toLowerCase()).filter(e => e.includes('@')))];
-  const startDay = () => {
-    const d = new Date(s.calendar.start + 'T12:00:00');
-    return isNaN(d) ? 'No start date' : d.toLocaleDateString('en-AU', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
-  };
+  const startDay = () => longDate(s.calendar.start) || 'No start date';
   const summary = r => r ? `${r.counts.regions} regions, ${r.counts.biomes} biomes, ${r.counts.places} places (${r.counts.hidden} hidden from players)` : '';
   function regionSummary() {
     if (s.regionMode === 'blank') return 'Start blank';

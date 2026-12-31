@@ -8,7 +8,7 @@
 // shared roll log, so the ones they don't keep stay there. The owner's rolls stay out of it unless
 // they untick "secret", so GM prep doesn't show. The tables are the campaign's (people.js); only
 // the owner changes them.
-import { esc, opt, modal, toast, confirmBox } from '../ui.js';
+import { esc, opt, modal, toast, confirmBox, attempt, holdWhileTyping } from '../ui.js';
 import { newId } from '../backend.js';
 import { roll } from '../dice.js';
 import { load as loadRules, settingOf } from '../rules.js';
@@ -16,6 +16,7 @@ import * as C from '../characters.js';
 import * as E from '../encounters.js';
 import * as P from '../people.js';
 import * as S from '../story.js';
+import { visibleList } from '../store.js';
 
 
 export function mount(root, ctx, param = '') {
@@ -25,13 +26,13 @@ export function mount(root, ctx, param = '') {
   const setting = settingOf(camp);
   const R = { dex: new Map(), loaded: false, noRules: false };
   const state = { draft: null, secret: owner, place: '', hidden: false };
-  const run = fn => Promise.resolve().then(fn).catch(err => { console.error(err); toast(err.message || String(err), { error: true }); });
+  const run = attempt;
 
   const tables = () => P.tablesOf(camp).npc;
   const trainers = () => camp.all('trainers').sort((a, b) => String(a.name).localeCompare(String(b.name)));
   const teamOf = tid => camp.all('pokemon').filter(p => p.trainerId === tid && p.place !== 'box');
   const partyAvg = () => E.partyAverage(trainers().flatMap(t => teamOf(t.id)));
-  const places = () => [...camp.all('locations'), ...(owner ? camp.all('gm_locations').map(p => ({ ...p, _hidden: true })) : [])]
+  const places = () => visibleList(camp, 'locations')
     .filter(p => ['city', 'town', 'poi', 'route', 'daycare', 'hideout'].includes(p.kind)).sort((a, b) => String(a.name).localeCompare(String(b.name)));
 
   async function loadData() {
@@ -155,9 +156,9 @@ export function mount(root, ctx, param = '') {
         <div class="npc-actions"><button type="button" class="key discard">Discard</button><button type="button" class="key roll">Roll again</button><button class="primary">Add to the NPC list</button></div></form>`;
   }
 
+  const held = holdWhileTyping(root, () => draw(), { fields: 'select, input', when: a => !!a.closest('.keep-form'), catchUp: false });
   function draw() {
-    const a = document.activeElement;
-    if (a && root.contains(a) && a.matches('select, input') && a.closest('.keep-form')) return;
+    if (held()) return;
     const html = `<div class="st-head"><span class="lbl grow">Random NPC</span>${owner ? '<button class="key small-key npc-tables">Tables…</button>' : ''}
         ${owner ? `<label class="check small"><input type="checkbox" class="secret" ${state.secret ? 'checked' : ''}> Secret roll</label>` : ''}</div>
       ${R.loaded && R.noRules ? '<p class="egg-note small">No rules data in this campaign yet, so trainers get no team. The campaign owner loads it on the Rules screen.</p>' : ''}

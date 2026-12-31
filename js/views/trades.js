@@ -5,7 +5,7 @@
 //
 // Both sides confirm: offering is the first side's confirm, accepting the second's. Nothing moves
 // until the trade is accepted. With an NPC, the player's confirm is the whole trade.
-import { esc, modal, toast, confirmBox, when } from '../ui.js';
+import { esc, modal, toast, confirmBox, when, holdWhileTyping } from '../ui.js';
 import * as C from '../characters.js';
 import * as D from '../days.js';
 import * as T from '../trades.js';
@@ -187,12 +187,10 @@ export function mount(root, ctx, param = '') {
   }
 
   // ---------------------------------------------------------------- drawing and events
-  let pending = false;
+  const held = holdWhileTyping(root, () => draw());
   function draw() {
     if (mode === 'new') { root.innerHTML = newPage(); return; }
-    const el = document.activeElement;
-    if (el && root.contains(el) && el.matches('input, select, textarea')) { pending = true; return; }
-    pending = false;
+    if (held()) return;
     root.innerHTML = listPage();
   }
 
@@ -253,7 +251,6 @@ export function mount(root, ctx, param = '') {
     if (el.matches('.it-f') && el.dataset.k === 'item' && el.tagName === 'INPUT') { el.value = matchItem(el.value); el.dispatchEvent(new Event('input', { bubbles: true })); }
     if (el.matches('.np-f') && el.dataset.k === 'species') { el.value = matchSpecies(el.value); el.dispatchEvent(new Event('input', { bubbles: true })); }
   });
-  root.addEventListener('focusout', () => setTimeout(() => { if (pending) draw(); }, 0));
 
   root.addEventListener('submit', async e => {
     if (!e.target.matches('.trade-form')) return;

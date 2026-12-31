@@ -181,6 +181,23 @@ const busy = new Map();   // trade id → the settling in progress, so a second 
 /** What settleMine reads and writes: load these first. */
 export const SETTLE_COLLECTIONS = ['trades', 'trainers', 'pokemon', 'rules', 'rolls', 'meta'];
 
+/**
+ * Finishes this person's part of any accepted trade (moving their Pokemon), whichever screen is
+ * open: now, and whenever the trades change. What settling reads loads first, and only when
+ * there's an accepted trade, which is rare. Returns an off function.
+ */
+export function startSettling(camp) {
+  let on = true;
+  const settle = async () => {
+    if (!on || !camp.all('trades').some(t => t.status === 'accepted')) return;
+    await camp.need(SETTLE_COLLECTIONS);
+    if (on) settleMine(camp).catch(e => console.error('trade', e));
+  };
+  settle();
+  const off = camp.onChange(coll => { if (coll === 'trades') settle(); });
+  return () => { on = false; off(); };
+}
+
 export async function settleMine(camp, { only = null, dex = null } = {}) {
   const open = camp.all('trades').filter(t => t.status === 'accepted' && (!only || t.id === only));
   for (const t0 of open) {

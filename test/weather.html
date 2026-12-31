@@ -4,13 +4,9 @@
 <body><h1>Weather tests</h1><p>Where the party is, the climate there, and rolling the day's weather, against a fake campaign.</p>
 <ol id="out"></ol><p id="sum"></p>
 <script type="module">
+import { t, eq, done } from './report.js';
 import * as W from '../js/weather.js';
 import * as T from '../js/travel.js';
-const out = document.getElementById('out');
-let pass = 0, fail = 0;
-const t = async (name, fn) => { try { await fn(); pass++; out.insertAdjacentHTML('beforeend', `<li class="ok">${name}</li>`); }
-  catch (e) { fail++; out.insertAdjacentHTML('beforeend', `<li class="bad">${name}: ${e.message}</li>`); } };
-const eq = (a, b, m = '') => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${m} expected ${JSON.stringify(b)}, got ${JSON.stringify(a)}`); };
 /** Runs fn with Math.random rolling these d6 faces. */
 async function withD6(faces, fn) {
   const real = Math.random;
@@ -156,5 +152,5 @@ await t('saving and clearing a day\'s weather', async () => {
   eq(W.weatherOn(camp, '2026-01-01'), null);
 });
 
-document.getElementById('sum').textContent = `${pass} passed, ${fail} failed`;
+await done();
 </script></body></html>

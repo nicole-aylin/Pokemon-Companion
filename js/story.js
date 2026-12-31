@@ -19,30 +19,15 @@
 //     success), links [{ on, target, effect }], rolledThrough (the last in-game day whose
 //     rolls are done), rolls, successes, log [...] }
 import { roll } from './dice.js';
+import { visibleList as listOf, locate as find, untag } from './store.js';
 import { addDays, daysBetween, weekday } from './days.js';
 
 const clone = v => JSON.parse(JSON.stringify(v));
 
 // ------------------------------------------------------------------ shared helpers
-export const BASES = { threads: 'gm_threads', npcs: 'gm_npcs', countdowns: 'gm_countdowns', rumors: 'gm_rumors' };
-
-/** Every record of a kind this person can see, each with _coll and _hidden. */
-export function listOf(camp, base) {
-  const out = camp.all(base).map(d => ({ ...d, _coll: base, _hidden: false }));
-  if (camp.isOwner) out.push(...camp.all(BASES[base]).map(d => ({ ...d, _coll: BASES[base], _hidden: true })));
-  return out;
-}
-/** A record and the collection it's in, or null. */
-export function find(camp, base, id) {
-  if (!id) return null;
-  for (const coll of [base, BASES[base]]) {
-    const doc = camp.get(coll, id);
-    if (doc) return { doc, coll, hidden: coll !== base };
-  }
-  return null;
-}
-const strip = d => { const { _coll, _hidden, ...rest } = d; return rest; };
-export const saveable = strip;
+// the shared/hidden pairing lives in store.js, for every collection that has one
+export { GM_TWIN as BASES, visibleList as listOf, locate as find, untag as saveable } from './store.js';
+const strip = untag;
 
 export function logEntry(camp, extra) {
   return { at: Date.now(), gameDate: camp.today(), by: camp.me.email, ...extra };

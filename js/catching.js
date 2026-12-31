@@ -2,7 +2,7 @@
 // Trainer Action: the thrower's ball die + Trainer Level against the species' Catch Die + Rank +
 // modifiers. A catch adds the Pokemon to the thrower's team (or box) and marks it caught in the
 // encounter. Only a ball in the thrower's bag can be thrown, and each throw takes one out of it.
-import { esc, modal, toast } from './ui.js';
+import { esc, modal, toast, reportError } from './ui.js';
 import { newId } from './backend.js';
 import { roll, formatResult } from './dice.js';
 import * as C from './characters.js';
@@ -122,7 +122,7 @@ export function throwDialog(camp, eid, wid, { items, trainers, tid = '', rounds 
       m.el.querySelector('.throw-result').innerHTML = msg;
       await onDone({ caught, line, trainer: p.t, ball: p.b.name });
     } catch (err) {
-      console.error(err); toast(err.message || String(err), { error: true });
+      reportError(err);
     } finally { showOdds(); }
   };
 }

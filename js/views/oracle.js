@@ -5,7 +5,7 @@
 // An event never names a hidden thing in the shared roll log: the owner sees what was picked, and
 // the log says only "a hidden thread". The villain team's move (event 18) rolls the villain
 // faction's countdowns on the owner's device; a player's request waits for it (story.js).
-import { esc, when, toast } from '../ui.js';
+import { esc, when, toast, reportError, attempt } from '../ui.js';
 import { newId } from '../backend.js';
 import { privateColl } from '../store.js';
 import { shortDate } from '../days.js';
@@ -225,7 +225,7 @@ export function mount(root, ctx) {
   root.addEventListener('click', e => {
     const b = e.target.closest('button');
     if (!b) return;
-    const run = fn => fn().catch(err => { console.error(err); toast(err.message || String(err), { error: true }); });
+    const run = attempt;
     if (b.classList.contains('like')) {
       state.like = b.dataset.k;
       root.querySelectorAll('.like').forEach(x => { x.classList.toggle('on-like', x === b); x.setAttribute('aria-checked', x === b); });
@@ -234,7 +234,7 @@ export function mount(root, ctx) {
     else if (b.classList.contains('ev-apply')) run(applyEvent);
     else if (b.classList.contains('save-note')) run(saveNote);
   });
-  $('.ask-form').addEventListener('submit', e => { e.preventDefault(); ask().catch(err => { console.error(err); toast(err.message || String(err), { error: true }); }); });
+  $('.ask-form').addEventListener('submit', e => { e.preventDefault(); ask().catch(err => { reportError(err); }); });
 
   renderLog();
   showInsp();

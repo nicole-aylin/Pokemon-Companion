@@ -2,8 +2,10 @@
 // app opens with no internet connection. The campaign data itself is kept offline by Firestore's
 // own cache (backend.js), or lives in this browser in this-browser-only mode.
 //
-// - The app's files (same site): from the network when it answers, so updates show at once, and
-//   from the copy when it doesn't. Each stamped file (js/x.js?v=…) replaces its older copies.
+// - The app's stamped files (js/x.js?v=…): the copy first. The fingerprint changes with the file,
+//   so a copy is never stale; a new fingerprint is fetched once and replaces the older copies.
+// - The app's other files (the page, unstamped files): from the network when it answers, so
+//   updates show at once, and from the copy when it doesn't.
 // - The Firebase scripts (www.gstatic.com/firebasejs/<version>/): their address names the
 //   version, so the copy is used first.
 // - The two web fonts (fonts.googleapis.com and fonts.gstatic.com): copy first, so they work
@@ -29,26 +31,19 @@ self.addEventListener('fetch', e => {
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
   if (req.mode === 'navigate' && (url.origin !== location.origin || !APP_PAGES.includes(url.pathname))) return;
-  if (url.origin === location.origin) e.respondWith(networkFirst(req, url));
+  if (url.origin === location.origin) e.respondWith(url.searchParams.has('v') ? cacheFirst(req, url) : networkFirst(req));
   else if (url.hostname === 'www.gstatic.com' && url.pathname.startsWith('/firebasejs/')) e.respondWith(cacheFirst(req));
   else if (url.hostname === 'unpkg.com' && url.pathname.startsWith('/leaflet@')) e.respondWith(cacheFirst(req));
   else if (url.hostname === 'fonts.googleapis.com' || url.hostname === 'fonts.gstatic.com') e.respondWith(cacheFirst(req));
 });
 
-async function networkFirst(req, url) {
+async function networkFirst(req) {
   const cache = await caches.open(CACHE);
   const nav = req.mode === 'navigate';
   try {
     const res = await fetch(req);
     if (res.ok && res.type === 'basic') {
       await cache.put(nav ? SHELL : req, res.clone());
-      if (!nav && url.searchParams.has('v')) {
-        // drop older stamped copies of the same file
-        for (const k of await cache.keys()) {
-          const ku = new URL(k.url);
-          if (ku.pathname === url.pathname && ku.search !== url.search) await cache.delete(k);
-        }
-      }
     }
     return res;
   } catch (err) {
@@ -58,11 +53,18 @@ async function networkFirst(req, url) {
   }
 }
 
-async function cacheFirst(req) {
+async function cacheFirst(req, stamped = null) {
   const cache = await caches.open(CACHE);
   const hit = await cache.match(req);
   if (hit) return hit;
   const res = await fetch(req);
-  if (res.ok) await cache.put(req, res.clone());
+  if (res.ok) {
+    await cache.put(req, res.clone());
+    // a new fingerprint of an app file: drop the older copies of it (once, on its first fetch)
+    if (stamped) for (const k of await cache.keys()) {
+      const ku = new URL(k.url);
+      if (ku.pathname === stamped.pathname && ku.search !== stamped.search) await cache.delete(k);
+    }
+  }
   return res;
 }

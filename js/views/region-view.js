@@ -6,7 +6,7 @@
 //
 // Wild Pokemon lists are the GM's (region.js): only the owner sees them in full and changes them.
 // Players see the Pokemon the GM has made visible, and "?" for the rest.
-import { esc, opt, md, modal, confirmBox, toast } from '../ui.js';
+import { esc, opt, md, modal, confirmBox, toast, reportError } from '../ui.js';
 import { newId, uploadsOn, uploadFile, deleteFile, firebaseEnabled } from '../backend.js';
 import * as X from '../chat-extras.js';
 import {
@@ -20,6 +20,7 @@ import * as W from '../weather.js';
 import { notesFor } from './notes.js';
 import { settingOf } from '../rules.js';
 import { asDataUrl } from '../sprites.js';
+import { visibleList } from '../store.js';
 
 export function mount(root, ctx, param = '') {
   const camp = ctx.campaign;
@@ -42,9 +43,7 @@ export function mount(root, ctx, param = '') {
   const isHidden = id => !camp.data.get('locations').has(id) && camp.data.get('gm_locations')?.has(id);
   const collOf = id => (isHidden(id) ? 'gm_locations' : 'locations');
   const places = () => {
-    const list = camp.all('locations').map(p => ({ ...p, _hidden: false }));
-    if (owner && state.showHidden) list.push(...camp.all('gm_locations').map(p => ({ ...p, _hidden: true })));
-    return list;
+    return visibleList(camp, 'locations').filter(p => !p._hidden || state.showHidden);
   };
   const regionName = id => camp.get('regions', id)?.name || '';
   const biomeName = id => camp.get('biomes', id)?.name || '';
@@ -437,7 +436,7 @@ export function mount(root, ctx, param = '') {
   function hereHtml(p) {
     const hidden = isHidden(p.id);
     const notes = notesFor(camp, 'place', p.id);
-    const people = [...camp.all('npcs'), ...(owner ? camp.all('gm_npcs') : [])].filter(n => n.place === p.id && n.kind !== 'faction');
+    const people = visibleList(camp, 'npcs').filter(n => n.place === p.id && n.kind !== 'faction');
     const sw = swarms().find(x => x.routeId === p.id && x.active);
     const wildHere = p.kind === 'route' || p.kind === 'poi';
     const waiting = camp.all('trades').filter(x => x.status === 'offered' && (x.npc ? x.a.owner === camp.me.email : x.b.owner === camp.me.email)).length;
@@ -653,7 +652,7 @@ export function mount(root, ctx, param = '') {
           await camp.put('regions', r, old ? `Edited region ${r.name}` : `Added region ${r.name}`);
           cur().close(); render();
         }
-      } catch (err) { console.error(err); toast(err.message || String(err), { error: true }); }
+      } catch (err) { reportError(err); }
     });
 
     el.addEventListener('focusout', () => setTimeout(redrawIfIdle, 0));
@@ -736,7 +735,7 @@ export function mount(root, ctx, param = '') {
           await camp.del('regions', r.id, `Deleted region ${r.name}`);
           cur().close(); render();
         }
-      } catch (err) { console.error(err); toast(err.message || String(err), { error: true }); }
+      } catch (err) { reportError(err); }
     });
   }
 

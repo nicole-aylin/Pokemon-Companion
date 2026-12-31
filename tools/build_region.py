@@ -21,6 +21,8 @@ import sys
 from datetime import date
 from pathlib import Path
 
+from mdtable import cells, plain, slug, table_at as table_after  # noqa: F401
+
 ROOT = Path(__file__).resolve().parents[2]
 SETTING = ROOT / 'Setting'
 OUT = ROOT / 'App-Import' / 'tasmere-region.json'
@@ -42,37 +44,6 @@ MARTS = {
     'Lakatoi': (True, ['coast', 'tropical']), 'Paradisa': (True, ['coast', 'tropical']), 'Calderhome': (True, ['coast', 'volcanic']),
     'Drumfire': (True, ['coast', 'volcanic']), 'Scaleport': (True, ['coast', 'tropical']),
 }
-
-
-def slug(s):
-    s = re.sub(r'[*_`]', '', s).lower().replace('’', "'")
-    return re.sub(r'[^a-z0-9]+', '-', s).strip('-')
-
-
-def plain(s):
-    """Strips Markdown bold, italics and code marks, and trims."""
-    s = re.sub(r'\*\*(.+?)\*\*', r'\1', s)
-    s = re.sub(r'(?<!\*)\*(?!\s)(.+?)\*', r'\1', s)
-    s = s.replace('`', '')
-    return s.strip()
-
-
-def cells(line):
-    return [c.strip() for c in line.strip().strip('|').split('|')]
-
-
-def table_after(lines, start):
-    """Rows (as cell lists) of the first Markdown table at or after line index start."""
-    i = start
-    while i < len(lines) and not lines[i].startswith('|'):
-        i += 1
-    header = cells(lines[i])
-    rows = []
-    i += 2
-    while i < len(lines) and lines[i].startswith('|'):
-        rows.append(cells(lines[i]))
-        i += 1
-    return header, rows
 
 
 def find_heading(lines, text):

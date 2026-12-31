@@ -3,12 +3,8 @@
 <style>body{font:14px system-ui;padding:1rem} .ok{color:#2f7a3d} .bad{color:#a3302a;font-weight:700}</style></head>
 <body><h1>Day tests</h1><ol id="out"></ol><p id="sum"></p>
 <script type="module">
+import { t, eq, done } from './report.js';
 import * as D from '../js/days.js';
-const out = document.getElementById('out');
-let pass = 0, fail = 0;
-const t = (name, fn) => { try { fn(); pass++; out.insertAdjacentHTML('beforeend', `<li class="ok">${name}</li>`); }
-  catch (e) { fail++; out.insertAdjacentHTML('beforeend', `<li class="bad">${name}: ${e.message}</li>`); } };
-const eq = (a, b, m = '') => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${m} expected ${JSON.stringify(b)}, got ${JSON.stringify(a)}`); };
 
 t('dates: add days across months, years and leap days', () => {
   eq(D.addDays('2026-12-31', 1), '2027-01-01');
@@ -180,5 +176,5 @@ t('day-end message: date, season, swarm on Mondays, Care reminders', () => {
   eq(thu.includes('another: Pip, Mo.'), true);
 });
 
-document.getElementById('sum').textContent = `${pass} passed, ${fail} failed`;
+await done();
 </script></body></html>

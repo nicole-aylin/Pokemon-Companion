@@ -18,6 +18,7 @@ import { newId } from './backend.js';
 import * as E from './encounters.js';
 import * as C from './characters.js';
 import { evolutionOptions } from './days.js';
+import { untag } from './store.js';
 
 // ------------------------------------------------------------------ NPC fields
 export const ROLE_KINDS = [['gym-leader', 'Gym leader'], ['townsperson', 'Townsperson'], ['villain', 'Villain team'], ['rival', 'Rival'],
@@ -459,7 +460,7 @@ export function fromStoryImport(file, { existing, places, gmNote, today, me }) {
   const puts = {}, gm = [];
   const put = (coll, rec) => { (puts[coll] = puts[coll] || []).push(rec); };
   const counts = { factions: 0, npcs: 0, updated: 0, rumors: 0, rumorsSkipped: 0 };
-  const strip = ({ _coll, _hidden, ...rest }) => rest;
+  const strip = untag;
   const merge = (old, fields) => {
     const out = { ...old };
     let changed = false;

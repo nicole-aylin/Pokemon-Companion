@@ -7,7 +7,7 @@
 // Every member can buy and roll a missing week's stock, and see the regional list. Only the owner
 // can change the regional list (firestore.rules: marts is owner-only) and the towns' tweaks, and
 // only the owner sees hidden towns' marts.
-import { esc, md, toast, confirmBox } from '../ui.js';
+import { esc, md, toast, confirmBox, holdWhileTyping } from '../ui.js';
 import { newId } from '../backend.js';
 import * as C from '../characters.js';
 import * as D from '../days.js';
@@ -26,7 +26,6 @@ export function mount(root, ctx, param = '') {
   const me = camp.me.email;
   const state = { view: 'week', town: param || null, week: null, buyer: null, basket: {}, basketFor: '' };
   let items = new Map();
-  let pending = false;
 
   const regional = () => camp.get('marts', 'regional') || { id: 'regional', items: [], picks: M.DEFAULT_PICKS };
   const town = () => (param ? camp.get('locations', param) || (camp.isOwner ? camp.get('gm_locations', param) : null) : null);
@@ -56,10 +55,9 @@ export function mount(root, ctx, param = '') {
     return list[0]?.town || null;
   }
 
+  const held = holdWhileTyping(root, () => draw());
   function draw() {
-    const el = document.activeElement;
-    if (el && root.contains(el) && el.matches('input, textarea, select')) { pending = true; return; }
-    pending = false;
+    if (held()) return;
     const t = selected();
     const open = t && M.partyTown(camp)?.id === t.id;
     const key = `${t?.id || ''}:${thisWeek()}`;
@@ -320,7 +318,6 @@ export function mount(root, ctx, param = '') {
     }
   });
 
-  root.addEventListener('focusout', () => setTimeout(() => { if (pending) draw(); }, 0));
 
   const matchItem = v => { const s = String(v || '').trim().toLowerCase(); return [...items.keys()].find(k => k.toLowerCase() === s) || String(v || '').trim(); };
   root.addEventListener('submit', async e => {

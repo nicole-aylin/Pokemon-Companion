@@ -6,7 +6,7 @@
 //
 // Anyone in the campaign can run one (contests is shared). Every roll goes to the roll log. The
 // ribbon goes on the winner's sheet, so it needs someone who can change that sheet.
-import { esc, md, modal, toast, confirmBox } from '../ui.js';
+import { esc, md, modal, toast, confirmBox, holdWhileTyping } from '../ui.js';
 import { newId } from '../backend.js';
 import { roll, formatResult } from '../dice.js';
 import { load as loadRules } from '../rules.js';
@@ -22,7 +22,6 @@ export function mount(root, ctx, param = '') {
   const me = camp.me.email;
   const R = { moves: new Map() };
   const id = param || '';
-  let pending = false;
   let stage = null;   // the stage shown: 'talent', 'r0'..'r2' or 'results' (null: the first not finished)
 
   const contest = () => (id ? camp.get('contests', id) : null);
@@ -51,11 +50,10 @@ export function mount(root, ctx, param = '') {
   }
   const moveRow = name => R.moves.get(name) || [...R.moves].find(([k]) => k.toLowerCase() === String(name || '').toLowerCase())?.[1] || null;
 
+  const held = holdWhileTyping(root, () => draw());
   // ---------------------------------------------------------------- drawing
   function draw() {
-    const el = document.activeElement;
-    if (el && root.contains(el) && el.matches('input, textarea, select')) { pending = true; return; }
-    pending = false;
+    if (held()) return;
     const c = contest();
     root.innerHTML = id ? (c ? contestPage(c) : '<section class="scr cs-empty"><p>This contest was deleted.</p><a href="#contests">All contests</a></section>') : listPage();
   }
@@ -344,7 +342,6 @@ export function mount(root, ctx, param = '') {
       return change(x => { const r = x.rounds[i]; r.theme = f.theme.value.trim(); r.mode = f.mode.value; if (f.dc) r.dc = Math.max(1, +f.dc.value || 1); if (f.die) r.die = f.die.value.trim(); }, `Contest: round ${i + 1}`);
     }
   });
-  root.addEventListener('focusout', () => setTimeout(() => { if (pending) draw(); }, 0));
 
   draw();
   loadData();

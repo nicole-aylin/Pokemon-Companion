@@ -7,6 +7,7 @@ button saves. Puts this browser's saved app data back when it ends. Close other 
 <ol id="out"></ol><p id="sum"></p>
 <script type="module">
 import { startApp, finish, t, eq, ok, sleep, BASIC, ME } from './harness.js';
+import { REST_HOURS } from '../../js/days.js';
 
 const TODAY = '2026-12-31', NEXT = '2027-01-01';
 // hurt, so a night's rest shows; with rations and Pokemon food in the bag
@@ -101,7 +102,7 @@ await t('End the day: rests everyone, eats the rations, and moves the calendar o
   const rations = held('Rations');
   await app.click('.end-day');
   const f = await app.waitFor(() => app.dialog()?.querySelector('form'));
-  eq(f.hours.value, '8');
+  eq(f.hours.value, String(REST_HOURS), 'a Night is the house-rule hours of rest (Rules/08)');
   await app.submit(f);
   await app.waitFor(() => current() === NEXT, { timeout: 8000 });
   ok(day(TODAY).ended, 'the day is not marked ended');
@@ -109,6 +110,8 @@ await t('End the day: rests everyone, eats the rations, and moves the calendar o
   eq(app.get('pokemon', 'p1').health, 13, 'the Pokemon rested to full');
   ok(held('Rations') === rations - 1, `Rations: ${held('Rations')} (was ${rations})`);
   await app.waitFor('Friday 1 January 2027');
+  eq(app.w.location.hash, `#calendar/${NEXT}`, 'the address shows the new day');
+  app.closeDialogs();   // the "It's Fri 1 Jan" summary of the new day
   app.noErrors();
 });
 

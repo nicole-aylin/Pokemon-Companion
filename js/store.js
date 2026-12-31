@@ -63,6 +63,28 @@ export const OWNER_DELETES = ['regions', 'biomes', 'locations', 'swarms', 'meta'
 // there.
 const UNTRACKED = new Set(['chat', 'rolls', 'reactions', 'seen', 'handouts', 'history', 'gm_history', 'rules', 'ledger', 'stock', 'gm_stock', 'battles', 'contests']);
 // What "Copy setup" copies into a new campaign: the world, not the play
+// Shared collections with an owner-only twin: what players can't see yet sits in the twin, and
+// the owner sees both. Players never load the twins (firestore.rules keeps them out too).
+export const GM_TWIN = { locations: 'gm_locations', stock: 'gm_stock', npcs: 'gm_npcs', notes: 'gm_notes', threads: 'gm_threads', countdowns: 'gm_countdowns', rumors: 'gm_rumors' };
+/** Every record of `base` this person can see, each tagged with _coll and _hidden (from the twin). */
+export function visibleList(camp, base) {
+  const out = camp.all(base).map(d => ({ ...d, _coll: base, _hidden: false }));
+  const twin = GM_TWIN[base];
+  if (twin && camp.isOwner) out.push(...camp.all(twin).map(d => ({ ...d, _coll: twin, _hidden: true })));
+  return out;
+}
+/** A record of `base` by id, shared or (for the owner) hidden: { doc, coll, hidden }, or null. */
+export function locate(camp, base, id) {
+  if (!id) return null;
+  for (const coll of camp.isOwner && GM_TWIN[base] ? [base, GM_TWIN[base]] : [base]) {
+    const doc = camp.get(coll, id);
+    if (doc) return { doc, coll, hidden: coll !== base };
+  }
+  return null;
+}
+/** A record from visibleList without its tags, ready to save. */
+export const untag = ({ _coll, _hidden, ...rest }) => rest;
+
 export const SETUP_COLLECTIONS = ['rules', 'regions', 'biomes', 'locations', 'meta', 'gm_locations', 'gm_notes', 'gm_lists', 'marts'];
 export const privateColl = email => `private_${String(email || '').toLowerCase()}`;
 export const isPrivateColl = coll => coll.startsWith('private_');
@@ -106,7 +128,12 @@ export class Campaign {
     this.watching = new Set();   // collections with a listener
     this.late = new Set();       // onLate() listeners
     this.lateColls = new Set();  // collections read before anything asked for them
+    this.lateBy = new Map();     // late collection -> who read it (reader(), when it says)
+    this.tasks = [];             // off functions of background jobs (addTask), run by close()
+    this.reader = null;          // () => the name of whatever is reading now, or null (app.js sets it)
     this.complete = new Set();   // capped collections whose older documents have all been fetched
+    this.previews = new Map();   // capped collection -> a smaller count read until a screen needs it (preview())
+    this.latestOff = new Map();  // capped collection -> its listener's off function
   }
 
   get me() { return this.backend.me; }
@@ -160,12 +187,14 @@ export class Campaign {
       this.watching.add(c);
       if (latestLimit(c)) {
         // the newest n, plus any older ones already fetched with loadOlder()
-        this.unsubs.push(this.backend.watchLatest(this.id, c, latestLimit(c), map => {
+        const off = this.backend.watchLatest(this.id, c, this.previews.get(c) || latestLimit(c), map => {
           const old = this.data.get(c);
           const floor = Math.min(...[...map.values()].map(v => v?.updated || v?.at || Infinity));
           for (const [id, v] of old) if (!map.has(id) && (v?.updated || v?.at || 0) < floor) map.set(id, v);
           this.arrived(c, map);
-        }));
+        });
+        this.latestOff.set(c, off);
+        this.unsubs.push(off);
         continue;
       }
       this.unsubs.push(this.backend.watch(this.id, c, map => this.arrived(c, map)));
@@ -176,13 +205,27 @@ export class Campaign {
     const first = !this.loaded.has(c);
     this.keepPending(c, map);
     this.data.set(c, map); this.loaded.add(c); this.emit(c);
-    if (first && this.lateColls.has(c)) this.late.forEach(cb => cb(c));
+    if (first && this.lateColls.has(c)) this.late.forEach(cb => cb(c, this.lateBy.get(c) ?? null));
   }
 
-  /** Loads `colls` (the readable ones) if they aren't already. Resolves (with this) once all have arrived. */
-  need(colls) {
+  /**
+   * Reads only the newest `n` of a capped collection until a screen needs it (need() without
+   * { preview: true }): the chat's unread count needs a few messages, not the whole 150.
+   */
+  preview(coll, n) { if (!this.watching.has(coll)) this.previews.set(coll, n); return this; }
+
+  /**
+   * Loads `colls` (the readable ones) if they aren't already. Resolves (with this) once all have
+   * arrived. A previewed collection is read in full now, unless { preview: true }.
+   */
+  need(colls, { preview = false } = {}) {
     const can = new Set(this.readable);
     const want = [...new Set(colls)].filter(c => can.has(c));
+    if (!preview) for (const c of want) {
+      if (!this.previews.delete(c) || !this.latestOff.has(c)) continue;
+      this.latestOff.get(c)(); this.latestOff.delete(c);
+      this.watching.delete(c); this.loaded.delete(c);   // arrived again once the full read is in
+    }
     this.watch(want);
     return new Promise(resolve => {
       const check = () => { if (want.every(c => this.loaded.has(c))) { off(); resolve(this); } };
@@ -194,13 +237,14 @@ export class Campaign {
   /** Whether `coll` has arrived (one this person can't read counts as arrived: it's empty to them). */
   isLoaded(coll) { return this.loaded.has(coll) || !this.readable.includes(coll); }
 
-  /** cb(coll) when a collection that was read before anything asked for it arrives. Returns an off function. */
+  /** cb(coll, reader) when a collection that was read before anything asked for it arrives (reader: who read it, or null). Returns an off function. */
   onLate(cb) { this.late.add(cb); return () => this.late.delete(cb); }
 
   /** A read of a collection that isn't being watched: start loading it. */
   touch(coll) {
     if (this.watching.has(coll) || !this.readable.includes(coll)) return;
     this.lateColls.add(coll);
+    if (!this.lateBy.has(coll)) this.lateBy.set(coll, this.reader?.() ?? null);
     console.warn(`store: ${coll} was read before it was asked for; loading it now`);
     this.watch([coll]);
   }
@@ -220,7 +264,11 @@ export class Campaign {
   /** Loads every collection this person can read; resolves (with this campaign) once all have arrived. */
   whenLoaded() { return this.need(this.readable); }
 
+  /** Keeps a background job's off function, to stop it when the campaign closes. */
+  addTask(off) { if (typeof off === 'function') this.tasks.push(off); }
+
   close() {
+    this.tasks.splice(0).forEach(off => off());
     this.flushHistory();
     this.unsubs.forEach(u => u && u());
     this.unsubs = [];

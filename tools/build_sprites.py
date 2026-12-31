@@ -50,6 +50,8 @@ import re
 import sys
 from pathlib import Path
 
+from mdtable import split_row
+
 try:
     from PIL import Image, ImageDraw
 except ImportError:
@@ -77,7 +79,7 @@ def dex_names(path: Path) -> list[str]:
     for line in path.read_text(encoding="utf-8").splitlines():
         if not line.startswith("|") or re.match(r"^\|\s*:?-", line):
             continue
-        cell = line.strip().strip("|").split("|")[0].strip()
+        cell = split_row(line)[0]
         if cell and cell != "Pokemon Name":
             names.append(cell)
     return names

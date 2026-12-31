@@ -3,12 +3,8 @@
 <style>body{font:14px system-ui;padding:1rem} .ok{color:#2f7a3d} .bad{color:#a3302a;font-weight:700}</style></head>
 <body><h1>Character tests</h1><ol id="out"></ol><p id="sum"></p>
 <script type="module">
+import { t, eq, done } from './report.js';
 import * as C from '../js/characters.js';
-const out = document.getElementById('out');
-let pass = 0, fail = 0;
-const t = (name, fn) => { try { fn(); pass++; out.insertAdjacentHTML('beforeend', `<li class="ok">${name}</li>`); }
-  catch (e) { fail++; out.insertAdjacentHTML('beforeend', `<li class="bad">${name}: ${e.message}</li>`); } };
-const eq = (a, b, m = '') => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${m} expected ${JSON.stringify(b)}, got ${JSON.stringify(a)}`); };
 
 t('dice sizes: read, name, and step within d4..d20', () => {
   eq(C.dieMax('d8'), 8); eq(C.dieMax('D12'), 12); eq(C.dieMax(''), 0); eq(C.dieMax(null), 0);
@@ -249,5 +245,5 @@ t('statuses: Fainted is not one of them (it comes from Health)', () => {
   eq(['Asleep', 'Burned', 'Frozen', 'Paralyzed', 'Poisoned', 'Poisoned (Badly)'].every(s => C.STATUSES.includes(s)), true);
 });
 
-document.getElementById('sum').textContent = `${pass} passed, ${fail} failed`;
+await done();
 </script></body></html>

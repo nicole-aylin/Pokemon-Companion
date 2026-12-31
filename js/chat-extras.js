@@ -48,7 +48,9 @@ export async function dropReactions(camp, msgId) {
 }
 
 // ---------------------------------------------------------------- read markers
-const SEEN_GAP = 4000;
+// how long a read marker waits before saving: every other member reads each save, so a busy scene
+// saves about once per 15 s instead of once per message (the tests shorten it)
+export const SEEN = { gap: 15000 };
 const pending = new WeakMap();   // campaign → { at, timer }
 
 /** Whether this person shares when they've read the chat (a setting kept on this device). */
@@ -77,7 +79,7 @@ export function noteSeen(camp, at) {
     pending.delete(camp);
     if (!sharesSeen(camp) || at <= (camp.get('seen', camp.me.email)?.at || 0)) return;
     camp.put('seen', { id: camp.me.email, by: camp.me.email, at, when: Date.now() }).catch(err => console.warn('seen', err));
-  }, SEEN_GAP);
+  }, SEEN.gap);
   pending.set(camp, { at, timer });
 }
 

@@ -6,6 +6,7 @@
 <script type="module">
 import * as St from '../js/store.js';
 import * as X from '../js/chat-extras.js';
+X.SEEN.gap = 400;   // the read-marker wait, shortened for the test
 const out = document.getElementById('out');
 let pass = 0, fail = 0;
 const open = [];
@@ -77,12 +78,12 @@ await t('read markers: saved after a short wait, only moving forward, and not at
   localStorage.removeItem('utt:chat-share-seen:c1');
   X.noteSeen(c, 100);
   X.noteSeen(c, 50);
-  await new Promise(r => setTimeout(r, 4300));
+  await new Promise(r => setTimeout(r, X.SEEN.gap + 300));
   eq(store.seen?.[SAM]?.at, 100);
   await X.setSharesSeen(c, false);
   eq(store.seen?.[SAM], undefined, 'turning it off deletes the marker');
   X.noteSeen(c, 200);
-  await new Promise(r => setTimeout(r, 4300));
+  await new Promise(r => setTimeout(r, X.SEEN.gap + 300));
   eq(store.seen?.[SAM], undefined, 'and nothing is saved while off');
   localStorage.removeItem('utt:chat-share-seen:c1');
 });

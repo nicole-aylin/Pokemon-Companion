@@ -16,7 +16,7 @@
 // notes, and end the day. Sheets can only be changed by their player and the owner
 // (firestore.rules), so when a player ends the day, the rest for other players' trainers waits
 // until that player (or the owner) applies it from this screen.
-import { esc, modal, confirmBox, toast } from '../ui.js';
+import { esc, modal, confirmBox, toast, reportError, holdWhileTyping } from '../ui.js';
 import { newId } from '../backend.js';
 import { roll } from '../dice.js';
 import { load as loadRules } from '../rules.js';
@@ -68,10 +68,10 @@ export function mount(root, ctx, param = '') {
   /** The latest ended day, if its end moved the calendar to today. */
   const lastEnded = () => camp.all('days').filter(d => d.ended && d.end?.next === today()).sort((a, b) => b.date.localeCompare(a.date))[0] || null;
 
+  const held = holdWhileTyping(root, () => draw(), { fields: 'input:not([type=checkbox]):not([type=radio]), textarea', catchUp: false });
   // ---------------------------------------------------------------- drawing
   function draw() {
-    const a = document.activeElement;
-    if (a && root.contains(a) && a.matches('input:not([type=checkbox]):not([type=radio]), textarea')) return;
+    if (held()) return;
     if (!today()) {
       root.innerHTML = `<section class="card"><h1>Calendar</h1><p>This campaign has no in-game date yet.</p>
         ${camp.isOwner ? `<form class="row wrap set-date-form"><input type="date" name="d" required style="width:auto"><button class="primary">Start the calendar</button></form>` : '<p class="muted">The campaign owner sets it.</p>'}</section>`;
@@ -623,7 +623,7 @@ export function mount(root, ctx, param = '') {
         saveLkKey(f);
         m.close();
         await endDay(iso, opts, rations);
-      } catch (err) { console.error(err); toast(err.message || String(err), { error: true }); btn.disabled = false; }
+      } catch (err) { reportError(err); btn.disabled = false; }
     };
   }
 
@@ -721,8 +721,7 @@ export function mount(root, ctx, param = '') {
     await camp.put('days', day, `Ended ${D.shortDate(iso)}`);
     await camp.put('meta', { id: 'calendar', current: next }, `Calendar: ${D.shortDate(next)}`);
     if (camp.isOwner) await camp.backend.updateCampaign(camp.id, { config: { ...cfg(), calendar: { ...(cfg().calendar || {}), current: next } } }).catch(() => {});
-    state.sel = next; state.month = next.slice(0, 7);
-    draw();
+    selectDay(next);   // the address follows, so a reload stays on this day
     await forgetOldUndo(iso).catch(err => console.error('day-end undo records', err));
     if (camp.isOwner) tidy(camp).catch(err => console.error('housekeeping', err));
 
@@ -880,8 +879,7 @@ export function mount(root, ctx, param = '') {
     await camp.put('days', { ...rest, undoneEnds: [...(d.undoneEnds || []), { by: me, at: Date.now() }] }, `Undid the end of ${D.shortDate(iso)}`);
     await camp.put('meta', { id: 'calendar', current: iso }, `Calendar: ${D.shortDate(iso)}`);
     if (camp.isOwner) await camp.backend.updateCampaign(camp.id, { config: { ...cfg(), calendar: { ...(cfg().calendar || {}), current: iso } } }).catch(() => {});
-    state.sel = iso; state.month = iso.slice(0, 7);
-    draw();
+    selectDay(iso);   // the address follows, so a reload stays on this day
     toast([`Back to ${D.shortDate(iso)}.`, changed.length ? `Changed since the night, and put back anyway: ${changed.join(', ')}.` : '',
       skipped.length ? `Only their player or the owner can undo: ${skipped.join(', ')}.` : '',
       kept.length ? `Bought from since, so this week's stock stays: ${kept.join(', ')}.` : '', lkBack].filter(Boolean).join(' '), { error: lkBack.includes("wasn't") });
@@ -947,12 +945,17 @@ export function mount(root, ctx, param = '') {
     if (!iso) return;
     await camp.put('meta', { id: 'calendar', current: iso }, `Calendar set to ${D.shortDate(iso)}`);
     if (camp.isOwner) await camp.backend.updateCampaign(camp.id, { config: { ...cfg(), calendar: { ...(cfg().calendar || {}), current: iso } } }).catch(() => {});
-    state.sel = iso; state.month = iso.slice(0, 7);
-    draw();
+    selectDay(iso);   // the address follows, so a reload stays on this day
   }
 
   // ---------------------------------------------------------------- events
-  const selectDay = iso => { state.sel = iso; state.month = iso.slice(0, 7); history.replaceState(null, '', `#calendar/${iso}`); draw(); };
+  // picks a day and puts it in the address (only while this screen is the one shown: ending a day
+  // can finish after the person has moved to another screen)
+  const selectDay = iso => {
+    state.sel = iso; state.month = iso.slice(0, 7);
+    if (location.hash.startsWith('#calendar')) history.replaceState(null, '', `#calendar/${iso}`);
+    draw();
+  };
   root.addEventListener('click', async e => {
     const b = e.target.closest('button');
     if (!b) return;
@@ -976,7 +979,7 @@ export function mount(root, ctx, param = '') {
         const a = camp.get('activities', b.dataset.id);
         if (a && await confirmBox('Remove', 'Remove this and take back the EXP, Companion Points and funds it gave?', { yes: 'Remove', danger: true })) await removeActivity(a);
       } else if (b.matches('.remove-event')) await saveDay(state.sel, d => d.events.splice(+b.dataset.i, 1), 'Removed an event');
-    } catch (err) { console.error(err); toast(err.message || String(err), { error: true }); }
+    } catch (err) { reportError(err); }
   });
   root.addEventListener('submit', async e => {
     e.preventDefault();
@@ -987,7 +990,7 @@ export function mount(root, ctx, param = '') {
         const text = f.text.value.trim(); if (!text) return;
         await saveDay(state.sel, d => { d.events = [...(d.events || []), { text, by: me }]; }, `Event: ${text}`);
       } else if (f.matches('.set-date-form')) await setDate(f.d.value);
-    } catch (err) { console.error(err); toast(err.message || String(err), { error: true }); }
+    } catch (err) { reportError(err); }
   });
 
   draw();

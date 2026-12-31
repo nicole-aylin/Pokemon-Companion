@@ -26,7 +26,7 @@ import sys
 from datetime import date
 from pathlib import Path
 
-from build_region import slug  # a place's key, as the region import makes it
+from mdtable import slug  # a place's key, as the region import makes it
 
 ROOT = Path(__file__).resolve().parents[2]
 SETTING = ROOT / 'Setting'

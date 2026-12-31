@@ -30,6 +30,8 @@ import sys
 from datetime import date
 from pathlib import Path
 
+from mdtable import split_row, is_divider  # noqa: F401  (also used by the tests through this module)
+
 HERE = Path(__file__).resolve().parent
 APP = HERE.parent
 ROOT = APP.parent                      # the PokemonTTRPG folder
@@ -63,33 +65,6 @@ SAGE_STEM, SAGE_KIND = "sage-tables", "table"
 
 class TableError(Exception):
     pass
-
-
-def split_row(line: str) -> list[str]:
-    """Split a Markdown table row into cells. Pipes inside `code` or escaped as \\| are kept."""
-    s = line.strip()
-    if s.startswith("|"):
-        s = s[1:]
-    if s.endswith("|") and not s.endswith("\\|"):
-        s = s[:-1]
-    cells, cur, in_code, i = [], [], False, 0
-    while i < len(s):
-        ch = s[i]
-        if ch == "\\" and i + 1 < len(s) and s[i + 1] == "|":
-            cur.append("|"); i += 2; continue
-        if ch == "`":
-            in_code = not in_code
-        if ch == "|" and not in_code:
-            cells.append("".join(cur).strip()); cur = []
-        else:
-            cur.append(ch)
-        i += 1
-    cells.append("".join(cur).strip())
-    return cells
-
-
-def is_divider(cells: list[str]) -> bool:
-    return bool(cells) and all(re.fullmatch(r":?-{2,}:?", c.replace(" ", "")) for c in cells)
 
 
 def clean(text: str) -> str:

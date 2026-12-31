@@ -3,13 +3,9 @@
 <style>body{font:14px system-ui;padding:1rem} .ok{color:#2f7a3d} .bad{color:#a3302a;font-weight:700}</style></head>
 <body><h1>Combat tests</h1><ol id="out"></ol><p id="sum"></p>
 <script type="module">
+import { t, eq, done } from './report.js';
 import * as B from '../js/combat.js';
 import * as M from '../js/battlemap.js';
-const out = document.getElementById('out');
-let pass = 0, fail = 0;
-const t = (name, fn) => { try { fn(); pass++; out.insertAdjacentHTML('beforeend', `<li class="ok">${name}</li>`); }
-  catch (e) { fail++; out.insertAdjacentHTML('beforeend', `<li class="bad">${name}: ${e.message}</li>`); } };
-const eq = (a, b, m = '') => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${m} expected ${JSON.stringify(b)}, got ${JSON.stringify(a)}`); };
 const seq = list => { let i = 0; return () => list[i++ % list.length]; };
 
 const mon = (o = {}) => ({ ...B.foe({ species: 'Test', types: ['Normal'], rank: 4, base: { hp: 'd8', atk: 'd8', def: 'd6', spa: 'd6', spd: 'd6', spe: 'd8' }, health: 15 }), ...o });
@@ -267,5 +263,5 @@ t('held items add damage: type boosters, gems, Life Orb, Muscle Band, Wise Glass
   eq(B.damage(mon({ heldItem: 'Black Glasses' }), mon({ types: ['Fairy'] }), bite).steps.some(([l]) => /Black Glasses/.test(l)), true, 'the step is listed');
   eq(B.damage(mon({ heldItem: 'Life Orb' }), d, { ...tackle, category: 'Status', base: 0 }).total, 0, 'no damage from a status move');
 });
-document.getElementById('sum').textContent = `${pass} passed, ${fail} failed`;
+await done();
 </script></body></html>

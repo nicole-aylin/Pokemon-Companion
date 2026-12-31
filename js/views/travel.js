@@ -13,7 +13,7 @@
 // Who can do what: any member can plan, travel and roll the weather (it's all in the open). The
 // encounter and the rumor a check calls for are the GM's to roll, on the Wild and Rumors screens.
 // A hidden route is "a hidden route" in the shared journey and the roll log.
-import { esc, modal, confirmBox, toast } from '../ui.js';
+import { esc, modal, confirmBox, toast, reportError, holdWhileTyping } from '../ui.js';
 import { newId } from '../backend.js';
 import { roll } from '../dice.js';
 import { findPlace, KINDS } from '../region.js';
@@ -65,10 +65,10 @@ export function mount(root, ctx) {
     return out;
   }
 
+  const held = holdWhileTyping(root, () => draw(), { fields: 'input:not([type=checkbox]):not([type=radio]), textarea', catchUp: false });
   // ---------------------------------------------------------------- drawing
   function draw() {
-    const a = document.activeElement;
-    if (a && root.contains(a) && a.matches('input:not([type=checkbox]):not([type=radio]), textarea')) return;
+    if (held()) return;
     const j = active();
     const cur = current();
     root.innerHTML = `<div class="travel-dash">
@@ -541,7 +541,7 @@ export function mount(root, ctx) {
       else if (b.matches('.set-weather')) setWeatherDialog();
       else if (b.matches('.clear-weather')) { if (await confirmBox('Clear the weather', `Clear the weather for ${D.shortDate(today())}? The roll stays in the roll log.`, { yes: 'Clear' })) await W.saveDayWeather(camp, today(), null); }
       else if (b.matches('.edit-tables') && owner) editTables();
-    } catch (err) { console.error(err); toast(err.message || String(err), { error: true }); draw(); }
+    } catch (err) { reportError(err); draw(); }
   });
   root.addEventListener('change', e => {
     const f = e.target.form;
@@ -569,7 +569,7 @@ export function mount(root, ctx) {
       } else if (f.matches('.weather-form')) {
         await W.rollDayWeather(camp, today(), { climate: f.climate.value });
       } else if (f.matches('.plan-form')) await setOut();
-    } catch (err) { console.error(err); toast(err.message || String(err), { error: true }); }
+    } catch (err) { reportError(err); }
   });
 
   draw();

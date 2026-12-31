@@ -3,12 +3,8 @@
 <style>body{font:14px system-ui;padding:1rem} .ok{color:#2f7a3d} .bad{color:#a3302a;font-weight:700}</style></head>
 <body><h1>Oracle tests</h1><ol id="out"></ol><p id="sum"></p>
 <script type="module">
+import { t, eq, done } from './report.js';
 import * as O from '../js/oracle.js';
-const out = document.getElementById('out');
-let pass = 0, fail = 0;
-const t = (name, fn) => { try { fn(); pass++; out.insertAdjacentHTML('beforeend', `<li class="ok">${name}</li>`); }
-  catch (e) { fail++; out.insertAdjacentHTML('beforeend', `<li class="bad">${name}: ${e.message}</li>`); } };
-const eq = (a, b, m = '') => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${m} expected ${JSON.stringify(b)}, got ${JSON.stringify(a)}`); };
 /** A random source that rolls these d20 faces in order. */
 const d20s = (...faces) => () => (faces.shift() - 1) / 20 + 0.001;
 
@@ -63,5 +59,5 @@ t('pickOne', () => {
   eq(O.pickOne(['a', 'b', 'c'], () => 0.99), 'c');
 });
 
-document.getElementById('sum').textContent = `${pass} passed, ${fail} failed`;
+await done();
 </script></body></html>

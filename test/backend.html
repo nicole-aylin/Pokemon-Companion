@@ -6,13 +6,9 @@
 and puts this browser's saved app data back as it was when it finishes.</p>
 <ol id="out"></ol><p id="sum"></p>
 <script type="module">
+import { t, eq, done } from './report.js';
 if (!new URLSearchParams(location.search).has('local')) location.replace(`${location.pathname}?local`);
 const B = await import('../js/backend.js');
-const out = document.getElementById('out');
-let pass = 0, fail = 0;
-const t = async (name, fn) => { try { await fn(); pass++; out.insertAdjacentHTML('beforeend', `<li class="ok">${name}</li>`); }
-  catch (e) { fail++; out.insertAdjacentHTML('beforeend', `<li class="bad">${name}: ${e.message}</li>`); } };
-const eq = (a, b, m = '') => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${m} expected ${JSON.stringify(b)}, got ${JSON.stringify(a)}`); };
 const throws = async (fn, re) => { try { await fn(); } catch (e) { if (re.test(e.message)) return; throw new Error(`wrong error: ${e.message}`); } throw new Error('did not throw'); };
 
 // what this browser had saved, to put back afterwards
@@ -135,5 +131,5 @@ await t("this browser's saved app data is back as it was", () => {
   eq(Object.entries(now).sort(), Object.entries(saved).sort());
 });
 
-document.getElementById('sum').textContent = `${pass} passed, ${fail} failed`;
+await done();
 </script></body></html>

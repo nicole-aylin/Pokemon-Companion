@@ -10,13 +10,14 @@
 // Hidden records (villain plans, unmet NPCs, unrevealed countdowns) are the owner's alone, in the
 // gm_ collections. Revealing one moves it to the shared collection. An NPC's GM-only notes (the real
 // basis, hooks) are in gm_notes/{npc id} (people.js).
-import { esc, opt, md, mdBlock, modal, confirmBox, toast } from '../ui.js';
+import { esc, opt, md, mdBlock, modal, confirmBox, toast, attempt } from '../ui.js';
 import { newId, uploadsOn, uploadFile, deleteFile, firebaseEnabled } from '../backend.js';
 import { avatar, checkSprite, asDataUrl, npcSpritePath, UPLOAD_RULE } from '../sprites.js';
 import { roll } from '../dice.js';
 import { shortDate, addDays } from '../days.js';
 import * as S from '../story.js';
 import * as P from '../people.js';
+import { visibleList } from '../store.js';
 
 const TABS = [['threads', 'Threads'], ['people', 'People'], ['factions', 'Factions'], ['rumors', 'Rumors'], ['npcgen', 'Random NPC']];
 const STEP_DICE = [20, 12, 10, 8, 6];
@@ -37,7 +38,7 @@ export function mount(root, ctx, param = '') {
 
   const $ = s => root.querySelector(s);
   const trainers = () => camp.all('trainers').sort((a, b) => String(a.name).localeCompare(String(b.name)));
-  const places = () => [...camp.all('locations'), ...(owner ? camp.all('gm_locations').map(p => ({ ...p, _hidden: true })) : [])]
+  const places = () => visibleList(camp, 'locations')
     .sort((a, b) => String(a.name).localeCompare(String(b.name)));
   const placeName = id => places().find(p => p.id === id)?.name || '';
   const npcs = () => S.listOf(camp, 'npcs').filter(n => !state.showHidden ? !n._hidden : true);
@@ -45,7 +46,7 @@ export function mount(root, ctx, param = '') {
   const factions = () => S.listOf(camp, 'npcs').filter(n => n.kind === 'faction').sort((a, b) => String(a.name).localeCompare(String(b.name)));
   const hiddenBadge = h => (h ? ' <span class="badge warn">🔒 Hidden</span>' : '');
   const go = hash => { location.hash = hash; };
-  const run = fn => Promise.resolve().then(fn).catch(err => { console.error(err); toast(err.message || String(err), { error: true }); });
+  const run = attempt;
 
   // ================================================================ lists
   // all three lists side by side (as P-Story); on a phone the chips pick one

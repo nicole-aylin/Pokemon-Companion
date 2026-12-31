@@ -1,17 +1,13 @@
 // Campaigns: the list you see after signing in, plus creating, opening, members, archiving,
 // backups and deleting. The full step-by-step setup (feature 26) builds on the "New campaign" form.
-import { esc, modal, confirmBox, toast, download, slug, when } from '../ui.js';
+import { esc, modal, confirmBox, toast, download, slug, when, reportError } from '../ui.js';
 import { Campaign, importCollections, deleteCampaignData } from '../store.js';
 import { newCode } from './setup.js';
 import { checkRulesFile, saveRulesFile } from '../rules.js';
 import { uploadsOn, deleteFile, onThisComputer } from '../backend.js';
+import { longDate } from '../days.js';
 
-const inGameDate = c => {
-  const d = c.config?.calendar?.current || c.config?.calendar?.start;
-  if (!d) return '';
-  const t = new Date(d + 'T12:00:00');
-  return isNaN(t) ? '' : t.toLocaleDateString('en-AU', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
-};
+const inGameDate = c => longDate(c.config?.calendar?.current || c.config?.calendar?.start);
 const inviteLink = c => `${location.origin}${location.pathname}#join/${c.id}/${c.inviteCode}`;
 const appLink = () => `${location.origin}${location.pathname}`;
 
@@ -274,7 +270,7 @@ export function mount(root, ctx) {
         await ctx.backend.leaveCampaign(c.id);
         toast('You left the campaign.');
       }
-    } catch (err) { console.error(err); toast(err.message || String(err), { error: true }); }
+    } catch (err) { reportError(err); }
   });
   let rulesTarget = null;
   async function loadRules(c, file) {
@@ -289,7 +285,7 @@ export function mount(root, ctx) {
 
   root.addEventListener('change', e => {
     if (e.target.classList.contains('rules-file') && e.target.files[0] && rulesTarget) { loadRules(rulesTarget, e.target.files[0]); e.target.value = ''; return; }
-    if (e.target.classList.contains('file') && e.target.files[0]) { restoreFile(e.target.files[0]).catch(err => { console.error(err); toast(err.message || String(err), { error: true }); }); e.target.value = ''; }
+    if (e.target.classList.contains('file') && e.target.files[0]) { restoreFile(e.target.files[0]).catch(err => { reportError(err); }); e.target.value = ''; }
   });
 
   render();

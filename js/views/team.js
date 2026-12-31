@@ -30,26 +30,27 @@ const BAG_TINT = { 'Poke Balls': 'tint-ball', Medicine: 'tint-med', Berries: 'ti
 const LEDGER_MODES = { gain: ['Gain', ['found', 'bought', 'reward', 'gifted', 'crafted', 'traded', 'starting', 'other']], spend: ['Spend', ['used', 'bought', 'sold', 'traded', 'gifted', 'other']],
   give: ['Give', ['gifted', 'traded', 'other']], stash: ['Stash', ['other', 'gifted']] };
 
-export function mount(root, ctx, param) {
+/** opts.tab: 'bag' (the Bag in the navigation) or 'breeding' (#breeding/<trainer id>). */
+export function mount(root, ctx, param, opts = {}) {
   const camp = ctx.campaign;
   const me = camp.me.email;
   let startTab = narrow() ? 'trainer' : 'pokemon';
-  if (param === '@bag') {
+  if (opts.tab === 'bag') {
     // the Bag tab in the navigation: your own first trainer's bag, or the list if you have none
     const mine = camp.all('trainers').filter(t => t.owner === me).sort((a, b) => (a.at || 0) - (b.at || 0))[0];
     param = mine?.id || null;
     startTab = mine ? 'bag' : startTab;
+  } else if (opts.tab === 'breeding') {
+    // #breeding/<trainer id>: that trainer's Breeding tab (or your own first trainer's)
+    const want = param || '';
+    const all = camp.all('trainers').sort((a, b) => (b.owner === me) - (a.owner === me) || (a.at || 0) - (b.at || 0));
+    param = camp.get('trainers', want) ? want : all[0]?.id || null;
+    if (param) startTab = 'breeding';
   } else if (!param) {
     // the Team tab: your own trainer (the first you made), or the list if you have none
     const mine = camp.all('trainers').filter(t => t.owner === me).sort((a, b) => (a.at || 0) - (b.at || 0))[0];
     param = mine?.id || '@list';
     if (mine) history.replaceState(null, '', `#team/${mine.id}`);
-  } else if (String(param || '').startsWith('@breeding')) {
-    // #breeding/<trainer id>: that trainer's Breeding tab (or your own first trainer's)
-    const want = param.slice('@breeding/'.length);
-    const all = camp.all('trainers').sort((a, b) => (b.owner === me) - (a.owner === me) || (a.at || 0) - (b.at || 0));
-    param = camp.get('trainers', want) ? want : all[0]?.id || null;
-    if (param) startTab = 'breeding';
   }
   // the Breeding tab is the breeding view, kept between redraws so its own choices stay
   let breed = null;

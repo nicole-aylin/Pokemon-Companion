@@ -3,12 +3,8 @@
 <style>body{font:14px system-ui;padding:1rem} .ok{color:#2f7a3d} .bad{color:#a3302a;font-weight:700}</style></head>
 <body><h1>Contest tests</h1><ol id="out"></ol><p id="sum"></p>
 <script type="module">
+import { t, eq, done } from './report.js';
 import * as K from '../js/contests.js';
-const out = document.getElementById('out');
-let pass = 0, fail = 0;
-const t = (name, fn) => { try { fn(); pass++; out.insertAdjacentHTML('beforeend', `<li class="ok">${name}</li>`); }
-  catch (e) { fail++; out.insertAdjacentHTML('beforeend', `<li class="bad">${name}: ${e.message}</li>`); } };
-const eq = (a, b, m = '') => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${m} expected ${JSON.stringify(b)}, got ${JSON.stringify(a)}`); };
 
 const ash = { stats: { PHY: 'd6', CHA: 'd10' }, level: 2, skills: { Flair: 3 } };
 const pika = { rank: 3, base: { hp: 'd6', atk: 'd8', def: 'd6', spa: 'd10', spd: 'd6', spe: 'd12' }, nature: '' };
@@ -54,5 +50,5 @@ t('three rounds, and done when everyone has rolled everything', () => {
   eq(K.complete(done), true);
 });
 
-document.getElementById('sum').textContent = `${pass} passed, ${fail} failed`;
+await done();
 </script></body></html>

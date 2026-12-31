@@ -40,6 +40,13 @@ export function canSlim(b, now = Date.now()) {
   return (b.endedAt || b.updated || b.at || now) < now - BATTLE_KEEP_DAYS * DAY;
 }
 
+/** Tidies old chat, rolls and battles on the owner's device, a few seconds after opening. Returns an off function. */
+export function startHousekeeping(camp, delay = 4000) {
+  if (!camp.isOwner) return () => {};
+  const t = setTimeout(() => tidy(camp).catch(e => console.error('housekeeping', e)), delay);
+  return () => clearTimeout(t);
+}
+
 /** Runs the housekeeping. Resolves with what went: { chat, rolls, battles }. */
 export function tidy(camp, now = Date.now()) {
   if (!camp.isOwner) return Promise.resolve({ chat: 0, rolls: 0, battles: 0 });

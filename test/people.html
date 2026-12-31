@@ -3,13 +3,9 @@
 <style>body{font:14px system-ui;padding:1rem} .ok{color:#2f7a3d} .bad{color:#a3302a;font-weight:700}</style></head>
 <body><h1>NPC and rumor tests</h1><ol id="out"></ol><p id="sum"></p>
 <script type="module">
+import { t, eq, done } from './report.js';
 import * as P from '../js/people.js';
 import * as E from '../js/encounters.js';
-const out = document.getElementById('out');
-let pass = 0, fail = 0;
-const t = (name, fn) => { try { fn(); pass++; out.insertAdjacentHTML('beforeend', `<li class="ok">${name}</li>`); }
-  catch (e) { fail++; out.insertAdjacentHTML('beforeend', `<li class="bad">${name}: ${e.message}</li>`); } };
-const eq = (a, b, m = '') => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${m} expected ${JSON.stringify(b)}, got ${JSON.stringify(a)}`); };
 const seq = list => { let i = 0; return () => list[i++ % list.length]; };
 // the same, but never above the die's sides (as a real die)
 const die = list => { const next = seq(list); return sides => Math.min(sides, next()); };
@@ -221,5 +217,5 @@ t('a file that is not a story import is refused', () => {
   try { P.fromStoryImport({ app: 'tasmere-companion', kind: 'region-import' }, {}); throw new Error('no error'); } catch (e) { if (!/isn't an NPC and rumor import/.test(e.message)) throw e; }
 });
 
-document.getElementById('sum').innerHTML = `<strong class="${fail ? 'bad' : 'ok'}">${pass} passed, ${fail} failed</strong>`;
+await done();
 </script></body></html>

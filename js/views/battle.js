@@ -10,7 +10,7 @@
 // combatant's Health and conditions go back to its sheet as they change, from any device that can
 // change that sheet; the others wait for one that can (the player's, or the owner's). Every roll
 // goes to the roll log.
-import { esc, md, modal, toast, confirmBox } from '../ui.js';
+import { esc, md, modal, toast, confirmBox, holdWhileTyping } from '../ui.js';
 import { newId } from '../backend.js';
 import { roll, formatResult } from '../dice.js';
 import { load as loadRules, settingOf } from '../rules.js';
@@ -39,7 +39,6 @@ export function mount(root, ctx, param = '') {
   const R = { moves: new Map(), dex: new Map(), items: new C.ItemMap(), archetypes: new Map() };
   const [head, encParam] = String(param || '').split('/');
   const id = head && head !== 'new' ? head : '';
-  let pending = false;
   const view = { sel: null, last: {}, mapHidden: false, stagesOpen: new Set() };   // the combatant shown in the middle panel, the last stat roll of each, and the map folded away
 
   const battle = () => (id ? camp.get('battles', id) : null);
@@ -163,11 +162,10 @@ export function mount(root, ctx, param = '') {
   }
   const moveOf = name => B.moveInfo(name, R.moves.get(name) || [...R.moves].find(([k]) => k.toLowerCase() === String(name).toLowerCase())?.[1]);
 
+  const held = holdWhileTyping(root, () => draw());
   // ---------------------------------------------------------------- drawing
   function draw() {
-    const el = document.activeElement;
-    if (el && root.contains(el) && el.matches('input, textarea, select')) { pending = true; return; }
-    pending = false;
+    if (held()) return;
     const b = battle();
     root.innerHTML = id ? (b ? (b.slim ? slimPage(b) : battlePage(b)) : '<section class="card"><p>This battle was deleted.</p><a href="#battles">All battles</a></section>') : listPage();
   }
@@ -1465,7 +1463,6 @@ ${endBtn()}</div>`;
       }, 'Battle: the field');
     }
   });
-  root.addEventListener('focusout', () => setTimeout(() => { if (pending) draw(); }, 0));
 
   draw();
   loadData().then(() => {

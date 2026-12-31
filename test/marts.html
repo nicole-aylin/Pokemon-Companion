@@ -3,13 +3,9 @@
 <style>body{font:14px system-ui;padding:1rem} .ok{color:#2f7a3d} .bad{color:#a3302a;font-weight:700}</style></head>
 <body><h1>Mart and trade tests</h1><ol id="out"></ol><p id="sum"></p>
 <script type="module">
+import { t, eq, done } from './report.js';
 import * as M from '../js/marts.js';
 import * as T from '../js/trades.js';
-const out = document.getElementById('out');
-let pass = 0, fail = 0;
-const t = (name, fn) => { try { fn(); pass++; out.insertAdjacentHTML('beforeend', `<li class="ok">${name}</li>`); }
-  catch (e) { fail++; out.insertAdjacentHTML('beforeend', `<li class="bad">${name}: ${e.message}</li>`); } };
-const eq = (a, b, m = '') => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${m} expected ${JSON.stringify(b)}, got ${JSON.stringify(a)}`); };
 const seq = list => { let i = 0; return () => list[i++ % list.length]; };
 
 // ---------------------------------------------------------------- weeks
@@ -187,5 +183,5 @@ t('a traded Pokemon keeps Rage or Fear; any other has 1 Friendship', () => {
 });
 t('a side as text', () => eq(T.sideText(tr.a), 'Sparky (Pikachu) R3, 2 Potion, P300'));
 
-document.getElementById('sum').innerHTML = `<strong class="${fail ? 'bad' : 'ok'}">${pass} passed, ${fail} failed</strong>`;
+await done();
 </script></body></html>

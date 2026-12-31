@@ -12,7 +12,7 @@
 // Two generators: Random rumor (the spec's tables, filled in from the campaign's places, swarms,
 // hidden Pokemon and NPCs) for plot leads, and Town gossip (the app's own tables, people.js) for
 // everyday talk from a random local or around town, which needs nothing from the campaign.
-import { esc, opt, md, mdBlock, modal, confirmBox, toast } from '../ui.js';
+import { esc, opt, md, mdBlock, modal, confirmBox, toast, attempt, holdWhileTyping } from '../ui.js';
 import { newId } from '../backend.js';
 import { roll } from '../dice.js';
 import { shortDate } from '../days.js';
@@ -20,6 +20,7 @@ import { effectiveLists, fullOf, COLUMNS } from '../region.js';
 import * as E from '../encounters.js';
 import * as P from '../people.js';
 import * as S from '../story.js';
+import { visibleList } from '../store.js';
 
 const STORY_TABS = [['threads', 'Threads'], ['people', 'People'], ['factions', 'Factions'], ['rumors', 'Rumors'], ['npcgen', 'Random NPC']];
 const TOWNISH = ['city', 'town', 'poi', 'daycare'];
@@ -36,10 +37,10 @@ export function mount(root, ctx, param = '') {
     gen: null,        // a generated rumor waiting to be kept
     note: '',
   };
-  const run = fn => Promise.resolve().then(fn).catch(err => { console.error(err); toast(err.message || String(err), { error: true }); });
+  const run = attempt;
 
   // ---------------------------------------------------------------- campaign data
-  const places = () => [...camp.all('locations'), ...(owner ? camp.all('gm_locations').map(p => ({ ...p, _hidden: true })) : [])]
+  const places = () => visibleList(camp, 'locations')
     .sort((a, b) => String(a.name).localeCompare(String(b.name)));
   const placeOf = id => places().find(p => p.id === id) || null;
   const placeName = id => placeOf(id)?.name || '';
@@ -90,7 +91,7 @@ export function mount(root, ctx, param = '') {
     return {
       here, nearby, hiddenPokemon,
       places: camp.all('locations').filter(p => [...TOWNISH, 'route'].includes(p.kind)),
-      hidden: owner ? camp.all('gm_locations').map(p => ({ ...p, _hidden: true })) : [],
+      hidden: visibleList(camp, 'locations').filter(p => p._hidden),
       swarms: camp.all('swarms').filter(s => s.active).map(s => ({ ...s, placeName: placeName(s.routeId) || 'a route' })),
       npcs: S.listOf(camp, 'npcs'),
     };
@@ -359,10 +360,10 @@ export function mount(root, ctx, param = '') {
     };
   }
 
+  const held = holdWhileTyping(root, () => draw(), { when: a => !!(state.editing || state.id === 'new' || a.closest('.gen-form')), catchUp: false });
   // ---------------------------------------------------------------- drawing and events
   function draw(force) {
-    const a = document.activeElement;
-    if (!force && a && root.contains(a) && a.matches('input, textarea, select') && (state.editing || state.id === 'new' || a.closest('.gen-form'))) return;
+    if (!force && held()) return;
     if (state.id) { root.innerHTML = rumorPage(); return; }
     // the list: hearing a rumor (GM) | the rumors heard. Random NPC is its own Story tab (#npcgen).
     const page = listPage();

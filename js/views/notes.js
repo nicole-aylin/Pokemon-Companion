@@ -12,9 +12,9 @@
 //
 // notes/{id} or private_<email>/{id}
 //   { title, body (Markdown), tags [], day (in-game ISO date), links [{kind, ref, label}], by, at }
-import { esc, mdBlock, modal, confirmBox, toast } from '../ui.js';
+import { esc, mdBlock, modal, confirmBox, toast, holdWhileTyping } from '../ui.js';
 import { newId } from '../backend.js';
-import { privateColl, isPrivateColl } from '../store.js';
+import { privateColl, isPrivateColl, visibleList } from '../store.js';
 import { load as loadRules } from '../rules.js';
 import { longDate, shortDate } from '../days.js';
 
@@ -60,9 +60,9 @@ export function mount(root, ctx, param = '') {
         const t = camp.get('trainers', p.trainerId);
         return [p.id, `${p.nickname ? `${p.nickname} (${p.species})` : p.species}${t ? `, ${t.name}` : ''}`];
       }).sort((a, b) => a[1].localeCompare(b[1]));
-      case 'npc': return [...camp.all('npcs'), ...(camp.isOwner ? camp.all('gm_npcs') : [])]
+      case 'npc': return visibleList(camp, 'npcs')
         .map(n => [n.id, n.name]).sort((a, b) => String(a[1]).localeCompare(String(b[1])));
-      case 'place': return [...camp.all('locations'), ...(camp.isOwner ? camp.all('gm_locations') : [])]
+      case 'place': return visibleList(camp, 'locations')
         .map(l => [l.id, l.name]).sort((a, b) => String(a[1]).localeCompare(String(b[1])));
       default: return null;
     }
@@ -181,10 +181,11 @@ export function mount(root, ctx, param = '') {
     return `<input class="link-ref" placeholder="NPC name" maxlength="80" aria-label="NPC">`;
   }
 
+  const held = holdWhileTyping(root, () => draw(), { fields: 'textarea, input:not([type=radio]):not([type=checkbox]):not(.q)', catchUp: false });
   // ---------------------------------------------------------------- drawing
   function draw() {
-    const a = document.activeElement;
-    if (a && root.contains(a) && a.matches('textarea, input:not([type=radio]):not([type=checkbox]):not(.q)')) return;
+    if (held()) return;
+    const a = document.activeElement;   // the search box keeps its focus
     let n = state.open && findNote(state.open);
     if (state.open && !n) state.open = null;
     if (!state.open && !state.editing && !narrow()) { n = visible()[0] || null; state.open = n?.id || null; }

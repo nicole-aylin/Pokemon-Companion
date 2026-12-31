@@ -13,14 +13,19 @@ const pk = () => app.get('pokemon', 'p1');
 const tr = () => app.get('trainers', 't1');
 const within = rec => `[data-rec="${rec}"]`;
 const stepper = (rec, field, dir) => app.$(`${within(rec)} [data-step="${field}"] .${dir}`);
+// the sheet opens on the Trainer tab; the Pokemon are on their own tab
+const pokemonTab = () => app.click('[data-tab="pokemon"]');
+const trainerTab = () => app.click('[data-tab="trainer"]');
 
 await t('the trainer sheet opens with the seeded trainer and Pokemon', async () => {
   await app.waitFor('Ash');
-  ok(app.text().includes('Pip'), 'Pip is not shown');
+  await pokemonTab();
+  await app.waitFor('Pip', { what: 'Pip on the Pokemon tab' });
   app.noErrors();
 });
 
 await t("Health − and + change the trainer's Health, within its maximum", async () => {
+  await trainerTab();
   await app.click(stepper('trainers:t1', 'health', 'minus'));
   await app.waitFor(() => tr().health === 12);
   await app.click(stepper('trainers:t1', 'health', 'plus'));
@@ -35,6 +40,7 @@ await t("a Pokemon's Health −, and fainting at 0 clears its conditions", async
   const p = pk(); p.health = 1; p.status = ['Burned'];
   localStorage.setItem('utt:c:flows-test:pokemon', JSON.stringify({ p1: p }));
   app = await startApp({ hash: 'team/t1', seed: { ...seedNow(), pokemon: [p] } });
+  await pokemonTab();
   await app.click(stepper('pokemon:p1', 'health', 'minus'));
   await app.waitFor(() => pk().health === 0);
   eq(pk().status, []);
@@ -60,6 +66,7 @@ await t('EXP buttons add EXP, doubled while the Pokemon is below its trainer\'s 
   // a trainer of level 5: the same button adds 2
   const s = seedNow(); s.trainers[0].level = 5;
   app = await startApp({ hash: 'team/t1', seed: s });
+  await pokemonTab();
   const was = +pk().exp;
   await app.click(`${within('pokemon:p1')} .add-exp[data-n="1"]`);
   await app.waitFor(() => +pk().exp === was + 2);
@@ -92,10 +99,12 @@ await t('a seventh Pokemon can\'t join a full team from the box', async () => {
 
 await t('Rank up adds a Rank, raises Health with the maximum, and asks for new moves', async () => {
   const before = pk();
+  await pokemonTab();
   await app.click(`${within('pokemon:p1')} .rank-up`).catch(async () => {
     // the button shows once there's enough EXP: give it some
     const s = seedNow(); s.pokemon[0].exp = 999;
     app = await startApp({ hash: 'team/t1', seed: s });
+    await pokemonTab();
     await app.click(`${within('pokemon:p1')} .rank-up`);
   });
   await app.waitFor(() => +pk().rank === +before.rank + 1);
@@ -106,6 +115,7 @@ await t('Rank up adds a Rank, raises Health with the maximum, and asks for new m
 
 await t('Add a Pokemon: the form saves a sheet with the species\' details and marks it caught', async () => {
   app = await startApp({ hash: 'team/t1' });
+  await pokemonTab();
   await app.click('.add-pk');
   const d = app.dialog();
   app.fill(d.querySelector('[name=species]'), 'bulbasaur');

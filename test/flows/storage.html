@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Storage and history buttons</title>
+<style>body{font:14px system-ui;padding:1rem} .ok{color:#2f7a3d} .bad{color:#a3302a;font-weight:700}</style></head>
+<body><h1>Storage and history buttons</h1>
+<p>Clicks through what keeps the campaign's stored data small: the GM's tidying when the campaign opens (old chat and
+rolls already on Discord, finished battles), the History screen's Load older and clear-out, the opening balance in the
+Bag, the day end's undo record and Discord post, and the chat's emoji and stickers. Uses a throwaway campaign and puts
+this browser's saved app data back when it ends. Close other tabs of the app first.</p>
+<ol id="out"></ol><p id="sum"></p>
+<script type="module">
+import { startApp, finish, t, eq, ok, sleep, BASIC, ME, CID } from './harness.js';
+
+const DAY = 864e5, now = Date.now();
+const ago = d => now - d * DAY;
+const TODAY = '2026-12-31', NEXT = '2027-01-01';
+const POSTED = '2026-11-01', UNPOSTED = '2026-11-02', YESTERDAY = '2026-12-30';
+const msg = (id, gameDate, days, extra = {}) => ({ id, gameDate, kind: 'ic', text: `message ${id}`, by: ME, byName: 'you', at: ago(days), updated: ago(days), ...extra });
+
+const seed = () => {
+  const s = BASIC();
+  s.ledger[0].at = ago(60);   // the starting money and Pokeballs: old enough to roll up
+  s.ledger.push({ id: 'l2', holder: 't1', item: 'Potion', qty: 2, money: -600, reason: 'bought', by: ME, at: ago(45), gameDate: POSTED },
+    { id: 'l3', holder: 't1', item: 'Potion', qty: -1, money: 0, reason: 'used', by: ME, at: ago(2), gameDate: YESTERDAY });
+  s.days = [
+    { id: POSTED, date: POSTED, ended: true, end: { next: UNPOSTED, posted: ago(40) } },
+    { id: UNPOSTED, date: UNPOSTED, ended: true, end: { next: '2026-11-03' } },
+    // the day before today: its undo record should go once today ends
+    { id: YESTERDAY, date: YESTERDAY, ended: true, end: { next: TODAY, hours: 8, snapshot: [{ coll: 'trainers', id: 't1', before: { health: 9 }, after: { health: 13 } }],
+      ledgerIds: ['l3'], restocked: [{ coll: 'stock', id: 'gone' }], rations: [], pending: [] } },
+  ];
+  s.chat = [msg('old-posted', POSTED, 40), msg('old-unposted', UNPOSTED, 40), msg('new-posted', POSTED, 5),
+    msg('today', TODAY, 0, { text: 'We should camp by the lake' })];
+  s.rolls = [{ id: 'r-old', gameDate: POSTED, at: ago(40), updated: ago(40), by: ME, expr: '1d20', result: { total: 7 } },
+    { id: 'r-keep', gameDate: UNPOSTED, at: ago(40), updated: ago(40), by: ME, expr: '1d20', result: { total: 9 } }];
+  s.battles = [{ id: 'b-old', title: 'Route 3 ambush', gameDate: POSTED, at: ago(20), updated: ago(9), endedAt: ago(9), round: 4, status: 'done', phase: 'priority',
+    log: ['The battle begins.'], combatants: [{ cid: 'c1', name: 'Ash', side: 'party', kind: 'trainer' }, { cid: 'c2', name: 'Pip', side: 'party', species: 'Pikachu' }, { cid: 'c3', name: 'Absol', side: 'enemy', species: 'Absol' }],
+    result: { outcome: 'won', label: 'The party won', awards: [{ done: true }] } }];
+  // 60 changes: 5 from more than 30 days ago
+  s.history = Array.from({ length: 60 }, (_, i) => {
+    const at = i < 5 ? ago(40 + i) : ago(10 - i / 10);
+    return { id: `h${i}`, coll: 'notes', docId: `n${i}`, before: null, after: { id: `n${i}`, text: `note ${i}` }, label: `Change ${i}`, by: ME, at, updated: at, gameDate: TODAY };
+  });
+  return s;
+};
+const config = { sync: { discord: { on: true, channel: 'table' } } };
+localStorage.setItem(`utt:webhook:${CID}`, 'https://discord.com/api/webhooks/1/test');   // put back by finish()
+let app = await startApp({ seed: seed(), config, hash: 'calendar' });
+const ids = coll => app.docs(coll).map(d => d.id).sort();
+
+await t("on the GM's device: old chat and rolls from a day posted to Discord go; the rest stay", async () => {
+  await app.waitFor(() => !ids('chat').includes('old-posted'), { timeout: 10000, what: 'the tidy a few seconds after opening' });
+  eq(ids('chat'), ['new-posted', 'old-unposted', 'today'], 'recent ones and an unposted day stay');
+  eq(ids('rolls'), ['r-keep']);
+  app.noErrors();
+});
+
+await t('a battle over for more than a week is kept as one line, shown in the list and on its page', async () => {
+  await app.waitFor(() => app.get('battles', 'b-old')?.slim, { what: 'the battle to shrink' });
+  const b = app.get('battles', 'b-old');
+  eq([b.summary, b.combatants, 'log' in b], ['The party won. Ash, Pip against Absol, 4 rounds.', [], false]);
+  await app.go('battles');
+  await app.waitFor('The party won. Ash, Pip against Absol, 4 rounds.');
+  await app.go('battles/b-old');
+  await app.waitFor('Only the result is kept');
+  ok(app.text().includes('Route 3 ambush'), 'no title');
+  app.noErrors();
+});
+
+await t('History shows the newest 50 changes, and Load older changes brings in the rest', async () => {
+  await app.go('history');
+  const rows = () => app.$$('.hist .entry').length;
+  await app.waitFor(() => rows() >= 50);
+  ok(rows() < 60, `all ${rows()} loaded at once`);
+  await app.click('Load older changes');
+  await app.waitFor(() => rows() >= 60, { what: 'the older changes' });
+  await app.waitFor(() => !app.find('Load older changes'), { what: 'the button to go once there are no more' });
+  app.noErrors();
+});
+
+await t('Clear out asks first, then deletes changes from over 30 days ago and rolls up old bag entries', async () => {
+  const money = app.docs('ledger').reduce((n, e) => n + (+e.money || 0), 0);
+  await app.click('Clear out old history and bag entries');
+  await app.waitFor(() => /30 days/.test(app.dialog()?.textContent || ''));
+  await app.click(app.dialog().querySelector('.yes'));
+  await app.waitFor(() => !app.get('history', 'h0'), { what: 'the old changes to go' });
+  eq(['h0', 'h1', 'h2', 'h3', 'h4'].filter(id => app.get('history', id)), [], 'every old change');
+  ok(app.get('history', 'h5') && app.get('history', 'h59'), 'a recent change went');
+  await app.waitFor(() => app.docs('ledger').some(e => e.reason === 'rollup'), { what: 'the opening balance' });
+  const r = app.docs('ledger').find(e => e.reason === 'rollup');
+  eq([r.holder, r.money, r.items], ['t1', money - 0, { Pokeball: 3, Potion: 2 }]);
+  await app.waitFor(() => !app.get('ledger', 'l1') && !app.get('ledger', 'l2'), { what: 'the old bag entries to go' });
+  ok(app.get('ledger', 'l3'), 'a recent bag entry went');
+  await app.waitFor(() => /Cleared 5 old changes and rolled up 2 bag entries/.test(app.toast()));
+  app.noErrors();
+});
+
+await t('the Bag shows the same money and items, with the opening balance in its history and no Undo on it', async () => {
+  await app.go('team/t1');
+  await app.click('[data-tab="bag"]');
+  await app.waitFor('P1,400');
+  const history = app.$('.bag-history');
+  ok(/Opening balance: P1,400 and 2 kinds of item/.test(history.textContent), 'no opening balance line');
+  const r = app.docs('ledger').find(e => e.reason === 'rollup');
+  ok(!app.$(`.undo-entry[data-id="${r.id}"]`), 'the opening balance can be undone');
+  ok(app.$('.undo-entry[data-id="l3"]'), 'a recent entry lost its Undo');
+  app.noErrors();
+});
+
+await t("End the day: the day before loses its undo record, today keeps one, and the chat goes to Discord", async () => {
+  const sent = [];
+  let refused = false;
+  const realFetch = app.w.fetch.bind(app.w);
+  app.w.fetch = async (url, opts = {}) => {
+    if (!String(url).startsWith('https://discord.com/')) return realFetch(url, opts);
+    const body = opts.body instanceof app.w.FormData ? JSON.parse(opts.body.get('payload_json')) : JSON.parse(opts.body);
+    if (!refused) { refused = true; return new app.w.Response(JSON.stringify({ retry_after: 0.01 }), { status: 429 }); }   // Discord says slow down once
+    sent.push(body.content);
+    return new app.w.Response('{}', { status: 200 });
+  };
+  const changes = app.docs('history').length;
+  await app.go('calendar');
+  await app.click('.end-day');
+  const f = await app.waitFor(() => app.dialog()?.querySelector('form'));
+  await app.submit(f);
+  await app.waitFor(() => app.get('meta', 'calendar')?.current === NEXT, { timeout: 8000 });
+  const y = app.get('days', YESTERDAY).end;
+  eq(['snapshot' in y, 'ledgerIds' in y, y.restocked, y.next], [false, false, 1, TODAY], "yesterday's record");
+  ok(Array.isArray(app.get('days', TODAY).end.snapshot), "today's undo record is missing");
+  await app.waitFor(() => sent.some(s => /camp by the lake/.test(s || '')), { timeout: 8000, what: "today's chat on Discord" });
+  ok(refused, 'the slow-down was never tried');
+  ok(sent.some(s => /\*\*.+:\*\* We should camp by the lake/.test(s)), `chat line: ${sent.join(' / ')}`);
+  // history is saved once its 10-second merge window closes
+  await app.waitFor(() => app.docs('history').some(e => e.coll === 'days' && e.docId === TODAY && /^Ended/.test(e.label)), { timeout: 15000, what: 'the day end in the history' });
+  ok(!app.docs('history').some(e => e.coll === 'days' && e.docId === YESTERDAY && e.at > now), "clearing yesterday's record was recorded");
+  ok(app.docs('history').length > changes, 'nothing new in the history');
+  await app.waitFor(() => app.$('.undo-end'), { what: 'Undo for the new day end' });
+  app.noErrors();
+});
+
+await t('Chat: faces and :codes: turn into emoji as I type, and Backspace puts the face back', async () => {
+  app.closeDialogs();
+  app.w.location.hash = 'chat';
+  const d = await app.waitFor(() => app.$('.chat-modal')?.querySelector('.ch-input') && app.$('.chat-modal'));
+  const box = d.querySelector('.ch-input');
+  const type = text => { for (const ch of text) {
+    box.setRangeText(ch, box.selectionStart, box.selectionEnd, 'end');
+    box.dispatchEvent(new app.w.InputEvent('input', { inputType: 'insertText', data: ch, bubbles: true }));
+  } };
+  box.focus(); box.value = '';
+  type('hi :D so hot :fire: ok ');
+  eq(box.value, 'hi 😀 so hot 🔥 ok ');
+  type(':P ');
+  box.dispatchEvent(new app.w.KeyboardEvent('keydown', { key: 'Backspace', bubbles: true, cancelable: true }));
+  await sleep(50);
+  ok(box.value.endsWith(':P '), `Backspace left: ${box.value}`);
+  type('10:30 ');
+  ok(box.value.endsWith('10:30 '), 'a time was changed');
+  await app.click(d.querySelector('.ch-go'));
+  await app.waitFor(() => app.docs('chat').some(m => m.text?.startsWith('hi 😀 so hot 🔥')));
+  app.noErrors();
+});
+
+await t('Chat: a sticker from the team is sent as a sticker', async () => {
+  const d = app.$('.chat-modal');
+  await app.click(d.querySelector('.ch-pick[data-pick="stickers"]'));
+  const s = await app.waitFor(() => d.querySelector('.ch-stk[data-sticker="Pikachu"]'), { what: 'a Pikachu sticker' });
+  await app.click(s);
+  await app.waitFor(() => app.docs('chat').some(m => m.sticker === 'Pikachu'));
+  app.noErrors();
+});
+
+await finish();
+</script></body></html>

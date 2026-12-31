@@ -99,6 +99,15 @@ await t('a roll saved with only `at` still sorts, and new saves get `updated`', 
   localStorage.removeItem(`utt:c:${cid}:rolls`);
 });
 
+await t('fetching a whole collection once', async () => {
+  await be.setMany(cid, 'fetch-test', [{ id: 't1', name: 'Ash' }, { id: 't2', name: 'Misty' }]);
+  const all = await be.fetchAll(cid, 'fetch-test');
+  eq([...all.keys()].sort(), ['t1', 't2']);
+  eq(all.get('t2').name, 'Misty');
+  eq((await be.fetchAll(cid, 'nothing-here')).size, 0);
+  localStorage.removeItem(`utt:c:${cid}:fetch-test`);
+});
+
 await t('deleting several documents at once', async () => {
   await be.setMany(cid, 'history', [{ id: 'a' }, { id: 'b' }, { id: 'c' }]);
   await be.removeMany(cid, 'history', ['a', 'c']);

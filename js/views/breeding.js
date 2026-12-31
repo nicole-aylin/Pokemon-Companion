@@ -60,8 +60,15 @@ export function mount(root, ctx, param = '', { embed = false } = {}) {
         <span class="spacer"></span><span class="lcd money-lcd small"><span class="lbl">Money</span> <strong class="g">P${money(t).toLocaleString()}</strong></span>
         ${edit ? '' : '<span class="small muted">Only their player or the campaign owner can act for this trainer.</span>'}
         ${noRules ? '<p class="warn-text small">This campaign has no rules data yet, so the dex (egg groups, Egg Cycles, prices) isn\'t available. Load it on the Campaigns screen.</p>' : ''}</section>
-      <div class="scr bd-col bd-pairs">${pairsHtml(t, edit) || '<div class="lbl">Breeding pairs</div><p class="muted small">Needs the rules data (egg groups) from the Campaigns screen.</p>'}</div>
-      <div class="scr bd-col bd-eggs">${eggsHtml(t, edit)}</div>
+      <div class="scr bd-col bd-main">
+        <div class="bd-pairs">${pairsHtml(t, edit) || '<div class="lbl">Breeding pairs</div><p class="muted small">Needs the rules data (egg groups) from the Campaigns screen.</p>'}</div>
+        <div class="bd-eggs">${eggsHtml(t, edit)}</div>
+        <details class="bd-how"><summary class="small">How breeding works</summary><ul class="small">
+          <li>A pair is a female with at least ${esc(B.MOTHER_MIN)} Friendship and a male on the team with more than ${esc(B.FATHER_MORE_THAN)} who shares an egg group with her. Pairs come from the team: there is nothing to add by hand (Rules/04).</li>
+          <li>Each week every pair rolls 1d20: DC 20, or DC 15 after a Downtime Day together.</li>
+          <li>An Egg hatches after its species' Egg Cycle. A hatched Pokemon can battle and be trained ${esc(B.READY_EXPR)} days later.</li>
+          <li>Buying and selling is with a professional breeder. Anything not paid for is rolled. Money goes through the Bag's ledger, and a bought Pokemon gets a sheet.</li></ul></details>
+      </div>
       <div class="scr bd-col bd-shop">${shopHtml(t, edit)}</div>
     </div>`;
   }
@@ -99,7 +106,6 @@ export function mount(root, ctx, param = '', { embed = false } = {}) {
       : `sold ${esc(D.shortDate(e.soldOn))} for P${(+e.soldFor || 0).toLocaleString()}`}</li>`;
     return `<div class="lbl">Eggs · ${live.length}</div>
       ${live.map(card).join('') || '<p class="muted small">No Eggs.</p>'}
-      <div class="lcd small">An Egg hatches after its species' Egg Cycle (Rules/04). A hatched Pokemon can battle and be trained ${esc(B.READY_EXPR)} days later.</div>
       ${past.length ? `<details><summary class="small">Hatched and sold (${past.length})</summary><ul class="plain">${past.map(pastLi).join('')}</ul></details>` : ''}`;
   }
 
@@ -137,8 +143,6 @@ export function mount(root, ctx, param = '', { embed = false } = {}) {
         ${edit ? '<button class="primary weekly">Roll this week\'s check</button>' : ''}</div>` : ''}
       ${results}
       ${pairs.map(pairCard).join('') || '<p class="muted small">No Breeding Pairs on the team.</p>'}
-      <span class="spacer-v"></span>
-      <p class="muted small">A pair is a female with at least ${esc(B.MOTHER_MIN)} Friendship and a male on the team with more than ${esc(B.FATHER_MORE_THAN)} who shares an egg group with her (Rules/04). Pairs come from the team: there is nothing to add by hand.</p>
       ${notes.length ? `<details><summary class="small">Females not in a pair (${notes.length})</summary><ul class="plain small">${notes.map(n => `<li>${esc(pkName(n.p))} (${esc(n.p.species)}): ${esc(n.why)}</li>`).join('')}</ul></details>` : ''}`;
   }
 
@@ -156,8 +160,6 @@ export function mount(root, ctx, param = '', { embed = false } = {}) {
       ${sell && what === 'egg' && live.length ? `<label class="stack"><span class="lbl">Which Egg</span><select class="shop-egg">${live.map(e => `<option value="${esc(e.id)}">${esc(e.species || 'Unknown Egg')} · ${esc(D.shortDate(e.laid))}</option>`).join('')}</select></label>` : ''}
       ${found ? '<div class="tile small">For an Egg received without payment: found in the wild, a gift, or a reward. Nothing is charged.</div>'
         : `<div class="tile small"><div class="lbl-row"><span>Prices</span><strong>From the Rules/04 tables</strong></div><div class="lbl-row"><span>${esc(t.name)} has</span><strong>P${money(t).toLocaleString()}</strong></div></div>`}
-      <span class="spacer-v"></span>
-      <p class="small muted">From a professional breeder. Anything not paid for is rolled. Money goes through the Bag's ledger, and a bought Pokemon gets a sheet.</p>
       <button class="primary wide-btn ${cls}" ${off ? 'disabled' : ''}>${go}</button>`;
   }
 

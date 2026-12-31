@@ -22,10 +22,9 @@ import * as P from '../people.js';
 import * as S from '../story.js';
 
 const opt = (v, l, sel) => `<option value="${esc(v)}" ${sel ? 'selected' : ''}>${esc(l)}</option>`;
-const STORY_TABS = [['threads', 'Threads'], ['people', 'People'], ['factions', 'Factions'], ['rumors', 'Rumors']];
+const STORY_TABS = [['threads', 'Threads'], ['people', 'People'], ['factions', 'Factions'], ['rumors', 'Rumors'], ['npcgen', 'Random NPC']];
 const TOWNISH = ['city', 'town', 'poi', 'daycare'];
 
-import * as npcgen from './npcgen.js';
 
 export function mount(root, ctx, param = '') {
   const camp = ctx.campaign;
@@ -104,7 +103,7 @@ export function mount(root, ctx, param = '') {
   function tabs() {
     return `<div class="chips" role="tablist">${STORY_TABS.map(([k, l]) => k === 'rumors'
       ? `<span class="chip tab on" role="tab" aria-selected="true">${l}</span>`
-      : `<a class="chip tab" role="tab" aria-selected="false" href="#story/${k}">${l}</a>`).join('')}</div>`;
+      : `<a class="chip tab" role="tab" aria-selected="false" href="${k === 'npcgen' ? '#npcgen' : `#story/${k}`}">${l}</a>`).join('')}</div>`;
   }
 
   function listPage() {
@@ -115,9 +114,8 @@ export function mount(root, ctx, param = '') {
       .filter(r => !q || [r.text, r.pointsText, placeName(r.where), fromText(r)].join(' ').toLowerCase().includes(q))
       .sort((a, b) => (a._hidden - b._hidden) || String(b.heardOn || b.created || '').localeCompare(String(a.heardOn || a.created || '')));
     const heard = rumors().filter(r => !r._hidden).length;
-    return `<div class="st-head"><span class="lbl grow">Rumors · ${heard} heard</span>
-        ${owner ? '<button class="key small-key edit-tables">Tables…</button>' : ''}<a class="key small-key" href="#rumors/new">+ I heard one</a></div>
-      ${owner ? askPanel() : ''}
+    return { ask: owner ? `<div class="st-head"><span class="lbl grow">Hear a rumor</span><button class="key small-key edit-tables">Tables…</button><a class="key small-key" href="#rumors/new">+ I heard one</a></div>
+      ${askPanel()}` : '', list: `<div class="st-head"><span class="lbl grow">Rumors · ${heard} heard</span>${owner ? '' : '<a class="key small-key" href="#rumors/new">+ I heard one</a>'}</div>
       <div class="rm-filters"><input type="search" class="q" placeholder="Search rumors" value="${esc(state.q)}" aria-label="Search">
         <select class="f-status" aria-label="Status">${[['open', 'Not resolved'], ['all', 'All'], ...P.RUMOR_STATUS.filter(s => owner || s[0] !== 'unheard')].map(([k, l]) => opt(k, l, k === state.status)).join('')}</select>
         ${owner ? `<label class="check small"><input type="checkbox" class="show-hidden" ${state.showHidden ? 'checked' : ''}> Not yet heard too</label>` : ''}</div>
@@ -125,7 +123,7 @@ export function mount(root, ctx, param = '') {
         <span class="rm-text">“${esc(r.text || 'A rumor')}”</span>
         <span class="st-row small"><span class="muted grow">${esc([placeName(r.where) || 'Regional', fromText(r) ? `from ${fromText(r)}` : '', r.heardOn ? shortDate(r.heardOn) : ''].filter(Boolean).join(' · '))}</span>
           ${statusBadge(r, r._hidden)}${hiddenBadge(r._hidden)}${truthBadge(r)}</span></a>`).join('')
-        || `<p class="muted small">${owner ? 'No rumors here. Draw or roll one above, add one, or import the Tasmere rumors (Story → Import).' : 'No rumors heard yet. Add one when your trainer hears something.'}</p>`}</div>`;
+        || `<p class="muted small">${owner ? 'No rumors here. Draw or roll one, add one, or import the Tasmere rumors (Story → Import).' : 'No rumors heard yet. Add one when your trainer hears something.'}</p>`}</div>` };
   }
 
   function truthBadge(r) {
@@ -366,15 +364,15 @@ export function mount(root, ctx, param = '') {
   function draw(force) {
     const a = document.activeElement;
     if (!force && a && root.contains(a) && a.matches('input, textarea, select') && (state.editing || state.id === 'new' || a.closest('.gen-form'))) return;
-    if (state.id) { npcView?.unmount?.(); npcView = null; root.innerHTML = rumorPage(); return; }
-    // the list: rumors | a random NPC (as P-Rumors). The NPC panel is its own view, kept between redraws.
+    if (state.id) { root.innerHTML = rumorPage(); return; }
+    // the list: hearing a rumor (GM) | the rumors heard. Random NPC is its own Story tab (#npcgen).
+    const page = listPage();
     if (!root.querySelector(':scope > .rumor-dash')) {
-      root.innerHTML = `<div class="st-bar rm-bar">${tabs()}</div><div class="rumor-dash"><section class="scr rm-col"></section><section class="scr npc-col"></section></div>`;
-      npcView = npcgen.mount(root.querySelector('.npc-col'), ctx, '@embed');
+      root.innerHTML = `<div class="st-bar rm-bar">${tabs()}</div><div class="rumor-dash ${owner ? '' : 'solo'}">${owner ? '<section class="scr rm-ask-col"></section>' : ''}<section class="scr rm-col"></section></div>`;
     }
-    root.querySelector('.rm-col').innerHTML = listPage();
+    if (owner) root.querySelector('.rm-ask-col').innerHTML = page.ask;
+    root.querySelector('.rm-col').innerHTML = page.list;
   }
-  let npcView = null;
 
   root.addEventListener('click', e => {
     const b = e.target.closest('button');
@@ -445,8 +443,6 @@ export function mount(root, ctx, param = '') {
   return {
     update(coll) {
       if (['rumors', 'gm_rumors', 'gm_notes', 'npcs', 'gm_npcs', 'threads', 'locations', 'gm_locations', 'meta'].includes(coll)) draw();
-      npcView?.update?.(coll);
     },
-    unmount() { npcView?.unmount?.(); },
   };
 }

@@ -14,6 +14,11 @@ rules_version = '2';
 //   them. Only the trainer's player (the sheet's owner) or the campaign owner can upload or remove
 //   one, and an upload must be a WebP of at most 100 KB. (The app also checks it's 256 × 256
 //   pixels, which rules can't see.) Each check reads the campaign, and an upload reads the trainer.
+// - Handouts, handouts/<campaign>/<folder>/<id>.webp (chat-extras.js): pictures given to the table.
+//   The folder is `all` (every member reads it) or a player's email (a whispered handout: only that
+//   player and the campaign owner read it). Any member can upload one to `all` or to their own
+//   folder, and the owner to any folder; an upload must be a WebP of at most 1 MB, and can't
+//   replace one already there. Only the campaign owner can delete one.
 // - Everything else in the bucket is closed.
 service firebase.storage {
   match /b/{bucket}/o {
@@ -37,6 +42,17 @@ service firebase.storage {
       allow create, update: if verified() && file == 'sprite.webp' && member(cid) && mayChange(cid, tid)
         && request.resource.size <= 100 * 1024 && request.resource.contentType == 'image/webp';
       allow delete: if verified() && file == 'sprite.webp' && member(cid) && mayChange(cid, tid);
+    }
+    match /handouts/{cid}/{folder}/{file} {
+      function me() { return request.auth.token.email.lower(); }
+      function isOwner() { return campaign(cid).ownerEmail == me(); }
+      allow read: if verified() && member(cid) && (folder == 'all' || folder == me() || isOwner());
+      // resource == null: only where no file is yet (an upload over a file can count as a create)
+      allow create: if verified() && member(cid) && (folder == 'all' || folder == me() || isOwner())
+        && resource == null
+        && file.matches('[A-Za-z0-9_-]{1,40}[.]webp')
+        && request.resource.size <= 1024 * 1024 && request.resource.contentType == 'image/webp';
+      allow delete: if verified() && member(cid) && isOwner();
     }
     match /sprites/{file} {
       allow read: if request.auth != null && request.auth.token.email_verified == true && player();

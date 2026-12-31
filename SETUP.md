@@ -203,6 +203,7 @@ GitHub Pages tells browsers to keep each file for 10 minutes, so after a push a 
 | `test/catching.html` | Throw a Ball dialog tests: open http://127.0.0.1:8765/test/catching.html |
 | `test/oracle.html` | Oracle tests: open http://127.0.0.1:8765/test/oracle.html |
 | `test/emoji.html` | Chat emoji tests (faces and :codes:): open http://127.0.0.1:8765/test/emoji.html |
+| `test/chat-extras.html` | Chat reactions, read markers, pinned scene and handout tests: open http://127.0.0.1:8765/test/chat-extras.html |
 | `test/housekeeping.html` | Old chat and roll clean-up and battle shrinking tests: open http://127.0.0.1:8765/test/housekeeping.html |
 | `test/rules.html` | Rules lookup (load, search, rules file) tests: open http://127.0.0.1:8765/test/rules.html |
 | `test/activities.html` | Recording days (EXP, Care, trainer battle funds, Travel Days) tests: open http://127.0.0.1:8765/test/activities.html |
@@ -221,6 +222,7 @@ GitHub Pages tells browsers to keep each file for 10 minutes, so after a push a 
 | `test/flows/battle.html` | Battles and Contests: starting a battle, Health, turns and rounds, ending it with Battle EXP, reopening and deleting; a new contest and its Talent Round: open http://127.0.0.1:8765/test/flows/battle.html |
 | `test/flows/world.html` | Region, Story, Rumors, Random NPC, Marts and Trades: places (GM notes and hidden ones kept from players), threads, NPCs, rumors, offering, accepting and declining trades: open http://127.0.0.1:8765/test/flows/world.html |
 | `test/flows/campaigns.html` | Campaigns, History and the pop-ups: rename, options, archive, close and open, undo, the dice, the oracle, the rules lookup and the chat: open http://127.0.0.1:8765/test/flows/campaigns.html |
+| `test/flows/storage.html` | Keeping stored data small: the GM's tidy on opening (old chat and rolls already on Discord, finished battles to one line), History's Load older and clear-out, the Bag's opening balance, the day end's undo record and Discord post (with a slow-down from Discord), chat emoji and stickers: open http://127.0.0.1:8765/test/flows/storage.html |
 | `firestore.rules` | Firestore security rules to paste into the console |
 | `firestore.indexes.json` | Turns off indexing of the `json` field, to save storage (see "Firestore index exemption") |
 
@@ -310,6 +312,15 @@ The **Breeding** screen (`#breeding`), from the **Eggs** card on a trainer's Pok
 - **Downtime Day…** on a pair spends the trainer's day (or night) taking her and a partner somewhere to relax. It shows on the Calendar, where it can be taken back. Their next check is DC 15, and an Egg from it is from that partner.
 - **Eggs** hold the mother's earliest stage and hatch after its Egg Cycle. ⚠️ The standard Pokedex doesn't name evolutions, so there the Egg holds the mother's own species with a "check species" badge: edit it. **Hatch** rolls the Pokemon at Rank 1, with 2 Friendship (⚠️ Rules/04 gives none), and 1d6 + 1 days until it can battle and train (a badge on its sheet).
 - **Buy and sell** at the Rules/04 prices. Anything not paid for is rolled. Special Pokemon have no price; Pseudo and Fossil aren't in the tables either, so type an agreed base. Money goes through the Bag. A sold Pokemon's sheet is removed (the History screen can bring it back).
+
+## Chat extras: reactions, read markers, the pinned scene and handouts
+
+- **Reactions:** hover a shared message (or tap the faint ☺+ on a phone) to add 👍 ❤️ 😂 😮 😢 or 🔥. Tap a reaction again to take it back. Whispers can't be reacted to, since every member can see reactions. They're kept in `reactions`, and the owner's tidy-up removes them with their messages.
+- **Read markers:** small faces under the newest shared message each other player has read, while the chat was open and on screen. Each person's marker is `seen/<their email>`, saved a few seconds after they read. Untick **Show the others how far I've read** under the message box to stop sharing yours: it's deleted, and nothing more is saved from that device.
+- **The pinned scene:** **📌 Set the scene** at the top of the chat. Where, weather and time, who's there, and what's happening (Markdown), dated today in the game. Anyone can change or clear it, and it's saved as `meta/scene`, so the History screen can undo a change. Fold it away with its title bar; it opens again when the scene changes.
+- **Handouts:** the 🖼 button in the message box sends a picture (a letter, a map, a poster) as a message, to everyone or as a whisper, as the message box is set. It's shrunk to 1600 pixels across and saved as a WebP of at most 1 MB, in the sprite bucket at `handouts/<campaign>/<all or the player's email>/<id>.webp`. The **Handouts** filter lists them all by in-game day, and keeps them after the chat's old messages are tidied away. Only the campaign owner can remove one. In this-browser-only mode the picture is kept in the record, at most 1024 pixels and 300 KB.
+
+**Rules:** these need the updated `firestore.rules` and `storage.rules`. Publish both (step 4 above, and **Storage → Rules**) **before** pushing the app: until then, reacting, read markers and handouts fail with a permission error. Deploy `firestore.indexes.json` again too, for the three new collections.
 
 ## Daily recap
 

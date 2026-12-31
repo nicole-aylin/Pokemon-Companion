@@ -185,6 +185,21 @@
       "collectionGroup": "gm_rumors",
       "fieldPath": "json",
       "indexes": []
+    },
+    {
+      "collectionGroup": "reactions",
+      "fieldPath": "json",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "seen",
+      "fieldPath": "json",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "handouts",
+      "fieldPath": "json",
+      "indexes": []
     }
   ]
 }

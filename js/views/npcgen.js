@@ -165,7 +165,10 @@ export function mount(root, ctx, param = '') {
       ${state.draft ? draftCard(state.draft) : `<div class="npc-empty"><p class="muted small">A d20 on each column, and a d10 on the Reaction scale for their attitude to the party. A trainer role (T) also rolls a team: Easy 1 Pokemon, Average 2, Hard 3, Very Hard 4, on the Tasmere 2d6 difficulty.</p>
         ${owner ? '' : '<p class="muted small">Every roll goes to the roll log, so an NPC you don\'t keep stays there.</p>'}
         <button class="primary big-end roll">Roll an NPC</button></div>`}`;
-    root.innerHTML = embed ? html : `<div class="st-bar"><a class="key" href="#rumors">← Rumors</a><a class="key" href="#story/people">← People</a></div><div class="rumor-dash solo"><section class="scr npc-col">${html}</section></div>`;
+    // as a Story tab: the same tabs as Threads, People, Factions and Rumors
+    const tabs = [['threads', 'Threads'], ['people', 'People'], ['factions', 'Factions'], ['rumors', 'Rumors'], ['npcgen', 'Random NPC']].map(([k, l]) => k === 'npcgen'
+      ? `<span class="chip tab on" role="tab" aria-selected="true">${l}</span>` : `<a class="chip tab" role="tab" aria-selected="false" href="${k === 'rumors' ? '#rumors' : `#story/${k}`}">${l}</a>`).join('');
+    root.innerHTML = embed ? html : `<div class="st-bar rm-bar"><div class="chips" role="tablist">${tabs}</div></div><div class="rumor-dash solo"><section class="scr npc-col">${html}</section></div>`;
   }
 
   root.addEventListener('click', e => {

@@ -3,7 +3,8 @@
 // each day end. Only the owner can delete chat and rolls (firestore.rules: append-only).
 //   - chat and rolls from more than CHAT_KEEP_DAYS real days ago go, but only from days whose
 //     day end was posted to Discord (days/{iso}.end.posted), so Discord keeps the record.
-//     Whispers are never posted, so they stay.
+//     Whispers are never posted, so they stay. Reactions on those days' messages go too.
+//     Handouts stay: their list (chat-extras.js) keeps them when their chat message goes.
 //   - a battle that ended more than BATTLE_KEEP_DAYS real days ago, with every award paid, is
 //     shrunk to a one-line result (slimBattle).
 export const CHAT_KEEP_DAYS = 30, BATTLE_KEEP_DAYS = 7;
@@ -42,6 +43,8 @@ export function tidy(camp, now = Date.now()) {
     if (posted.size) {
       out.chat = await camp.removeOlder('chat', cutoff, onDiscord);
       out.rolls = await camp.removeOlder('rolls', cutoff, onDiscord);
+      // reactions on those messages (chat-extras.js): each knows its message's day
+      await camp.removeOlder('reactions', cutoff, r => posted.has(r?.msgDate));
     }
     for (const b of camp.all('battles')) {
       if (!canSlim(b, now)) continue;

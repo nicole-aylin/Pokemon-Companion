@@ -34,7 +34,9 @@ import { newId } from './backend.js';
 // private_<email> collection, marked `_chat`, and are still shown.
 // rolls: the roll log, append-only. Only the newest ROLL_LIMIT are loaded; a screen that needs a
 // whole day's rolls fetches back to it (loadBackTo).
-export const SHARED = ['chat', 'rolls', 'history', 'notes', 'rules', 'regions', 'biomes', 'locations', 'swarms', 'meta',
+// reactions, seen, handouts: the chat's reactions, read markers and handouts (chat-extras.js).
+// The pinned scene is meta/scene.
+export const SHARED = ['chat', 'rolls', 'reactions', 'seen', 'handouts', 'history', 'notes', 'rules', 'regions', 'biomes', 'locations', 'swarms', 'meta',
   'trainers', 'pokemon', 'ledger', 'days', 'activities', 'marts', 'stock', 'trades', 'threads', 'npcs', 'countdowns', 'encounters', 'rumors', 'journeys', 'battles', 'contests', 'eggs', 'breeding'];
 // Owner only: hidden places, GM notes on places, hidden towns' mart stock, hidden threads, unmet NPCs,
 // unrevealed countdowns, every wild Pokemon list in full (gm_lists, region.js), unheard rumors, and the
@@ -44,13 +46,13 @@ export const COLLECTIONS = [...SHARED, ...GM_ONLY];
 // Shared collections only the owner can change, and ones only the owner can delete from: the same
 // lists as ownerWrites() and ownerDeletes() in firestore.rules. Keep them in step.
 export const OWNER_WRITES = ['rules', 'marts'];
-export const OWNER_DELETES = ['regions', 'biomes', 'locations', 'swarms', 'meta', 'threads', 'npcs', 'countdowns', 'rumors'];
+export const OWNER_DELETES = ['regions', 'biomes', 'locations', 'swarms', 'meta', 'threads', 'npcs', 'countdowns', 'rumors', 'battles'];
 // not recorded change by change. Mart stock is recorded by the roll log (restocks) and the ledger
 // (purchases), and undoing a purchase in the Bag puts it back on the shelf.
 // Battles and contests aren't either: each action saves the whole battle, so recording them made
 // most of the history. What a battle changes on sheets (Health, EXP, items used) is still recorded
 // there.
-const UNTRACKED = new Set(['chat', 'rolls', 'history', 'gm_history', 'rules', 'ledger', 'stock', 'gm_stock', 'battles', 'contests']);
+const UNTRACKED = new Set(['chat', 'rolls', 'reactions', 'seen', 'handouts', 'history', 'gm_history', 'rules', 'ledger', 'stock', 'gm_stock', 'battles', 'contests']);
 // What "Copy setup" copies into a new campaign: the world, not the play
 export const SETUP_COLLECTIONS = ['rules', 'regions', 'biomes', 'locations', 'meta', 'gm_locations', 'gm_notes', 'gm_lists', 'marts'];
 export const privateColl = email => `private_${String(email || '').toLowerCase()}`;
@@ -488,4 +490,42 @@ export async function importCollections(backend, cid, backup, onProgress) {
     done += list.length;
     onProgress?.(done, total);
   }
+}
+
+// ------------------------------------------------------------ deleting a campaign
+/** Where a trainer's uploaded sprite lives in the Storage bucket (sprites.js uses it too). */
+export const trainerSpritePath = (campaignId, trainerId) => `trainers/${campaignId}/${trainerId}/sprite.webp`;
+
+/** Every collection a campaign has: the shared and GM ones, and each person's private notes and
+ *  whispers, people who left or were removed included. */
+export function campaignCollections(c) {
+  const people = [...new Set([c.ownerEmail, ...(c.members || []), ...(c.formerMembers || [])].filter(Boolean).map(e => String(e).toLowerCase()))];
+  return [...COLLECTIONS, ...people.map(privateColl), ...people.map(whisperColl)];
+}
+
+/**
+ * Deletes a campaign and everything in it. With `deleteFile` (the Storage bucket is on), its
+ * trainers' uploaded sprites and its handouts' pictures go first: the bucket's rules look up the campaign and the trainer,
+ * so they can't be deleted once those are gone. Only paths in this campaign's own folder are
+ * tried (the rules allow no other). If a sprite fails, nothing else is deleted, and the error
+ * (marked `sprite`) is thrown, so deleting again tries the rest. The campaign record goes last,
+ * so one left part-way still shows in the list.
+ */
+export async function deleteCampaignData(backend, c, { deleteFile = null } = {}) {
+  if (deleteFile) {
+    try {
+      const trainers = await backend.fetchAll(c.id, 'trainers');
+      const paths = new Set([...trainers.values()].flatMap(t => [t?.sprite?.path, trainerSpritePath(c.id, t.id)])
+        .filter(p => typeof p === 'string' && p.startsWith(`trainers/${c.id}/`)));
+      // handouts (chat-extras.js): the table's, and ones whispered into a player's private collection
+      const people = [...new Set([c.ownerEmail, ...(c.members || []), ...(c.formerMembers || [])].filter(Boolean).map(e => String(e).toLowerCase()))];
+      const recs = [...(await backend.fetchAll(c.id, 'handouts')).values()];
+      for (const e of people) recs.push(...[...(await backend.fetchAll(c.id, privateColl(e))).values()].filter(d => d?._handout));
+      for (const h of recs) if (typeof h?.path === 'string' && h.path.startsWith(`handouts/${c.id}/`)) paths.add(h.path);
+      for (const p of paths) await deleteFile(p);
+    } catch (err) {
+      throw Object.assign(err instanceof Error ? err : new Error(String(err)), { sprite: true });
+    }
+  }
+  await backend.deleteCampaign(c.id, campaignCollections(c));
 }

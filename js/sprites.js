@@ -81,7 +81,7 @@ function uploaded(s) {
   return null;
 }
 /** Where a trainer's sprite goes in the bucket. */
-export const trainerSpritePath = (campaignId, trainerId) => `trainers/${campaignId}/${trainerId}/sprite.webp`;
+export { trainerSpritePath } from './store.js';
 /**
  * Checks a picked file is a sprite like the Pokemon ones: WebP (by its bytes, not only its name),
  * exactly 256 × 256 pixels, and at most 100 KB. Resolves to { ok, error }.
@@ -187,31 +187,32 @@ function fill(img) {
 // A sprite is fetched only once it's on screen or about to be (300px off), so a long list such as
 // the sticker picker downloads what's looked at, not every sprite in it. Without
 // IntersectionObserver (very old browsers) every one is fetched at once, as before.
-const near = 'IntersectionObserver' in self ? new IntersectionObserver(seen => {
-  for (const e of seen) if (e.isIntersecting) { near.unobserve(e.target); fill(e.target); }
-}, { rootMargin: '300px' }) : null;
-const forget = root => {
-  if (root.matches?.('img[data-sprite], img[data-upload]')) near.unobserve(root);
-  root.querySelectorAll?.('img[data-sprite], img[data-upload]').forEach(i => near.unobserve(i));
-};
-const queue = img => { if (img.dataset.filling) return; if (near) near.observe(img); else fill(img); };
-
-function fillAll(root) {
-  if (root.matches?.('img[data-sprite], img[data-upload]')) queue(root);
-  root.querySelectorAll?.('img[data-sprite], img[data-upload]').forEach(queue);
+/**
+ * Watches `root` for sprite images (img[data-sprite] or img[data-upload]) and calls `fillFn` on
+ * each once it's near the screen. Views put avatars on the page as HTML text, so new ones are
+ * picked up as they appear, and images taken off the page are no longer watched. Returns a
+ * function that stops watching.
+ */
+export function lazySprites(root, fillFn = fill, { margin = '300px' } = {}) {
+  const SEL = 'img[data-sprite], img[data-upload]';
+  const near = 'IntersectionObserver' in self ? new IntersectionObserver(seen => {
+    for (const e of seen) if (e.isIntersecting) { near.unobserve(e.target); fillFn(e.target); }
+  }, { rootMargin: margin }) : null;
+  const each = (n, fn) => { if (n.matches?.(SEL)) fn(n); n.querySelectorAll?.(SEL).forEach(fn); };
+  const queue = img => { if (img.dataset.filling) return; if (near) near.observe(img); else fillFn(img); };
+  each(root, queue);
+  const watch = new MutationObserver(changes => {
+    for (const c of changes) {
+      for (const n of c.addedNodes) if (n.nodeType === 1) each(n, queue);
+      // a redrawn list drops its old images: stop watching them
+      if (near) for (const n of c.removedNodes) if (n.nodeType === 1) each(n, img => near.unobserve(img));
+    }
+  });
+  watch.observe(root, { childList: true, subtree: true });
+  return () => { watch.disconnect(); near?.disconnect(); };
 }
 
-// Views put avatars on the page as HTML text, so this watches the page for new ones.
 if (spritesFromBucket) {
-  const start = () => {
-    fillAll(document.body);
-    new MutationObserver(changes => {
-      for (const c of changes) {
-        for (const n of c.addedNodes) if (n.nodeType === 1) fillAll(n);
-        // a redrawn list drops its old images: stop watching them
-        if (near) for (const n of c.removedNodes) if (n.nodeType === 1) forget(n);
-      }
-    }).observe(document.body, { childList: true, subtree: true });
-  };
+  const start = () => lazySprites(document.body);
   if (document.body) start(); else document.addEventListener('DOMContentLoaded', start);
 }

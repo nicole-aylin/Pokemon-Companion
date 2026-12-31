@@ -24,6 +24,7 @@ import { weatherOn } from '../weather.js';
 import { typeLoz, typeFill, categoryIcon, uiIcon } from '../icons.js';
 import { avatar } from '../sprites.js';
 import { throwDialog } from '../catching.js';
+import { stageEffects } from '../stages.js';
 
 const PHASES = { priority: 'Priority Phase', turns: 'Turn Order', crowd: 'Crowd Phase' };
 const STAT_LABEL = Object.fromEntries(B.STAGE_STATS);
@@ -38,7 +39,7 @@ export function mount(root, ctx, param = '') {
   const [head, encParam] = String(param || '').split('/');
   const id = head && head !== 'new' ? head : '';
   let pending = false;
-  const view = { sel: null, last: {}, mapHidden: false };   // the combatant shown in the middle panel, the last stat roll of each, and the map folded away
+  const view = { sel: null, last: {}, mapHidden: false, stagesOpen: new Set() };   // the combatant shown in the middle panel, the last stat roll of each, and the map folded away
 
   const battle = () => (id ? camp.get('battles', id) : null);
   const canEdit = rec => camp.isOwner || rec?.owner === me;
@@ -230,23 +231,26 @@ export function mount(root, ctx, param = '') {
     <section class="scr bt-order"><div class="lbl">${done ? 'At the end' : 'Turn order'}</div>
       <ol class="plain order-list">${inB.map(c => orderRow(b, c, sel)).join('') || '<li class="muted small">No one is in battle.</li>'}</ol>
       ${out.length ? `<div class="lbl">Not in battle</div><ol class="plain order-list">${out.map(c => orderRow(b, c, sel)).join('')}</ol>` : ''}
-      ${done ? '' : `<div class="row bt-add"><button class="add-foe small">Add Pokemon</button><button class="add-trainer small">Add trainer</button></div>`}
+      ${done ? '' : `<div class="row bt-add">${camp.isOwner ? '<button class="add-foe small">Add Pokemon</button>' : ''}<button class="add-trainer small">Add trainer</button></div>`}
     </section>
     ${sel ? focusHtml(b, sel, now) : '<section class="scr bt-focus"><p class="muted">No one in this battle yet.</p></section>'}
     <section class="scr bt-side">
       ${limitNotes(b)}
       <div class="lbl">Log</div>
-      ${(b.log || []).length ? `<ol class="plain battle-log">${[...b.log].reverse().slice(0, 80).map(l => `<li><span class="muted">R${esc(l.round)}</span> ${esc(l.text)}</li>`).join('')}</ol>` : '<p class="muted small">Nothing yet.</p>'}
+      ${(b.log || []).length ? `<ol class="plain battle-log">${[...b.log].reverse().slice(0, 80).map(l => `<li><span class="muted">R${esc(l.round)}</span> ${esc(logText(l.text))}</li>`).join('')}</ol>` : '<p class="muted small">Nothing yet.</p>'}
       ${done ? '' : fieldHtml(b)}
       ${b.crowd?.on && !done ? crowdHtml(b) : ''}
-      ${done ? '' : '<div class="row"><span class="spacer"></span><button class="danger small del-battle">Delete battle</button></div>'}
+      ${done || !camp.isOwner ? '' : '<div class="row"><span class="spacer"></span><button class="danger small del-battle">Delete battle</button></div>'}
     </section>
     </div>`;
   }
 
   // ---------------------------------------------------------------- the battle map
-  /** Who can move c's token: the owner, or whoever can change its sheet (a player's own trainer and Pokemon). */
-  const canMove = c => camp.isOwner || (!!c.ref?.coll && canEdit(camp.get(c.ref.coll, c.ref.id)));
+  /** Whose combatant c is: the GM's (every one), or a player's own trainer and Pokemon (its sheet is theirs).
+   *  🏠 A player controls only those, and sees only the name and picture of everyone else's. */
+  const mine = c => camp.isOwner || (!!c?.ref?.coll && canEdit(camp.get(c.ref.coll, c.ref.id)));
+  /** Who can move c's token: the same people. */
+  const canMove = mine;
   const onTurn = (b, c) => b.status !== 'done' && b.phase === 'turns' && b.turn === c.cid;
   const TILE_CLASS = { T: 'tree', R: 'rock', H: 'wall', L: 'lava', b: 'brush', w: 'water', p: 'path', s: 'sand', i: 'ice' };
   /** How c moves over terrain: a Pokemon's Movement from the dex (Swimming, Climbing, Flying,
@@ -295,14 +299,15 @@ export function mount(root, ctx, param = '') {
       const pct = c?.maxHealth ? Math.max(0, Math.min(100, c.health / c.maxHealth * 100)) : 0;
       const away = !mover || blocked ? '' : d === Infinity ? 'no way there' : `${d} square${d === 1 ? '' : 's'}`;
       const where = tile !== '.' ? `, ${M.TILE_NAMES[tile]}` : '';
-      const label = c ? `${c.name}, ${c.side === 'enemy' ? 'enemy' : 'party'}, ${c.health} of ${c.maxHealth} Health${where}` : `Square ${x + 1}, ${y + 1}${where}${blocked ? ': blocked' : away ? `, ${away}` : ''}`;
-      cells.push(`<button class="${cls}" data-x="${x}" data-y="${y}" aria-label="${esc(label)}" title="${esc(c ? `${c.name} · ${c.health}/${c.maxHealth}` : blocked ? `${M.TILE_NAMES[tile]}: blocks movement` : away)}">${c
-        ? `${avatar({ species: B.isPokemon(c) && c.species, gender: gender(c), label: c.name, bg: B.isPokemon(c) ? typeFill(B.defTypes(c)) : '#23262d', cls: 'gm-av', upload: spriteOf(c) })}<span class="gm-hp ${pct <= 50 ? 'low' : ''}"><span style="width:${pct}%"></span></span>`
+      const own = c && mine(c);
+      const label = c ? `${c.name}, ${c.side === 'enemy' ? 'enemy' : 'party'}${own ? `, ${c.health} of ${c.maxHealth} Health` : ''}${where}` : `Square ${x + 1}, ${y + 1}${where}${blocked ? ': blocked' : away ? `, ${away}` : ''}`;
+      cells.push(`<button class="${cls}" data-x="${x}" data-y="${y}" aria-label="${esc(label)}" title="${esc(c ? (own ? `${c.name} · ${c.health}/${c.maxHealth}` : c.name) : blocked ? `${M.TILE_NAMES[tile]}: blocks movement` : away)}">${c
+        ? `${avatar({ species: B.isPokemon(c) && c.species, gender: gender(c), label: c.name, bg: B.isPokemon(c) ? typeFill(B.defTypes(c)) : '#23262d', cls: 'gm-av', upload: spriteOf(c) })}${own ? `<span class="gm-hp ${pct <= 50 ? 'low' : ''}"><span style="width:${pct}%"></span></span>` : ''}`
         : ''}</button>`);
     }
     const it = c => (c.kind === 'trainer' ? 'their' : 'its');
     const note = !sel || done ? '' : !B.onMap(sel) ? `${esc(sel.name)} isn't on the map.`
-      : !canMove(sel) ? `${esc(sel.name)} is moved by ${sel.ref?.coll ? 'their player or ' : ''}the owner.`
+      : !canMove(sel) ? `${esc(sel.name)} is moved by ${sel.ref?.coll ? 'their player or ' : ''}the GM.`
       : turn ? `<strong>${esc(sel.name)}</strong>: ${left} of ${B.moveSpeed(sel)} squares left this turn${sel.sprint ? ' (Sprinting)' : ''}${mvLabel(mv) ? ` · ${esc(mvLabel(mv))}` : ''}. Tap a square to move.`
       : `<strong>${esc(sel.name)}</strong>: not ${it(sel)} turn, so a move is free (pushed, or setting up). Tap a square.`;
     return `<section class="scr bt-map">
@@ -352,19 +357,35 @@ export function mount(root, ctx, param = '') {
     const iv = B.initValue(c);
     const tr = c.trainerCid ? byCid(b, c.trainerCid) : null;
     const cur = c.cid === b.turn && b.phase === 'turns';
-    const sub = c.kind === 'trainer' ? `Trainer · PHY ${esc(c.phy || '?')}` : `${esc(c.kind === 'wild' ? 'Wild' : c.species && c.species !== c.name ? c.species : tr ? `${tr.name}'s` : 'Pokemon')} · R${c.rank}`;
+    const own = mine(c);
+    const sub = !own ? esc(c.kind === 'trainer' ? 'Trainer' : c.kind === 'wild' ? 'Wild' : tr ? `${tr.name}'s` : 'Pokemon')
+      : c.kind === 'trainer' ? `Trainer · PHY ${esc(c.phy || '?')}` : `${esc(c.kind === 'wild' ? 'Wild' : c.species && c.species !== c.name ? c.species : tr ? `${tr.name}'s` : 'Pokemon')} · R${c.rank}`;
     const stages = B.STAGE_STATS.filter(([k]) => c.stages?.[k]).map(([k, l]) => `${l.replace('Attack', 'Atk').replace('Defense', 'Def').replace('Speed', 'Spe')} ${c.stages[k] > 0 ? '+' : ''}${c.stages[k]}`);
-    const note = [...(c.status || []), ...stages, B.dead(c) ? 'Dead' : B.fainted(c) ? 'Fainted' : '', c.fled ? 'Fled' : '', c.joinNext && c.inBattle ? 'Joins next round' : '', c.dodge ? (c.kind === 'trainer' ? 'Dodge Dance' : 'Dodging') : '', c.hiding ? 'Hiding' : '', B.obscureOf(c, b) ? `${B.obscureOf(c, b)} Obscurement` : '', c.restrained ? 'Restrained' : '', c.priority && b.phase !== 'crowd' ? 'Priority' : ''].filter(Boolean);
+    const note = !own ? [c.fled ? 'Fled' : ''].filter(Boolean) : [...(c.status || []), ...stages, B.dead(c) ? 'Dead' : B.fainted(c) ? 'Fainted' : '', c.fled ? 'Fled' : '', c.joinNext && c.inBattle ? 'Joins next round' : '', c.dodge ? (c.kind === 'trainer' ? 'Dodge Dance' : 'Dodging') : '', c.hiding ? 'Hiding' : '', B.obscureOf(c, b) ? `${B.obscureOf(c, b)} Obscurement` : '', c.restrained ? 'Restrained' : '', c.priority && b.phase !== 'crowd' ? 'Priority' : ''].filter(Boolean);
     return `<li><button class="order-row pick-c ${c.cid === sel.cid ? 'sel' : ''} ${cur ? 'cur' : ''} ${B.fainted(c) || c.fled ? 'out' : ''}" data-cid="${esc(c.cid)}" aria-pressed="${c.cid === sel.cid}">
       <span class="init g" title="Turn order">${iv ?? '–'}</span>
       <span class="grow"><span class="order-name"><strong>${esc(c.name)}</strong><span class="small muted">${sub}</span></span>
-        <span class="pk-hp"><span class="bar thin ${pct <= 50 ? 'low' : ''}"><span style="width:${pct}%"></span></span><span class="small"><strong>${esc(c.health)}/${esc(c.maxHealth)}</strong></span></span>
+        ${own ? `<span class="pk-hp"><span class="bar thin ${pct <= 50 ? 'low' : ''}"><span style="width:${pct}%"></span></span><span class="small"><strong>${esc(c.health)}/${esc(c.maxHealth)}</strong></span></span>` : ''}
         ${note.length ? `<span class="order-note">${esc(note.join(' · '))}</span>` : ''}</span>
       <span class="side ${c.side === 'enemy' ? 'enemy' : 'party'}" title="${c.side === 'enemy' ? 'Enemy' : 'Party'}"></span></button></li>`;
   }
 
+  /** Someone else's combatant, for a player: its picture and name, and nothing to change. */
+  function othersFocus(b, c, now) {
+    const tr = c.trainerCid ? byCid(b, c.trainerCid) : null;
+    const acting = now && now.cid === c.cid;
+    const pk = B.isPokemon(c);
+    const who = `${acting ? 'Now acting · ' : ''}${c.side === 'enemy' ? (c.kind === 'wild' ? 'Wild · enemy' : 'Enemy') : 'Party'}${tr ? ` · ${esc(tr.name)}'s` : ''}`;
+    return `<section class="scr bt-focus others ${acting ? 'acting' : ''}" data-cid="${esc(c.cid)}">
+      <div class="pk-head">${avatar({ species: pk && c.species, gender: c.gender, label: c.name, bg: '#e9ebe6', cls: 'big', upload: spriteOf(c) })}
+        <div class="grow"><div class="lbl ${acting ? 'acting-lbl' : ''}">${who}</div><h2>${esc(c.name)}</h2></div></div>
+      <p class="muted small">${c.side === 'enemy' ? 'The GM runs' : `${tr ? esc(tr.name) : 'Its player'} and the GM run`} ${c.kind === 'trainer' ? 'this trainer' : 'this Pokemon'}.</p>
+    </section>`;
+  }
+
   /** The selected combatant: everything to play its turn. */
   function focusHtml(b, c, now) {
+    if (!mine(c)) return othersFocus(b, c, now);
     const done = b.status === 'done';
     const pct = c.maxHealth ? Math.max(0, Math.min(100, (c.health / c.maxHealth) * 100)) : 0;
     const tr = c.trainerCid ? byCid(b, c.trainerCid) : null;
@@ -386,9 +407,12 @@ export function mount(root, ctx, param = '') {
       c.tera ? `<span class="chip-i">💎 Tera ${esc(c.teraType)}</span>` : '', c.boss ? '<span class="chip-i">Boss</span>' : '',
       c.dirty ? '<span class="chip-i muted" title="Its sheet is updated from its player\'s device or the owner\'s">Sheet not updated yet</span>' : '',
       ...(c.status || []).map(s => `<span class="pill status">${esc(s)}${c.timers?.[s] && B.TIMED.includes(s) ? ` (${c.timers[s]})` : ''}${!done ? ` <button class="icon c-unstatus" data-s="${esc(s)}" aria-label="Remove ${esc(s)}">×</button>` : ''}</span>`),
+      (() => { const ob = B.obscureOf(c, b);
+        return ob ? `<span class="pill status obscure" title="Minus this on its attack and spot rolls (Rules/14)">${esc(ob)} Obscurement (−${B.OBSCURE[ob]})${!done ? ` <button class="icon c-unobscure" aria-label="Remove ${esc(ob)} Obscurement">×</button>` : ''}</span>` : ''; })(),
       done ? '' : (() => { const ob = B.obscureOf(c, b);
-        return `<select class="c-obscure add-chip ${ob ? 'on' : ''}" aria-label="Obscurement" title="Obscurement around ${esc(c.name)}: minus this on its attack and spot rolls (Rules/14)">${Object.entries(B.OBSCURE).map(([k, n]) => `<option value="${k}" ${ob === k ? 'selected' : ''}>${k ? `${k} Obscurement (−${n})` : 'No Obscurement'}</option>`).join('')}</select>`; })(),
-      done ? '' : `<select class="c-status add-chip" aria-label="Add a status condition"><option value="">+ Status</option>${C.STATUSES.filter(s => !(c.status || []).includes(s)).map(s => `<option>${esc(s)}</option>`).join('')}</select>`,
+        return `<select class="c-cond add-chip" aria-label="Add a condition or Obscurement"><option value="">+ Condition</option>
+          <optgroup label="Status">${C.STATUSES.filter(s => !(c.status || []).includes(s)).map(s => `<option value="s:${esc(s)}">${esc(s)}</option>`).join('')}</optgroup>
+          <optgroup label="Obscurement (Rules/14)">${Object.entries(B.OBSCURE).filter(([k]) => k && k !== ob).map(([k, n]) => `<option value="o:${k}">${k} Obscurement (−${n})</option>`).join('')}</optgroup></select>`; })(),
     ].join('');
     const last = view.last[c.cid];
     const moves = pk ? movesOf(c) : [];
@@ -403,11 +427,14 @@ export function mount(root, ctx, param = '') {
           <span>${done ? `<strong>${esc(c.health)}</strong>` : `<input type="number" class="c-health hp-in" value="${esc(c.health)}" min="${esc(c.deathAt)}" max="${esc(c.maxHealth)}" aria-label="${esc(c.name)} Health" inputmode="numeric">`}<strong> / ${esc(c.maxHealth)}</strong></span></div>
           <span class="bar ${pct <= 50 ? 'low' : ''}"><span style="width:${pct}%"></span></span></div>
         ${done ? '' : `<button class="pm hp" data-d="1" aria-label="Heal 1">+</button>`}</div>
-      ${!done ? `<div><div class="lbl-row"><span class="lbl">Stages · −12 to +12 · halved, rounding up</span><button class="link small stage-reset">Reset</button></div>
+      ${!done ? (() => { const set = B.STAGE_STATS.filter(([k]) => +c.stages?.[k]);
+        return `<details class="stage-fold" data-fold="${esc(c.cid)}" ${view.stagesOpen.has(c.cid) ? 'open' : ''}><summary><span class="lbl">Stages</span>
+          <span class="stage-sum">${set.length ? set.map(([k]) => { const v = +c.stages[k]; return `<span class="${v > 0 ? 'pos' : 'neg'}">${esc(SH[k])} ${v > 0 ? '+' : ''}${v}</span>`; }).join(' ') : '<span class="muted">all 0</span>'}</span></summary>
+        <div class="lbl-row"><span class="lbl muted">−12 to +12 · moves apply theirs · change by hand here</span><button class="link small stage-reset">Reset</button></div>
         <div class="stage-grid">${B.STAGE_STATS.map(([k, l]) => { const v = +c.stages?.[k] || 0;
           return `<div class="stage-cell ${v ? 'set' : ''}"><button class="st stage-btn" data-k="${k}" data-d="-1" aria-label="Lower ${l}">−</button>
             <span><span class="lbl">${esc(SH[k])}</span><strong class="${v > 0 ? 'pos' : v < 0 ? 'neg' : ''}">${v > 0 ? '+' : ''}${v}</strong></span>
-            <button class="st stage-btn" data-k="${k}" data-d="1" aria-label="Raise ${l}">+</button></div>`; }).join('')}</div></div>` : ''}
+            <button class="st stage-btn" data-k="${k}" data-d="1" aria-label="Raise ${l}">+</button></div>`; }).join('')}</div></details>`; })() : ''}
       ${c.kind === 'trainer' ? archetypeBlock(b, c) : ''}
       ${!pk && !done && c.inBattle && !c.fled ? trainerBlock(b, c) : ''}
       ${pk && !B.fainted(c) ? `<div><div class="lbl" style="margin-bottom:6px">Roll a stat · die + Rank + stage</div>
@@ -600,19 +627,25 @@ export function mount(root, ctx, param = '') {
     };
   }
 
+  /** 🏠 Players don't see Health in the log: "(14 → 8)" is left out for them. */
+  const logText = t => (camp.isOwner ? t : String(t || '').replace(/\s\(-?\d+ → -?\d+\)/g, ''));
+  const endBtn = () => (camp.isOwner ? '<span class="spacer"></span><button class="end-battle">End the battle…</button>' : '');
   function phaseHtml(b, now) {
     if (b.phase === 'priority') {
-      return `<p class="small">Declare <strong>Terastallization</strong>${teraOn() ? '' : ' (off in this campaign)'}, <strong>priority moves</strong>, voluntary <strong>swaps</strong> and <strong>SOS</strong> calls (Rules/07). Tick <em>Priority</em> on a Pokemon using a priority move: it goes first this round. A voluntary swap uses both the trainer's and the Pokemon's action.</p>
-        ${fieldNow(b)}<div class="row wrap"><button class="primary begin-turns">Begin Turn Order</button><span class="spacer"></span><button class="end-battle">End the battle…</button></div>`;
+      // only what can happen in this battle: Tera when the campaign has it, SOS when a wild Pokemon could call
+      const sos = b.combatants.some(c => c.side === 'enemy' && !c.trainerCid && B.isPokemon(c) && c.inBattle && !B.fainted(c)) && b.sosFailed !== b.round;
+      const can = [teraOn() && 'Terastallization', 'priority moves (tick <em>Priority</em>)', 'swaps', sos && 'SOS calls'].filter(Boolean);
+      return `<p class="small">Declare ${can.length > 1 ? `${can.slice(0, -1).join(', ')} and ${can.at(-1)}` : can[0]}, then begin Turn Order (Rules/07).</p>
+        ${fieldNow(b)}<div class="row wrap"><button class="primary begin-turns">Begin Turn Order</button>${endBtn()}</div>`;
     }
     if (b.phase === 'turns') {
       const next = B.nextUp({ ...b, acted: [...(b.acted || []), b.turn] });
       return `<p>${now ? `<strong>${esc(now.name)}'s turn.</strong> ${now.kind === 'trainer' ? 'Move up to their Physique die in squares, and take a Trainer Action.' : 'Move up to its movement speed, then a Pokemon Action: a move, Dodge, Flee, Hide or Sprint.'}` : 'Everyone has acted.'}</p>
         ${fieldNow(b)}<div class="row wrap"><button class="primary end-turn">${next ? `End turn: ${esc(next.name)} next` : 'End turn: Cleanup Phase'}</button>
-<span class="spacer"></span><button class="end-battle">End the battle…</button></div>`;
+${endBtn()}</div>`;
     }
     return `<p class="small">Each player not battling may Cheer for a Pokemon in battle (Rules/07). Then the next round starts.</p>
-      ${fieldNow(b)}<div class="row wrap"><button class="primary next-round">Next round</button><span class="spacer"></span><button class="end-battle">End the battle…</button></div>`;
+      ${fieldNow(b)}<div class="row wrap"><button class="primary next-round">Next round</button>${endBtn()}</div>`;
   }
 
   function fieldHtml(b) {
@@ -676,7 +709,7 @@ export function mount(root, ctx, param = '') {
       if (b.phase === 'priority' && c.side === 'enemy' && !c.trainerCid && b.sosFailed !== b.round) btn.push('<button class="sos" title="50% chance another Pokemon comes to its defense (Rules/07)">SOS call</button>');
     }
     if (c.kind === 'trainer' && live && teraOn() && b.phase === 'priority' && !(b.teraBy || []).includes(c.cid)) btn.push('<button class="tera">Terastallize…</button>');
-    if (B.isPokemon(c) && c.inBattle) btn.push(`<button class="return" ${off(swapNow || B.fainted(c))}>Return</button>`);
+    if (B.isPokemon(c) && c.inBattle) btn.push(`<button class="return" ${off(swapNow || B.fainted(c))} ${B.fainted(c) ? '' : 'title="A voluntary swap uses both the trainer\'s and the Pokemon\'s action (Rules/07)"'}>Return</button>`);
     if (B.isPokemon(c) && !c.inBattle && !c.fled && !c.outcome && !B.fainted(c)) btn.push(`<button class="primary send-out" ${off(swapNow)}>Send out</button>`);
     if (B.isPokemon(c) && c.inBattle && !c.fled) btn.push(`<button class="fled" ${off(now)}>Flee</button>`);
     return `<div class="row wrap bt-actions">${btn.join('')}</div>`;
@@ -700,7 +733,7 @@ export function mount(root, ctx, param = '') {
     return `<p><strong>${esc(r.label || 'Ended')}</strong>${r.exp ? `: a ${esc(r.exp.difficulty)} battle (the enemy's best Rank ${r.exp.best}, the party's average ${r.exp.avg}${r.exp.extra ? `, ${r.exp.extra} extra enemy Pokemon` : ''}), ${r.exp.yield} EXP each.` : '.'}</p>
       ${awards.length ? `<ul class="small">${awards.map(a => `<li>${esc(a.name)}: ${a.exp ? `${a.exp} EXP` : '1 Fatigue'} ${a.done ? '✓' : '<span class="muted">(waiting for their player\'s device or the owner\'s)</span>'}</li>`).join('')}</ul>` : ''}
       ${r.prize ? `<p class="small">${esc(r.prize)}</p>` : ''}
-      <div class="row wrap"><button class="small reopen">Reopen</button><span class="spacer"></span><button class="danger small del-battle">Delete</button></div>`;
+      ${camp.isOwner ? '<div class="row wrap"><button class="small reopen">Reopen</button><span class="spacer"></span><button class="danger small del-battle">Delete</button></div>' : ''}`;
   }
 
   // ---------------------------------------------------------------- a new battle
@@ -929,6 +962,32 @@ export function mount(root, ctx, param = '') {
     f.onsubmit = ev => { ev.preventDefault(); resolve(f, cid); };
   }
 
+  /** Gives a combatant a status condition, if it can have it (Rules/13). */
+  function addStatus(cid, s) {
+    return change(b => {
+      const c = byCid(b, cid);
+      const why = B.cannotGain(c, s, b);
+      if (why) { toast(why, { error: true }); return false; }
+      const n = B.gainStatus(c, s, plain(`${c.name}: how long ${s} lasts (1d4 + 1 rounds)`));
+      c.dirty = true;
+      addLog(b, `${c.name} is ${s}${B.TIMED.includes(s) ? ` for ${n} rounds` : ''}.`);
+    }, 'Battle: status');
+  }
+  /** Applies a move's stage changes (as its text gives them, within ±12) and logs them. */
+  function applyStages(x, list, moveName, aCid, tCid, special = '') {
+    const parts = [];
+    for (const { who, k, n } of list) {
+      const c = byCid(x, who === 'self' ? aCid : tCid);
+      if (!c || B.fainted(c)) continue;
+      const was = +c.stages?.[k] || 0, now = B.addStage(was, n);
+      c.stages = { ...B.emptyStages(), ...c.stages, [k]: now };
+      parts.push(now === was ? `${c.name} ${STAT_LABEL[k]} stays ${now > 0 ? '+' : ''}${now} (at the limit)` : `${c.name} ${STAT_LABEL[k]} ${now > 0 ? '+' : ''}${now}`);
+    }
+    if (special === 'haze') { for (const c of x.combatants) c.stages = B.emptyStages(); parts.push('every combatant\'s stages are back to 0'); }
+    if (special === 'invert') { const c = byCid(x, tCid); if (c) { c.stages = Object.fromEntries(Object.entries({ ...B.emptyStages(), ...c.stages }).map(([k, v]) => [k, -v || 0])); parts.push(`${c.name}'s stages flip`); } }
+    if (parts.length) addLog(x, `${moveName}: ${parts.join(', ')} (stages).`);
+  }
+
   async function resolve(f, cid) {
     const b = battle(), a = byCid(b, cid), t = byCid(b, f.tgt.value);
     const out = f.querySelector('.attack-result');
@@ -966,17 +1025,27 @@ export function mount(root, ctx, param = '') {
     } else lines.push(`${a.name} uses ${mv.name} on ${t.name}: ${noRoll}`);
     const dmg = hit ? B.damage(a, t, mv, b, { crit }) : null;
     const recoil = dmg?.total && B.hasRecoil(mv) ? B.recoilOf(dmg.total) : 0;
+    // stage changes from the move's text (stages.js), applied on a hit; "may" ones after a successful roll
+    const se = stageEffects(mv);
+    const stageList = list => list.map(({ who, k, n }) => `${who === 'self' ? a.name : t.name} ${STAT_LABEL[k]} ${n > 0 ? '+' : ''}${n}`).join(', ');
+    const special = se.special === 'haze' ? 'every combatant\'s stages go back to 0' : se.special === 'invert' ? `${t.name}'s stages flip` : '';
+    const autoStages = hit && (se.sure.length || special);
+    const stageNote = [autoStages ? `<p class="small"><strong>Stages</strong> (applied): ${esc([stageList(se.sure), special].filter(Boolean).join('; '))}.</p>` : '',
+      hit && se.may.length ? `<p class="small">If the secondary effect happens: ${esc(stageList(se.may))} (applied with the roll).</p>` : '',
+      hit && se.manual.length ? `<p class="small warn-text">Apply by hand if it applies: ${esc(se.manual.join(' '))}</p>` : ''].join('');
     out.innerHTML = `<div class="day-result"><p><strong>${esc(lines[0])}</strong></p>
       ${ex ? `<p class="muted small">Attacking: ${esc(ex.att)}${ex.why.length ? ` (${esc(ex.why.join(', '))})` : ''} · Defending: ${esc(ex.def)}${ex.defWhy.length ? ` (${esc(ex.defWhy.join(', '))})` : ''}</p>` : ''}
-      ${dmg ? (dmg.total || dmg.immune ? `<p>${dmg.immune ? esc(dmg.note) : `<strong>${esc(dmg.total)} damage</strong>: ${esc(dmg.steps.map(([l, n]) => `${l} ${n > 0 ? '+' : ''}${n}`).join(', '))}${dmg.total === 1 ? ' (at least 1)' : ''}`}</p>` : `<p class="small">${esc(dmg.note)}: apply its effect by hand.</p>`) : ''}
+      ${dmg ? (dmg.total || dmg.immune ? `<p>${dmg.immune ? esc(dmg.note) : `<strong>${esc(dmg.total)} damage</strong>: ${esc(dmg.steps.map(([l, n]) => `${l} ${n > 0 ? '+' : ''}${n}`).join(', '))}${dmg.total === 1 ? ' (at least 1)' : ''}`}</p>` : (autoStages && !se.manual.length ? '' : `<p class="small">${esc(dmg.note)}: apply ${autoStages ? 'the rest of ' : ''}its effect by hand.</p>`)) : ''}
+      ${stageNote}
       <div class="row wrap">${dmg?.total ? `<button type="button" class="primary apply-dmg">Apply ${esc(dmg.total)} damage to ${esc(t.name)}${recoil ? ` and ${recoil} recoil to ${esc(a.name)}` : ''}</button>` : ''}
         ${hit && B.hasMay(mv) ? '<button type="button" class="roll-may">Roll the secondary effect ("may")</button>' : ''}</div><div class="may-result small"></div></div>`;
     // the result also shows in the attacker's green box on the battle screen
-    showRoll(cid, { total: attR ? attR.total : '—' }, `${mv.name} on ${t.name}: ${attR ? `${attR.total} vs ${defR.total}, ` : ''}${hit ? (crit ? 'critical hit' : 'hit') : 'miss'}${dmg?.total ? `, ${dmg.total} damage` : dmg?.immune ? ', immune' : ''}`);
+    showRoll(cid, { total: attR ? attR.total : '—' }, `${mv.name} on ${t.name}: ${attR ? `${attR.total} vs ${defR.total}, ${hit ? (crit ? 'critical hit' : 'hit') : 'miss'}` : 'no roll'}${dmg?.total ? `, ${dmg.total} damage` : dmg?.immune ? ', immune' : ''}${autoStages && se.sure.length ? `, ${stageList(se.sure)}` : ''}`);
     await change(x => {
       spend(x);
       addLog(x, `${lines[0].replace(/[.!]$/, '')}${/!$/.test(lines[0]) ? '!' : '.'}${dmg && dmg.immune ? ` ${dmg.note}.` : ''}`);
       if (x.cheer) { if (x.cheer[a.cid]) x.cheer[a.cid].att = 0; if (x.cheer[t.cid]) x.cheer[t.cid].def = 0; }
+      if (hit) applyStages(x, se.sure, mv.name, a.cid, t.cid, se.special);
     }, 'Battle: a move');
     f._preview();
     const ap = out.querySelector('.apply-dmg');
@@ -998,7 +1067,7 @@ export function mount(root, ctx, param = '') {
       const r2 = logRoll(`${t.dice?.hp || 'd4'}! + ${t.rank || +t.level || 1}`, `${t.name}: resisting ${mv.name}'s secondary effect (HP)`);
       const ok = r1.total >= r2.total;
       out.querySelector('.may-result').textContent = `${formatResult(r1)} vs ${formatResult(r2)}: ${ok ? 'the effect happens' : 'no effect'}.`;
-      await change(x => addLog(x, `${mv.name}'s secondary effect on ${t.name}: ${r1.total} vs ${r2.total}, ${ok ? 'it happens' : 'no effect'}.`), 'Battle: secondary effect');
+      await change(x => { addLog(x, `${mv.name}'s secondary effect on ${t.name}: ${r1.total} vs ${r2.total}, ${ok ? 'it happens' : 'no effect'}.`); if (ok) applyStages(x, se.may, mv.name, a.cid, t.cid); }, 'Battle: secondary effect');
     };
   }
 
@@ -1055,11 +1124,12 @@ export function mount(root, ctx, param = '') {
   }
   function addTrainerDialog() {
     const b = battle();
-    const free = trainers().filter(t => !b.combatants.some(c => c.ref?.id === t.id));
+    // a player adds only their own trainer; an opposing trainer is the GM's
+    const free = trainers().filter(t => !b.combatants.some(c => c.ref?.id === t.id) && (camp.isOwner || canEdit(t)));
     const m = modal('Add a trainer', `<form class="form">
       <label>A party trainer <select name="tid"><option value="">None</option>${free.map(t => `<option value="${esc(t.id)}">${esc(t.name)}</option>`).join('')}</select></label>
-      <label>Or an opposing trainer <input name="foe" maxlength="60" placeholder="Their name"></label>
-      <div class="two"><label class="small">Their Physique <select name="phy">${[4, 6, 8, 10, 12].map(n => `<option ${n === 6 ? 'selected' : ''}>d${n}</option>`).join('')}</select></label><label class="small">Level <input name="level" type="number" min="0" max="10" value="0"></label></div>
+      ${camp.isOwner ? `<label>Or an opposing trainer <input name="foe" maxlength="60" placeholder="Their name"></label>
+      <div class="two"><label class="small">Their Physique <select name="phy">${[4, 6, 8, 10, 12].map(n => `<option ${n === 6 ? 'selected' : ''}>d${n}</option>`).join('')}</select></label><label class="small">Level <input name="level" type="number" min="0" max="10" value="0"></label></div>` : ''}
       <div class="row end"><button type="button" class="cancel">Cancel</button><button class="primary">Add</button></div></form>`);
     const f = m.el.querySelector('form');
     m.el.querySelector('.cancel').onclick = m.close;
@@ -1071,7 +1141,7 @@ export function mount(root, ctx, param = '') {
           joinBattle(x, tc); x.combatants.push(tc);
           for (const p of teamOf(t.id)) x.combatants.push(B.fromPokemon(p, tc.cid));
           addLog(x, `${t.name} joins the battle.`);
-        } else if (f.foe.value.trim()) {
+        } else if (f.foe?.value.trim()) {
           const tc = B.foeTrainer({ name: f.foe.value.trim(), phy: f.phy.value, level: +f.level.value || 0 });
           joinBattle(x, tc); x.combatants.push(tc);
           addLog(x, `${tc.name} joins the enemy side.`);
@@ -1194,6 +1264,12 @@ export function mount(root, ctx, param = '') {
     const btn = e.target.closest('button');
     if (!btn) return;
     const cid = btn.closest('[data-cid]')?.dataset.cid || btn.dataset.cid;
+    // 🏠 a player acts only for their own trainer and Pokemon; ending, reopening, deleting and adding Pokemon are the GM's
+    if (!camp.isOwner) {
+      const b0 = battle();
+      if (btn.matches('.end-battle, .reopen, .del-battle, .add-foe')) return toast('Only the GM can do that.', { error: true });
+      if (b0 && cid && !btn.matches('.pick-c') && !mine(byCid(b0, cid))) return toast('Only its player or the GM can do that.', { error: true });
+    }
     if (btn.matches('.new-battle')) return newBattleDialog();
     if (btn.matches('.gm-cell')) return mapTap(+btn.dataset.x, +btn.dataset.y);
     if (btn.matches('.map-toggle')) { view.mapHidden = !view.mapHidden; return draw(); }
@@ -1301,6 +1377,7 @@ export function mount(root, ctx, param = '') {
     }
     if (!cid) return;
     if (btn.matches('.hp')) return change(b => { const c = byCid(b, cid); const n = +btn.dataset.d; const h = n < 0 ? B.hurt(c, -n) : B.heal(c, n); c.dirty = true; if (h.fainted) addLog(b, `${c.name} faints.`); if (h.died) addLog(b, `${c.name} has died (Rules/03).`); }, 'Battle: Health');
+    if (btn.matches('.c-unobscure')) return change(b => { const c = byCid(b, cid); c.obscure = ''; addLog(b, `${c.name} is out of the Obscurement.`); }, 'Battle: Obscurement');
     if (btn.matches('.c-unstatus')) return change(b => { const c = byCid(b, cid); B.loseStatus(c, btn.dataset.s); c.dirty = true; addLog(b, `${c.name} is no longer ${btn.dataset.s}.`); }, 'Battle: status');
     if (btn.matches('.stage-btn')) return change(b => { const c = byCid(b, cid); const k = btn.dataset.k; c.stages = { ...c.stages, [k]: Math.max(-B.STAGE_MAX, Math.min(B.STAGE_MAX, (c.stages?.[k] || 0) + +btn.dataset.d)) }; addLog(b, `${c.name}: ${STAT_LABEL[k]} stage ${c.stages[k] > 0 ? '+' : ''}${c.stages[k]}.`); }, 'Battle: stage');
     if (btn.matches('.sos') && cid) { btn.disabled = true; return sosCall(cid); }
@@ -1310,27 +1387,25 @@ export function mount(root, ctx, param = '') {
     if (btn.matches('.fled')) return change(b => { const c = byCid(b, cid); c.fled = true; c.inBattle = false; addLog(b, `${c.name} flees.`); }, 'Battle: fled');
   });
 
+  // a folded Stages panel stays as it was left when the screen redraws
+  root.addEventListener('toggle', e => { const d = e.target; if (d.matches?.('.stage-fold')) d.open ? view.stagesOpen.add(d.dataset.fold) : view.stagesOpen.delete(d.dataset.fold); }, true);
   root.addEventListener('change', async e => {
     const el = e.target;
     const cid = el.closest('[data-cid]')?.dataset.cid;
+    if (!camp.isOwner && cid && battle() && !mine(byCid(battle(), cid))) { toast('Only its player or the GM can do that.', { error: true }); return draw(); }
     if (el.matches('.c-health') && cid) {
       return change(b => { const c = byCid(b, cid); const v = Math.max(c.deathAt, Math.min(c.maxHealth, Math.round(+el.value || 0))); const was = c.health; c.health = v; c.dirty = true; if (was > 0 && v <= 0) { c.status = []; c.timers = {}; addLog(b, `${c.name} faints.`); } if (was > c.deathAt && v <= c.deathAt) addLog(b, `${c.name} has died (Rules/03).`); }, 'Battle: Health');
+    }
+    if (el.matches('.c-cond') && cid && el.value) {
+      const [kind, ...rest] = el.value.split(':'), v = rest.join(':');
+      if (kind === 'o') return change(b => { const c = byCid(b, cid); c.obscure = v; addLog(b, `${c.name} is in ${v} Obscurement: −${B.OBSCURE[v]} to its attack and spot rolls.`); }, 'Battle: Obscurement');
+      if (kind === 's') return addStatus(cid, v);
     }
     if (el.matches('.c-obscure') && cid) {
       const v = el.value;
       return change(b => { const c = byCid(b, cid); c.obscure = v; addLog(b, v ? `${c.name} is in ${v} Obscurement: −${B.OBSCURE[v]} to its attack and spot rolls.` : `${c.name} is out of the Obscurement.`); }, 'Battle: Obscurement');
     }
-    if (el.matches('.c-status') && cid && el.value) {
-      const s = el.value;
-      return change(b => {
-        const c = byCid(b, cid);
-        const why = B.cannotGain(c, s, b);
-        if (why) { toast(why, { error: true }); return false; }
-        const n = B.gainStatus(c, s, plain(`${c.name}: how long ${s} lasts (1d4 + 1 rounds)`));
-        c.dirty = true;
-        addLog(b, `${c.name} is ${s}${B.TIMED.includes(s) ? ` for ${n} rounds` : ''}.`);
-      }, 'Battle: status');
-    }
+    if (el.matches('.c-status') && cid && el.value) return addStatus(cid, el.value);
     if (el.matches('.prio') && cid) return change(b => { byCid(b, cid).priority = el.checked; }, 'Battle: priority');
     if (el.matches('.map-theme')) {
       const theme = el.value;

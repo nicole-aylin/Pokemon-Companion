@@ -338,6 +338,80 @@ await t('backup import: known collections only, with progress', async () => {
   eq(progress, [[2, 5], [3, 5], [4, 5]]);
 });
 
+await t('saving with { history: false } adds no history entry; a plain save does', async () => {
+  const c = campaign();
+  await c.put('days', { id: 'd1', date: '2026-01-01' }, 'Day', { history: false });
+  eq(hist(c).length, 0);
+  await c.put('days', { id: 'd1', date: '2026-01-01', ended: true }, 'Ended');
+  eq(hist(c).map(h => h.label), ['Ended']);
+});
+
+await t("a campaign's collections: shared, GM, and each person's private notes and whispers, former members too", () => {
+  const all = St.campaignCollections({ ownerEmail: 'GM@x', members: ['gm@x', 'pat@x'], formerMembers: ['sam@x'] });
+  eq(all.slice(0, St.COLLECTIONS.length), St.COLLECTIONS);
+  eq(all.slice(St.COLLECTIONS.length), ['private_gm@x', 'private_pat@x', 'private_sam@x', 'whispers_gm@x', 'whispers_pat@x', 'whispers_sam@x']);
+});
+
+function deleting(trainers, { failOn, handouts = [], priv = {} } = {}) {
+  const log = [];
+  const be = {
+    fetchAll: async (cid, coll) => {
+      log.push(['fetch', coll]);
+      const list = coll === 'trainers' ? trainers : coll === 'handouts' ? handouts : priv[coll] || [];
+      return new Map(list.map(t => [t.id, t]));
+    },
+    deleteCampaign: async (cid, colls) => { log.push(['data', cid, colls.length]); },
+  };
+  const deleteFile = async p => { if (p === failOn) throw Object.assign(new Error('nope'), { code: 'storage/unauthorized' }); log.push(['file', p]); };
+  return { be, deleteFile, log };
+}
+const C1 = { id: 'c1', ownerEmail: 'gm@x', members: ['gm@x'] };
+
+await t('deleting a campaign: trainer sprites first, only in its own folder, then the data', async () => {
+  const { be, deleteFile, log } = deleting([
+    { id: 't1', sprite: { path: 'trainers/c1/t1/sprite.webp', v: 2 } },
+    { id: 't2' },
+    { id: 't3', sprite: { path: 'trainers/other/t3/sprite.webp' } },   // not this campaign's: the rules would refuse it
+  ]);
+  await St.deleteCampaignData(be, C1, { deleteFile });
+  eq(log, [['fetch', 'trainers'], ['fetch', 'handouts'], ['fetch', 'private_gm@x'], ['file', 'trainers/c1/t1/sprite.webp'], ['file', 'trainers/c1/t2/sprite.webp'], ['file', 'trainers/c1/t3/sprite.webp'],
+    ['data', 'c1', St.COLLECTIONS.length + 2]]);
+  eq(St.trainerSpritePath('c1', 't1'), 'trainers/c1/t1/sprite.webp');
+});
+
+await t("deleting a campaign: a sprite that can't be removed stops it before any data goes", async () => {
+  const { be, deleteFile, log } = deleting([{ id: 't1' }, { id: 't2' }], { failOn: 'trainers/c1/t1/sprite.webp' });
+  let err;
+  try { await St.deleteCampaignData(be, C1, { deleteFile }); } catch (e) { err = e; }
+  eq([err?.sprite, err?.code], [true, 'storage/unauthorized']);
+  eq(log, [['fetch', 'trainers'], ['fetch', 'handouts'], ['fetch', 'private_gm@x']], 'no data deleted, and no later sprites tried');
+});
+
+await t("deleting a campaign: its handouts' pictures go too, the table's and whispered ones, only in its own folder", async () => {
+  const C2 = { id: 'c1', ownerEmail: 'gm@x', members: ['gm@x', 'pat@x'] };
+  const { be, deleteFile, log } = deleting([], {
+    handouts: [{ id: 'h1', path: 'handouts/c1/all/h1.webp' }, { id: 'h2', path: 'handouts/other/all/h2.webp' }, { id: 'h3', data: 'data:image/webp;base64,AA==' }],
+    priv: { 'private_pat@x': [{ id: 'h4', _handout: true, path: 'handouts/c1/pat@x/h4.webp' }, { id: 'n1', path: 'handouts/c1/pat@x/not-a-handout.webp' }] },
+  });
+  await St.deleteCampaignData(be, C2, { deleteFile });
+  eq(log.filter(l => l[0] === 'file').map(l => l[1]), ['handouts/c1/all/h1.webp', 'handouts/c1/pat@x/h4.webp']);
+});
+
+await t('deleting a campaign without the bucket (this browser only): just the data', async () => {
+  const { be, log } = deleting([{ id: 't1' }]);
+  await St.deleteCampaignData(be, C1);
+  eq(log, [['data', 'c1', St.COLLECTIONS.length + 2]]);
+});
+
+await t("firestore.indexes.json turns off the json field's index in every collection, and nothing else", async () => {
+  const file = await (await fetch('../firestore.indexes.json', { cache: 'no-store' })).json();
+  eq(file.indexes, []);
+  eq(file.fieldOverrides.map(o => o.collectionGroup).sort(), [...St.COLLECTIONS].sort());
+  eq(file.fieldOverrides.every(o => o.fieldPath === 'json' && Array.isArray(o.indexes) && !o.indexes.length), true);
+  const fb = await (await fetch('../firebase.json', { cache: 'no-store' })).json();
+  eq(fb.firestore.indexes, 'firestore.indexes.json');
+});
+
 await t('describing an entry', () => {
   eq(St.describe({ coll: 'notes', before: null, after: {} }), 'Added note');
   eq(St.describe({ coll: 'notes', before: {}, after: null }), 'Deleted note');

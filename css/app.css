@@ -294,12 +294,6 @@ details summary { cursor: pointer; }
 
 .gsi-slot { display: flex; justify-content: center; min-height: 44px; margin-top: .5rem; }
 
-/* navigation scrolls sideways on narrow phones, now that there are nine screens */
-@media (max-width: 719px) {
-  #nav { overflow-x: auto; scrollbar-width: none; }
-  #nav::-webkit-scrollbar { display: none; }
-  #nav a { flex: 1 0 4.1rem; }
-}
 
 /* calendar */
 .cal-head h1 { margin: .1rem 0; }
@@ -482,9 +476,13 @@ li.combatant select, .field-form select, .contest-rows select, .crowd select { w
   #top .sync.local, #top .sync.synced:not(.saving) { display: none; }
   #top .sync { max-width: 6rem; overflow: hidden; text-overflow: ellipsis; }
 }
-@media (max-width: 720px) {
-  #nav a { flex: 1 1 0; min-width: 0; padding-left: 0; padding-right: 0; }
-  #nav a span:last-child { font-size: .68rem; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* the bottom tabs share the width equally and never scroll: on a narrow phone, or with the phone's
+   text set larger, the labels shrink with the screen's width, and cut off with … if still too long */
+@media (max-width: 719px) {
+  #nav { overflow: hidden; }
+  #nav a { flex: 1 1 0; min-width: 0; padding-left: 1px; padding-right: 1px; }
+  #nav a .ico { font-size: min(1.25rem, 5.5vw); }
+  #nav a span:last-child { font-size: min(11px, 2.6vw); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }
 
 /* ================================================================ Pokedex theme
@@ -1150,7 +1148,7 @@ main:has(.team-dash), main:has(.battle-dash) { max-width: 1480px; }
 .bd-head select { width: auto; }
 .bd-head .money-lcd { flex-direction: row; align-items: baseline; gap: 6px; }
 @media (min-width: 1000px) {
-  .breed-dash { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(280px, 340px); min-height: calc(100dvh - 100px); align-content: start; grid-template-rows: auto auto 1fr; }
+  .breed-dash { grid-template-columns: minmax(0, 1fr) minmax(260px, 340px); align-content: start; }
 }
 main:has(.breed-dash) { max-width: 2200px; }
 .bd-col { display: flex; flex-direction: column; gap: 10px; }
@@ -1468,7 +1466,14 @@ a.st-card:hover, a.st-cd:hover { border-color: var(--bezel); }
 /* Breeding as a trainer tab (team.js mounts breeding.js in it) */
 .tab-breeding .breed-host, .tab-breeding .breed-dash.embed { height: 100%; }
 .breed-dash.embed { min-height: 0 !important; grid-template-rows: auto 1fr !important; }
-@media (min-width: 1100px) and (max-width: 1499px) { .breed-dash.embed { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) !important; } .breed-dash.embed .bd-shop { grid-column: 1 / -1; } }
+/* two columns: pairs and eggs | buy and sell */
+.bd-main { gap: 14px; }
+.bd-main > .bd-pairs, .bd-main > .bd-eggs { display: flex; flex-direction: column; gap: 10px; }
+.bd-main > .bd-eggs { border-top: 1px dashed var(--line); padding-top: 12px; }
+.bd-how { border-top: 1px dashed var(--line); padding-top: 8px; margin-top: auto; }
+.bd-how summary { cursor: pointer; }
+.bd-how ul { margin: 6px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; color: var(--muted); }
+.breed-dash { align-items: start; }
 
 /* ================================================================ Shopping (as P-Mart and P-Trades) */
 main:has(.mart-dash), main:has(.trades-dash), main:has(.tr-new) { max-width: 2200px; }
@@ -1705,7 +1710,7 @@ main:has(.wild-dash), main:has(.loot-dash), main:has(.contest-dash), main:has(.b
 /* ===== The Battles list ===== */
 .bl-title { color: #fff; font-size: 22px; font-weight: 700; }
 .battles-dash { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); }
-.bl-live { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); align-content: start; }
+.bl-live { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(min(380px, 100%), 1fr)); align-content: start; }
 .bt-card { padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; color: inherit; text-decoration: none; }
 .bt-card:hover { border-color: #3a3f48; }
 .bt-card h2 { margin: 0; font-size: 22px; }
@@ -2018,9 +2023,10 @@ main:has(.map-scr) { max-width: 2200px; }
 .ch-pill:focus-within { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .ch-pill .ch-input { flex: 1; min-width: 0; margin: 0; padding: 8px 4px; min-height: 36px; max-height: 140px; border: 0; border-radius: 0; background: none; resize: none; line-height: 1.35; overflow-y: auto; }
 .ch-pill .ch-input:focus-visible { outline: none; }
-.ch-pick { flex: none; width: 36px; height: 36px; min-width: 0; min-height: 0; padding: 0; display: flex; align-items: center; justify-content: center;
+.ch-pick, .ch-ho-new { flex: none; width: 36px; height: 36px; min-width: 0; min-height: 0; padding: 0; display: flex; align-items: center; justify-content: center;
   border: 0; border-radius: 50%; background: none; color: var(--muted); font-size: 21px; line-height: 1; }
-.ch-pick:hover { color: var(--ink); }
+.ch-pick:hover, .ch-ho-new:hover { color: var(--ink); }
+.ch-ho-new { font-size: 18px; }
 .ch-pick.on { background: var(--accent-soft); color: var(--accent); }
 .ch-ball { width: 19px; height: 19px; border-radius: 50%; border: 2px solid currentColor; box-sizing: border-box; position: relative;
   background: linear-gradient(var(--dex-red) 0 42%, currentColor 42% 58%, #fff 58%); }
@@ -2029,6 +2035,67 @@ button.primary.ch-go { flex: none; width: 44px; height: 44px; min-width: 0; min-
   border-radius: 50%; border: 0; background: var(--dex-red); color: #fff; }
 button.primary.ch-go:hover { background: var(--dex-deep); }
 .ch-help { margin: 0; font-size: 11px; text-align: center; }
+.ch-share { margin: 0; justify-content: center; font-size: 11px; color: var(--muted); }
+
+/* reactions under a message: pills, and a small button that opens the six to pick from */
+.ch-reacts { display: flex; flex-wrap: wrap; align-items: center; gap: 3px; padding: 2px 6px 0; }
+.ch-sys .ch-reacts { justify-content: center; }
+.ch-rx, .ch-rx-opt, .ch-rx-add { min-height: 0; min-width: 0; line-height: 1.2; }
+.ch-rx { display: inline-flex; align-items: center; gap: 3px; padding: 1px 7px; font-size: 13px; border-radius: 99px; border: 1px solid var(--line); background: var(--card); color: var(--ink); }
+.ch-rx span { font-size: 11px; color: var(--muted); }
+.ch-rx.on { border-color: var(--accent); background: var(--accent-soft); }
+.ch-rx.on span { color: var(--accent); }
+.ch-rx-add { padding: 1px 6px; font-size: 13px; border-radius: 99px; border: 1px solid transparent; background: none; color: var(--muted); opacity: 0; }
+.ch-rx-add span { font-size: 10px; }
+.ch-msg:hover .ch-rx-add, .ch-sys:hover .ch-rx-add, .ch-reacts.has .ch-rx-add, .ch-rx-add.on, .ch-rx-add:focus-visible { opacity: 1; }
+.ch-rx-add.on { border-color: var(--line); background: var(--card); }
+@media (hover: none) { .ch-rx-add { opacity: .55; } }
+.ch-rx-pick { display: inline-flex; gap: 1px; padding: 1px 3px; border-radius: 99px; background: var(--card); border: 1px solid var(--line); box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+.ch-rx-opt { padding: 2px 4px; font-size: 18px; background: none; border: 0; border-radius: 50%; }
+.ch-rx-opt:hover, .ch-rx-opt:focus-visible { background: var(--bg); }
+
+/* read markers: small faces of who has read up to this message */
+.ch-seen { display: flex; justify-content: flex-end; gap: 2px; padding: 2px 6px 0; align-self: stretch; }
+.ch-sys .ch-seen { justify-content: center; }
+.mono.ch-seen-av { width: 16px; height: 16px; border-radius: 50%; font-size: 9px; }
+.mono.ch-seen-av.has-sprite { padding: 0; }
+
+/* the pinned scene, between the filters and the feed */
+.ch-scene { flex: none; background: var(--card); border-bottom: 1px solid var(--line); padding: 6px 10px; max-height: 34vh; overflow-y: auto; }
+.ch-scene.empty { padding: 4px 10px; text-align: center; }
+.ch-scene.empty .small-key { min-height: 28px; font-size: 12px; }
+.ch-sc-head { display: flex; align-items: center; gap: 4px; }
+.ch-sc-fold { flex: 1; min-width: 0; min-height: 30px; display: flex; align-items: center; gap: 6px; padding: 2px 4px; text-align: left; background: none; border: 0; color: var(--ink); font-weight: 700; font-size: 13px; }
+.ch-sc-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ch-scene:not(.folded) .ch-sc-title { white-space: normal; }
+.ch-sc-chev { color: var(--muted); }
+.ch-scene .ch-scene-edit { flex: none; min-width: 30px; min-height: 30px; padding: 0; background: none; border: 0; color: var(--muted); }
+.ch-sc-body { padding: 0 4px 2px 28px; font-size: 13px; }
+.ch-sc-who { margin: 0 0 4px; color: var(--muted); font-size: 12px; }
+.ch-sc-text { font-family: var(--serif, Georgia, serif); line-height: 1.45; }
+.ch-sc-text p { margin: 0 0 .4em; }
+.ch-sc-by { margin: 2px 0 0; font-size: 10.5px; color: var(--muted); }
+
+/* handouts: a card with the picture, in a message or in the Handouts list */
+.ch-msg.has-handout .ch-bubble { padding: 4px; }
+.ch-msg.has-handout .ch-time { float: none; display: block; text-align: right; margin: 3px 6px 1px; }
+.ch-handout { display: flex; flex-direction: column; align-items: stretch; width: 220px; max-width: 100%; min-height: 0; padding: 0; overflow: hidden; text-align: left;
+  border-radius: 14px; border: 1px solid var(--line); background: var(--card); color: var(--ink); }
+.ch-handout.gone { opacity: .7; }
+.mono.ch-ho-img { display: flex; width: 100%; height: 130px; border-radius: 0; font-size: 34px; background: var(--bg); }
+.mono.ch-ho-img img { width: 100%; height: 100%; object-fit: cover; }
+.ch-ho-cap { display: flex; flex-direction: column; padding: 6px 10px 7px; line-height: 1.3; }
+.ch-ho-cap strong { font-size: 13px; }
+.ch-ho-cap .small { color: var(--muted); font-size: 11px; }
+.ch-sys.has-handout { font-style: normal; }
+.ch-sys.has-handout .ch-handout { margin: 0 auto; }
+.ch-ho-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; margin: 4px 0 8px; }
+.ch-ho-grid .ch-handout { width: auto; }
+.ch-ho-grid .mono.ch-ho-img { height: 100px; }
+.ch-ho-view { margin: 0 0 10px; }
+.mono.ch-ho-img.big { height: auto; min-height: 120px; max-height: 70vh; background: none; }
+.mono.ch-ho-img.big img { width: 100%; height: auto; max-height: 70vh; object-fit: contain; }
+.ch-ho-view figcaption { margin-top: 6px; }
 
 /* phones: the chat fills the screen */
 @media (max-width: 600px) {
@@ -2101,3 +2168,67 @@ button.primary.ch-go:hover { background: var(--dex-deep); }
   border-left: 1px dashed var(--line); flex: 1 1 200px; min-width: 0; align-self: stretch; }
 .bt-head .fx-now li { display: flex; align-items: center; gap: 8px; font-size: 13px; }
 .fx-icon { font-size: 20px; line-height: 1; }
+
+/* phones: the battle header stacks, so nothing runs off the right edge */
+@media (max-width: 719px) {
+  .bt-head > .row:first-child { flex: 1 1 100%; min-width: 0; flex-wrap: wrap; row-gap: 6px; }
+  .bt-head > .row:first-child h1 { min-width: 0; overflow-wrap: anywhere; }
+  .bt-head > .row:first-child .spacer { display: block; }
+  .bt-head > p { flex-basis: 100%; }
+  .bt-head .fx-now { flex-basis: 100%; border-left: 0; border-top: 1px dashed var(--line); padding: 6px 0 0; }
+  .bt-head > div.row:last-child { flex: 1 1 100%; }
+  .bt-head > div.row:last-child button { flex: 1 1 auto; }
+  .bt-head > div.row:last-child .spacer { display: none; }
+}
+.hp-line .lbl-row > span:last-child { white-space: nowrap; flex: none; }
+.hp-line .lbl-row .lbl { min-width: 0; }
+
+/* phones: the header pop-ups become a round Chat button above the bottom tabs and a Tools menu
+   in the header (app.js renderChatFab and openTools). Wider screens keep the header buttons. */
+#top .tools-btn, #chat-fab { display: none; }
+#tools-menu { position: fixed; right: 8px; z-index: 45; display: flex; flex-direction: column; min-width: 220px; max-width: calc(100vw - 16px);
+  background: var(--card); color: var(--ink); border: 2px solid var(--bezel); border-radius: 12px; overflow: hidden; box-shadow: 0 8px 24px rgba(0,0,0,.3); }
+#tools-menu button { display: flex; align-items: center; gap: .7rem; min-height: 52px; padding: .5rem .9rem; border: 0; border-bottom: 1px solid var(--line);
+  border-radius: 0; background: none; color: inherit; text-align: left; font: inherit; }
+#tools-menu button:last-child { border-bottom: 0; }
+#tools-menu button:hover, #tools-menu button:focus-visible { background: var(--accent-soft); outline: none; }
+#tools-menu .ico { font-size: 1.3rem; width: 1.5rem; text-align: center; flex: none; }
+#tools-menu b { display: block; font-weight: 600; }
+#tools-menu small { display: block; color: var(--muted); font-size: 12px; }
+@media (max-width: 719px) {
+  #top .pop-btns { display: none; }
+  /* the campaign name sits under the app's name and takes the room up to the Tools button
+     (an older rule gave it flex: 1 1 0, which in this column squashed it to no height) */
+  #top .brand-block { flex: 1 1 auto; }
+  #top .current { flex: none; }
+  #top .tools-btn { display: inline-flex; align-items: center; gap: .3rem; flex: none; margin-left: auto; min-height: 36px; padding: 0 10px;
+    background: #fff; color: var(--bezel); border: 2px solid var(--bezel); border-radius: 10px; font-weight: 600; font-size: 13px; }
+  #top .tools-btn[aria-expanded="true"] { background: #fff6d6; }
+  #chat-fab { display: flex; position: fixed; right: 14px; bottom: calc(66px + env(safe-area-inset-bottom)); z-index: 30;
+    width: 56px; height: 56px; padding: 0; align-items: center; justify-content: center; border-radius: 50%;
+    background: var(--dex-red); color: #fff; font-size: 24px; border: 3px solid #fff; box-shadow: 0 0 0 2px var(--bezel), 0 4px 12px rgba(0,0,0,.3); }
+  #chat-fab:active { transform: scale(.95); }
+  #chat-fab[hidden], body.kbd-up #chat-fab { display: none; }
+  #chat-fab .unread { position: absolute; top: -4px; right: -4px; min-width: 22px; height: 22px; padding: 0 5px; border-radius: 99px;
+    background: var(--yellow); color: #1a1d22; font-size: 12px; font-weight: 700; line-height: 18px; text-align: center; border: 2px solid var(--bezel); }
+  #chat-fab .unread[hidden] { display: none; }
+  /* room at the end of each screen, so the round button never covers the last thing on it */
+  body:has(#chat-fab:not([hidden])) { padding-bottom: calc(64px + 72px + env(safe-area-inset-bottom)); }
+}
+.stage-fold > summary { display: flex; align-items: center; gap: 10px; cursor: pointer; padding: 4px 0; list-style: none; }
+.stage-fold > summary::-webkit-details-marker { display: none; }
+.stage-fold > summary::before { content: '▸'; font-size: 12px; color: var(--muted); }
+.stage-fold[open] > summary::before { content: '▾'; }
+.stage-fold > summary .stage-sum { display: flex; flex-wrap: wrap; gap: 8px; font-size: 13px; font-weight: 600; }
+.stage-fold > summary .stage-sum .pos { color: #1f6b35; } .stage-fold > summary .stage-sum .neg { color: #a30d25; }
+.stage-fold[open] > summary { margin-bottom: 6px; }
+.sk-fold > summary { cursor: pointer; padding: 4px 8px; color: var(--ink); }
+.sk-fold[open] > summary { margin-bottom: 4px; }
+.tr-skills > .skill-keys + .sk-fold { margin-top: 4px; }
+.exp-menu > summary { list-style: none; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; min-height: 36px; padding: 0 14px;
+  border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 8px; background: var(--card); font-weight: 600; }
+.exp-menu > summary::-webkit-details-marker { display: none; }
+.exp-menu[open] > summary { margin-bottom: 6px; }
+/* Rumors: hearing a rumor (GM) | the rumors heard */
+@media (min-width: 1000px) { .rumor-dash:not(.solo) { grid-template-columns: minmax(300px, .8fr) minmax(0, 1.2fr); } }
+.rumor-dash { align-items: start; min-height: 0 !important; }

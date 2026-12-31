@@ -17,7 +17,7 @@ import { shortDate, addDays } from '../days.js';
 import * as S from '../story.js';
 import * as P from '../people.js';
 
-const TABS = [['threads', 'Threads'], ['people', 'People'], ['factions', 'Factions'], ['rumors', 'Rumors']];
+const TABS = [['threads', 'Threads'], ['people', 'People'], ['factions', 'Factions'], ['rumors', 'Rumors'], ['npcgen', 'Random NPC']];
 const opt = (v, l, sel) => `<option value="${esc(v)}" ${sel ? 'selected' : ''}>${esc(l)}</option>`;
 const STEP_DICE = [20, 12, 10, 8, 6];
 const LOG_KINDS = [['forward', 'Moved forward'], ['back', 'Set back'], ['note', 'Note']];
@@ -27,7 +27,7 @@ export function mount(root, ctx, param = '') {
   const owner = camp.isOwner;
   const [p0, p1, p2] = param.split('/');
   const state = {
-    tab: TABS.some(t => t[0] === p0) && p0 !== 'rumors' ? p0 : 'threads',
+    tab: TABS.some(t => t[0] === p0) && !['rumors', 'npcgen'].includes(p0) ? p0 : 'threads',
     page: ['thread', 'npc', 'countdown'].includes(p0) ? p0 : null,
     id: p1 || null, extra: p2 || '',
     q: '', showDone: false, showHidden: true, editing: false, report: null,
@@ -62,7 +62,7 @@ export function mount(root, ctx, param = '') {
         <label class="check small"><input type="checkbox" class="show-done" ${state.showDone ? 'checked' : ''}> Finished threads</label>
         ${owner ? `<label class="check small"><input type="checkbox" class="show-hidden" ${state.showHidden ? 'checked' : ''}> Hidden too</label>` : ''}
         <span class="spacer"></span>
-        <a class="key rm-link" href="#rumors">Rumors</a><a class="key" href="#rumors">Random NPC</a>
+        <a class="key rm-link" href="#rumors">Rumors</a><a class="key rm-link" href="#npcgen">Random NPC</a>
         ${owner ? '<button class="key import-story">Import NPCs and rumors…</button>' : ''}</div>
       <div class="story-dash" data-tab="${esc(state.tab)}">
         <section class="scr st-col st-threads"><div class="st-head"><span class="lbl grow">Threads · ${nOpen} open</span><a class="key small-key" href="#story/thread/new">+ Thread</a></div>${threadsList()}</section>
@@ -507,6 +507,7 @@ export function mount(root, ctx, param = '') {
     if (!b) return;
     if (b.classList.contains('tab')) {
       if (b.dataset.tab === 'rumors') { go('#rumors'); return; }
+      if (b.dataset.tab === 'npcgen') { go('#npcgen'); return; }
       history.replaceState(null, '', `#story/${b.dataset.tab}`); state.tab = b.dataset.tab; draw(); return;
     }
     if (b.classList.contains('import-story')) return run(importStory);

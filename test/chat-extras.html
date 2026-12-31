@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Chat extras tests</title>
+<style>body{font:14px system-ui;padding:1rem} .ok{color:#2f7a3d} .bad{color:#a3302a;font-weight:700}</style></head>
+<body><h1>Chat extras tests</h1><p>Reactions, read markers, the pinned scene and handouts (chat-extras.js), against a fake backend.</p>
+<ol id="out"></ol><p id="sum"></p>
+<script type="module">
+import * as St from '../js/store.js';
+import * as X from '../js/chat-extras.js';
+const out = document.getElementById('out');
+let pass = 0, fail = 0;
+const open = [];
+const t = async (name, fn) => {
+  try { await fn(); pass++; out.insertAdjacentHTML('beforeend', `<li class="ok">${name}</li>`); }
+  catch (e) { fail++; out.insertAdjacentHTML('beforeend', `<li class="bad">${name}: ${e.message}</li>`); console.error(name, e); }
+  open.splice(0).forEach(c => c.close());
+};
+const eq = (a, b, m = '') => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${m} expected ${JSON.stringify(b)}, got ${JSON.stringify(a)}`); };
+const OWNER = 'gm@x', PAT = 'pat@x', SAM = 'sam@x';
+
+function backend(email, store) {
+  return {
+    me: { email, name: email.split('@')[0] },
+    set: async (cid, c, id, doc) => { (store[c] ||= {})[id] = structuredClone(doc); },
+    remove: async (cid, c, id) => { delete store[c]?.[id]; },
+    removeMany: async (cid, c, ids) => { for (const id of ids) delete store[c]?.[id]; },
+    setMany: async (cid, c, list) => { for (const d of list) (store[c] ||= {})[d.id] = structuredClone(d); },
+    watch: (cid, c, cb) => { cb(new Map(Object.values(store[c] || {}).map(v => [v.id, v]))); return () => {}; },
+    watchLatest: (cid, c, n, cb) => { cb(new Map(Object.values(store[c] || {}).map(v => [v.id, v]))); return () => {}; },
+    fetchOlder: async () => new Map(),
+  };
+}
+const camp = (email, store) => { const c = new St.Campaign(backend(email, store), { id: 'c1', ownerEmail: OWNER, members: [OWNER, PAT, SAM], config: {} }).open(); open.push(c); return c; };
+const msg = (id, by, at, extra = {}) => ({ id, by, at, kind: 'ic', text: id, gameDate: '2026-12-31', ...extra });
+
+await t('reactions: a second tap takes it back; counts and who reacted are per emoji', async () => {
+  const store = { chat: { m1: msg('m1', PAT, 100) } };
+  const c = camp(SAM, store);
+  const m = { ...c.get('chat', 'm1'), coll: 'chat' };
+  await X.toggleReaction(c, m, '👍');
+  await X.toggleReaction(c, m, '🔥');
+  store.reactions[`m1_0_${PAT}`] = { id: `m1_0_${PAT}`, msg: 'm1', e: '👍', by: PAT, at: 1 };
+  const c2 = camp(SAM, store);
+  eq(X.reactionsOn(c2, 'm1'), [{ e: '👍', n: 2, mine: true, who: [SAM, PAT] }, { e: '🔥', n: 1, mine: true, who: [SAM] }]);
+  await X.toggleReaction(c2, m, '🔥');
+  eq(X.reactionsOn(c2, 'm1').map(r => r.e), ['👍']);
+  eq(Object.keys(store.reactions).sort(), [`m1_0_${PAT}`, `m1_0_${SAM}`]);
+  eq(store.reactions[`m1_0_${SAM}`].msgDate, '2026-12-31', 'keeps the message day, for the housekeeping');
+  eq(c2.all('history').length, 0, 'no history entries');
+});
+
+await t("reactions: whispers and unknown emoji can't be reacted to", async () => {
+  const store = { chat: {} };
+  const c = camp(SAM, store);
+  await X.toggleReaction(c, { id: 'w1', _chat: true }, '👍');
+  await X.toggleReaction(c, { id: 'm1' }, '🍕');
+  eq(Object.keys(store.reactions || {}).length, 0);
+});
+
+await t('read markers: each other member under the newest message they read, never under their own', async () => {
+  const store = {
+    chat: { a: msg('a', PAT, 100), b: msg('b', SAM, 200), c: msg('c', OWNER, 300) },
+    seen: {
+      [PAT]: { id: PAT, by: PAT, at: 300, when: 9 },     // read everything: under c
+      [SAM]: { id: SAM, by: SAM, at: 250, when: 8 },     // read a and b, b is their own: under a
+      'gone@x': { id: 'gone@x', by: 'gone@x', at: 300 }, // not a member any more: nowhere
+    },
+  };
+  const c = camp(OWNER, store);
+  const marks = X.seenMarkers(c);
+  eq([...marks.entries()].map(([id, who]) => [id, who.map(w => w.email)]).sort(), [['a', [SAM]], ['c', [PAT]]]);
+  eq(X.seenMarkers(camp(PAT, store)).get('a')?.map(w => w.email), [SAM], "Pat doesn't see their own marker");
+});
+
+await t('read markers: saved after a short wait, only moving forward, and not at all when sharing is off', async () => {
+  const store = { chat: { a: msg('a', PAT, 100) } };
+  const c = camp(SAM, store);
+  localStorage.removeItem('utt:chat-share-seen:c1');
+  X.noteSeen(c, 100);
+  X.noteSeen(c, 50);
+  await new Promise(r => setTimeout(r, 4300));
+  eq(store.seen?.[SAM]?.at, 100);
+  await X.setSharesSeen(c, false);
+  eq(store.seen?.[SAM], undefined, 'turning it off deletes the marker');
+  X.noteSeen(c, 200);
+  await new Promise(r => setTimeout(r, 4300));
+  eq(store.seen?.[SAM], undefined, 'and nothing is saved while off');
+  localStorage.removeItem('utt:chat-share-seen:c1');
+});
+
+await t('the pinned scene: set, dated today, and cleared', async () => {
+  const store = { meta: { calendar: { id: 'calendar', current: '1996-09-03' } } };
+  const c = camp(PAT, store);
+  eq(X.scene(c), null);
+  await X.setScene(c, { place: ' Route 4 ', weather: 'Harsh sunlight', present: 'Bruj, Sam', text: 'Heat shimmers.' });
+  const s = X.scene(c);
+  eq([s.place, s.weather, s.present, s.text, s.gameDate, s.by], ['Route 4', 'Harsh sunlight', 'Bruj, Sam', 'Heat shimmers.', '1996-09-03', PAT]);
+  eq(c.all('history').map(h => h.label), ['Scene set'], 'recorded, so it can be undone');
+  await X.setScene(c, {});
+  eq(X.scene(c), null);
+});
+
+await t("handouts: the table's in handouts, a whispered one in the player's private collection; both listed, newest first", async () => {
+  const store = {};
+  const c = camp(OWNER, store);
+  await X.saveHandout(c, { id: 'h1', title: 'Flyer', path: X.handoutPath('c1', null, 'h1') });
+  await new Promise(r => setTimeout(r, 5));
+  await X.saveHandout(c, { id: 'h2', title: 'Letter', path: X.handoutPath('c1', 'Pat@x', 'h2') }, PAT);
+  eq(store.handouts.h1.path, 'handouts/c1/all/h1.webp');
+  eq([store[`private_${PAT}`].h2.path, store[`private_${PAT}`].h2._handout, store[`private_${PAT}`].h2.to], ['handouts/c1/pat@x/h2.webp', true, PAT]);
+  const c2 = camp(OWNER, store);
+  eq(X.handouts(c2).map(h => [h.id, h.coll]), [['h2', `private_${PAT}`], ['h1', 'handouts']]);
+  eq(X.handouts(camp(SAM, store)).map(h => h.id), ['h1'], 'Sam sees only the table\'s');
+  eq(X.HANDOUT_PATH.test('handouts/c1/pat@x/h2.webp'), true);
+  eq(X.HANDOUT_PATH.test('trainers/c1/t1/sprite.webp'), false);
+});
+
+await t('handouts: a large picture is shrunk to a WebP within the size limits', async () => {
+  const cv = document.createElement('canvas'); cv.width = 3000; cv.height = 1500;
+  const g = cv.getContext('2d');
+  for (let i = 0; i < 400; i++) { g.fillStyle = `hsl(${i * 37 % 360} 80% 50%)`; g.fillRect((i * 97) % 3000, (i * 53) % 1500, 120, 90); }
+  const png = await new Promise(r => cv.toBlob(r, 'image/png'));
+  const file = new File([png], 'map.png', { type: 'image/png' });
+  const r = await X.shrinkImage(file, { side: 1024, maxKb: 300 });
+  eq([r.blob.type, r.w, r.h, r.blob.size <= 300 * 1024], ['image/webp', 1024, 512, true]);
+  let err; try { await X.shrinkImage(new File(['hi'], 'a.txt', { type: 'text/plain' })); } catch (e) { err = e; }
+  eq(!!err, true, 'refuses a file that isn\'t a picture');
+});
+
+document.getElementById('sum').textContent = `${pass} passed, ${fail} failed`;
+</script></body></html>

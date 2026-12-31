@@ -179,3 +179,46 @@ test("only sprite.webp: no other file in a trainer's folder, and no deeper folde
   await assertFails(s.ref(`trainers/${CID}/t1/x/sprite.webp`).put(BYTES, WEBP));
   await assertFails(s.ref(`trainers/${CID}/sprite.webp`).put(BYTES, WEBP));
 });
+
+// ------------------------------------------------------------------ handouts (chat-extras.js)
+// handouts/<campaign>/<all, or a player's email>/<id>.webp
+const handout = (folder, id = 'h1', cid = CID) => `handouts/${cid}/${folder}/${id}.webp`;
+
+test("any member uploads a handout for the table, and every member reads it; outsiders don't", async () => {
+  await assertSucceeds(as(P1).ref(handout('all')).put(BYTES, WEBP));
+  await assertSucceeds(as(NOPASS).ref(handout('all')).getMetadata());                 // no sprite pass needed
+  await assertSucceeds(as(GM).ref(handout('all')).getMetadata());
+  await assertFails(as(OUT).ref(handout('all')).getMetadata());
+  await assertFails(as(LEFT).ref(handout('all')).getMetadata());
+  await assertFails(as(UNV, false).ref(handout('all')).getMetadata());
+  await assertFails(as(OUT).ref(handout('all', 'h2')).put(BYTES, WEBP));
+  await assertFails(env.unauthenticatedContext().storage().ref(handout('all')).getMetadata());
+});
+
+test('a whispered handout: only that player and the owner read it; only the owner uploads to another player', async () => {
+  await assertSucceeds(as(GM).ref(handout(P1, 'w1')).put(BYTES, WEBP));
+  await assertSucceeds(as(P1).ref(handout(P1, 'w1')).getMetadata());
+  await assertFails(as(NOPASS).ref(handout(P1, 'w1')).getMetadata());
+  await assertSucceeds(as(P1).ref(handout(P1, 'w2')).put(BYTES, WEBP));               // to their own folder
+  await assertFails(as(P1).ref(handout(NOPASS, 'w3')).put(BYTES, WEBP));
+});
+
+test('a handout must be a WebP of at most 1 MB, with a plain name, and never replaces one already there', async () => {
+  const s = as(P1);
+  await assertSucceeds(s.ref(handout('all', 'big')).put(new Uint8Array(1024 * 1024), WEBP));
+  await assertFails(s.ref(handout('all', 'huge')).put(new Uint8Array(1024 * 1024 + 1), WEBP));
+  await assertFails(s.ref(handout('all', 'png')).put(BYTES, { contentType: 'image/png' }));
+  await assertFails(s.ref(handout('all', 'none')).put(BYTES));
+  await assertFails(s.ref(`handouts/${CID}/all/notes.txt`).put(BYTES, WEBP));
+  await assertFails(s.ref(`handouts/${CID}/all/x/deeper.webp`).put(BYTES, WEBP));
+  await assertSucceeds(s.ref(handout('all', 'once')).put(BYTES, WEBP));
+  await assertFails(s.ref(handout('all', 'once')).put(BYTES, WEBP));                  // no replacing
+  await assertFails(as(GM).ref(handout('all', 'once')).put(BYTES, WEBP));
+});
+
+test('only the campaign owner removes a handout, and nobody uploads into a campaign they are not in', async () => {
+  await assertSucceeds(as(P1).ref(handout('all', 'gone')).put(BYTES, WEBP));
+  await assertFails(as(P1).ref(handout('all', 'gone')).delete());                      // not even its uploader
+  await assertSucceeds(as(GM).ref(handout('all', 'gone')).delete());
+  await assertFails(as(P1).ref(handout('all', 'x', 'camp2')).put(BYTES, WEBP));
+});

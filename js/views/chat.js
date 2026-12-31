@@ -13,11 +13,19 @@
 // after puts back what was typed, and the emoji picker has a box to turn this off.
 //
 // Messages are append-only (firestore.rules): nobody edits one, and only the owner can delete one.
-import { esc, md, toast, confirmBox, when } from '../ui.js';
+//
+// Extras (chat-extras.js): a reaction row under each shared message, read markers (the faces of
+// who has read up to there), the pinned scene at the top, and handouts: pictures sent as a
+// message, kept in a Handouts list by in-game day.
+import { esc, md, mdBlock, toast, confirmBox, when, modal } from '../ui.js';
 import { parse, roll, formatExpr, DiceError } from '../dice.js';
 import { shortDate } from '../days.js';
 import { avatar, hasSprite } from '../sprites.js';
 import { EMOJI, recentEmoji, useEmoji, convertSpan, convertLast, codeOf } from '../emoji.js';
+import { uploadsOn, uploadFile, deleteFile, newId } from '../backend.js';
+import { partyPlaceId, publicName, weatherOn } from '../weather.js';
+import { weatherLine } from '../travel.js';
+import * as X from '../chat-extras.js';
 import * as R from '../rules.js';
 
 const SEEN = cid => `utt:chat-seen:${cid}`;
@@ -37,7 +45,7 @@ export function mount(root, ctx) {
   const me = camp.me.email;
   const PREFS = `utt:chat-prefs:${camp.id}`;
   const saved = (() => { try { return JSON.parse(localStorage.getItem(PREFS) || '{}'); } catch { return {}; } })();
-  const state = { show: 'all', rolls: saved.rolls ?? true, faces: saved.faces ?? true, kind: saved.kind || 'ic', as: saved.as || '', to: '', loading: false, picker: null, emojiTab: recentEmoji().length ? 'Recent' : EMOJI[0][0], find: '' };
+  const state = { show: 'all', rolls: saved.rolls ?? true, faces: saved.faces ?? true, kind: saved.kind || 'ic', as: saved.as || '', to: '', loading: false, picker: null, emojiTab: recentEmoji().length ? 'Recent' : EMOJI[0][0], find: '', share: X.sharesSeen(camp), react: null, sceneOpen: true };
   const savePrefs = () => localStorage.setItem(PREFS, JSON.stringify({ rolls: state.rolls, kind: state.kind, as: state.as, faces: state.faces }));
 
   // ---------------------------------------------------------------- who can speak, and to whom
@@ -83,6 +91,44 @@ export function mount(root, ctx) {
     return items.sort((a, b) => a.at - b.at);
   }
 
+  // ---------------------------------------------------------------- extras: reactions, read markers, handouts
+  const canReact = m => m.coll === 'chat' && !m._chat;
+  function reactsHtml(m) {
+    if (!canReact(m)) return '';
+    const list = X.reactionsOn(camp, m.id);
+    const pills = list.map(r => `<button type="button" class="ch-rx ${r.mine ? 'on' : ''}" data-rx="${esc(r.e)}" data-msg="${esc(m.id)}" aria-pressed="${r.mine}"
+      title="${esc(r.who.map(playerName).join(', '))}" aria-label="${esc(r.e)} ${r.n}: ${esc(r.who.map(playerName).join(', '))}">${esc(r.e)}<span>${r.n}</span></button>`).join('');
+    const open = state.react === m.id;
+    const pick = open ? `<span class="ch-rx-pick" role="group" aria-label="React">${X.REACTIONS.map(e => `<button type="button" class="ch-rx-opt" data-rx="${esc(e)}" data-msg="${esc(m.id)}" aria-label="React ${esc(e)}">${esc(e)}</button>`).join('')}</span>` : '';
+    return `<div class="ch-reacts ${list.length ? 'has' : ''}">${pills}${pick}<button type="button" class="icon ch-rx-add ${open ? 'on' : ''}" data-react="${esc(m.id)}" aria-expanded="${open}" aria-label="Add a reaction" title="React">☺<span aria-hidden="true">+</span></button></div>`;
+  }
+  let markers = new Map();
+  function seenHtml(m) {
+    const who = markers.get(m.id);
+    if (!who?.length) return '';
+    const faces = who.map(({ email, when: at }) => {
+      const t = camp.all('trainers').find(x => x.owner === email);
+      const name = playerName(email);
+      return `<span class="ch-seen-face" title="${esc(`${name} read up to here${at ? ` · ${when(at)}` : ''}`)}">${avatar({ label: t?.name || name, bg: '#6b7380', cls: 'ch-seen-av', upload: t?.sprite })}</span>`;
+    }).join('');
+    return `<div class="ch-seen"><span class="sr-only">Read by ${esc(who.map(w => playerName(w.email)).join(', '))}</span>${faces}</div>`;
+  }
+  /** A handout's picture: from the bucket (filled in once on screen), or kept in the record. */
+  function handoutImg(h, cls = '') {
+    const box = `<span class="mono has-sprite ch-ho-img ${cls}" data-bg="" data-initial="🖼">`;
+    if (typeof h?.data === 'string' && X.HANDOUT_DATA.test(h.data)) return `${box}<img src="${h.data}" alt="${esc(h.title || 'Handout')}"></span>`;
+    if (typeof h?.path === 'string' && X.HANDOUT_PATH.test(h.path) && uploadsOn) return `${box}<img data-upload="${esc(h.path)}" data-v="1" alt="${esc(h.title || 'Handout')}" decoding="async"></span>`;
+    return '<span class="mono ch-ho-img gone">🖼</span>';
+  }
+  const handoutById = id => X.handouts(camp).find(h => h.id === id) || null;
+  function handoutCard(ref, { msg = '' } = {}) {
+    if (!ref || typeof ref !== 'object') return '';
+    const h = ref.coll ? ref : handoutById(ref.id);
+    if (!h) return `<span class="ch-handout gone"><span class="mono ch-ho-img gone">🖼</span><span class="ch-ho-cap"><strong>${esc(ref.title || 'Handout')}</strong><span class="small">This handout was removed.</span></span></span>`;
+    return `<button type="button" class="ch-handout" data-handout="${esc(h.id || '')}" data-coll="${esc(h.coll || '')}" data-msg="${esc(msg)}">${handoutImg(h)}
+      <span class="ch-ho-cap"><strong>${esc(h.title || 'Handout')}</strong><span class="small">Handout · tap to open</span></span></button>`;
+  }
+
   function speaker(m) {
     if (m.kind !== 'ic') return esc(m.byName || playerName(m.by));
     return esc(m.as?.name || m.byName || 'Someone');
@@ -103,9 +149,10 @@ export function mount(root, ctx) {
     const time = `<span class="ch-time">${esc(when(m.at))}</span>`;
     const wh = whisper ? `<span class="ch-tag wh">${mine ? `Whisper to ${esc(playerName(m.to))}` : 'Whisper to you'}</span>` : '';
     // the Narrator: a line across the middle, like a phone's notices
-    if (m.as?.kind === 'narrator') return `<li class="ch-sys narrator">${wh}<div class="ch-text">${sticker(m) || md(m.text)}</div><span class="ch-meta">${esc(when(m.at))}${del}</span></li>`;
-    const st = sticker(m);
-    const cls = ['ch-msg', ic ? 'ic' : 'ooc', mine ? 'mine' : 'theirs', whisper ? 'whisper' : '', m.emote ? 'emote' : '', st ? 'has-sticker' : '', first ? 'first' : '', last ? 'last' : ''].join(' ');
+    const ho = m.handout ? handoutCard(m.handout, { msg: m.id }) : '';
+    if (m.as?.kind === 'narrator') return `<li class="ch-sys narrator ${ho ? 'has-handout' : ''}">${wh}<div class="ch-text">${ho || sticker(m) || md(m.text)}</div><span class="ch-meta">${esc(when(m.at))}${del}</span>${reactsHtml(m)}${seenHtml(m)}</li>`;
+    const st = sticker(m) || ho;
+    const cls = ['ch-msg', ic ? 'ic' : 'ooc', mine ? 'mine' : 'theirs', whisper ? 'whisper' : '', m.emote ? 'emote' : '', st ? (ho ? 'has-handout' : 'has-sticker') : '', first ? 'first' : '', last ? 'last' : ''].join(' ');
     const player = ic && !mine ? `<span class="ch-player">${esc(String(m.byName || m.by || '').split(' ')[0])}</span>` : '';
     const showName = !m.emote && (!mine || ic);
     const head = first && (showName || !ic || wh)
@@ -113,7 +160,7 @@ export function mount(root, ctx) {
     const body = st || (m.emote ? `<em>${speaker(m)} ${md(m.text)}</em>` : md(m.text));
     const faceBox = mine ? '' : `<span class="ch-face-box">${last ? face(m) : ''}</span>`;
     return `<li class="${cls}">${faceBox}<div class="ch-col">${head}
-      <div class="ch-line"><div class="ch-bubble"><span class="ch-text">${body}</span>${time}</div>${del}</div></div></li>`;
+      <div class="ch-line"><div class="ch-bubble"><span class="ch-text">${body}</span>${time}</div>${del}</div>${reactsHtml(m)}${seenHtml(m)}</div></li>`;
   }
   function sticker(m) {
     if (typeof m.sticker !== 'string' || !m.sticker) return '';
@@ -125,7 +172,16 @@ export function mount(root, ctx) {
 
   /** The capped collections the feed is drawn from that may have older messages. */
   const olderColls = () => ['chat', ...camp.whisperColls].filter(c => camp.hasOlder(c));
+  function handoutsHtml() {
+    const list = X.handouts(camp);
+    if (!list.length) return '<li class="ch-empty muted">No handouts yet. Send a picture with the 🖼 button: a letter, a map, a wanted poster.</li>';
+    const days = [...new Set(list.map(h => h.gameDate || ''))];
+    return days.map(d => `<li class="ch-day"><span>${esc(d ? shortDate(d) : 'Undated')}</span></li>
+      <li class="ch-ho-grid">${list.filter(h => (h.gameDate || '') === d).map(h => `${handoutCard(h)}${h.coll !== 'handouts' ? '<span class="ch-tag wh">Whisper</span>' : ''}`).join('')}</li>`).join('');
+  }
   function feedHtml() {
+    if (state.show === 'handouts') return handoutsHtml();
+    markers = X.seenMarkers(camp);
     const items = feedItems();
     let day = null;
     const out = [];
@@ -167,17 +223,20 @@ export function mount(root, ctx) {
           <button type="button" class="icon ch-pick ${state.picker === 'emoji' ? 'on' : ''}" data-pick="emoji" aria-label="Emoji" aria-expanded="${state.picker === 'emoji'}" title="Emoji">☺</button>
           <textarea class="ch-input" rows="1" maxlength="2000" placeholder="${state.kind === 'ic' ? 'In character…' : 'Out of character…'}" aria-label="Message"></textarea>
           <button type="button" class="icon ch-pick ${state.picker === 'stickers' ? 'on' : ''}" data-pick="stickers" aria-label="Pokemon stickers" aria-expanded="${state.picker === 'stickers'}" title="Pokemon stickers"><span class="ch-ball" aria-hidden="true"></span></button>
+          <button type="button" class="icon ch-ho-new" aria-label="Send a handout (a picture)" title="Send a handout">🖼</button>
         </div>
         <button class="primary ch-go" aria-label="Send" title="Send"><svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.4 20.4 21 12 3.4 3.6 3.4 10l12.6 2-12.6 2z" fill="currentColor"/></svg></button></div>
       <p class="small muted ch-help">Enter sends, Shift+Enter starts a new line. <code>/roll d8! + 2 for Ember</code> rolls · <code>/me ducks</code> acts · <code>/ooc</code> sends one OOC line.</p>
+      <label class="check small ch-share"><input type="checkbox" class="ch-share-on" ${state.share ? 'checked' : ''}> Show the others how far I've read</label>
     </form>`;
   }
 
   // ---------------------------------------------------------------- drawing
   root.innerHTML = `<div class="ch-pop">
     <div class="chips ch-filter" role="group" aria-label="Show">
-      ${[['all', 'All', ''], ['ic', 'IC', 'In character'], ['ooc', 'OOC', 'Out of character'], ['whispers', 'Whispers', '']].map(([k, l, t]) => `<button class="chip ${state.show === k ? 'on' : ''}" data-show="${k}"${t ? ` title="${t}" aria-label="${t}"` : ''}>${l}</button>`).join('')}
+      ${[['all', 'All', ''], ['ic', 'IC', 'In character'], ['ooc', 'OOC', 'Out of character'], ['whispers', 'Whispers', ''], ['handouts', 'Handouts', '']].map(([k, l, t]) => `<button class="chip ${state.show === k ? 'on' : ''}" data-show="${k}"${t ? ` title="${t}" aria-label="${t}"` : ''}>${l}</button>`).join('')}
       <span class="spacer"></span><label class="check small"><input type="checkbox" class="ch-rolls" ${state.rolls ? 'checked' : ''}> Rolls</label></div>
+    <section class="ch-scene" aria-label="The scene"></section>
     <ol class="plain ch-feed" aria-live="polite"></ol>
     <div class="ch-picker" hidden></div>
     <div class="ch-compose"></div></div>`;
@@ -191,7 +250,10 @@ export function mount(root, ctx) {
     // stay at the bottom for new messages; keep your place when reading back (or loading older ones)
     feed.scrollTop = atBottom ? feed.scrollHeight : feed.scrollHeight - fromBottom;
     markSeen(camp);
+    if (document.visibilityState === 'visible') X.noteSeen(camp, X.latestChatAt(camp));
   }
+  const onVisible = () => { if (document.visibilityState === 'visible') X.noteSeen(camp, X.latestChatAt(camp)); };
+  document.addEventListener('visibilitychange', onVisible);
   function drawComposer() {
     const box = $('.ch-compose');
     const text = box.querySelector('.ch-input')?.value || '';
@@ -202,6 +264,110 @@ export function mount(root, ctx) {
     box.querySelector('.ch-name').value = name;
     if (focused) box.querySelector('.ch-input').focus();
     grow();
+  }
+
+  // ---------------------------------------------------------------- the pinned scene
+  const FOLD = `utt:chat-scene-fold:${camp.id}`;
+  function drawScene() {
+    const box = $('.ch-scene');
+    const sc = X.scene(camp);
+    if (!sc) {
+      box.className = 'ch-scene empty';
+      box.innerHTML = `<button type="button" class="small-key ch-scene-edit">📌 Set the scene</button>`;
+      return;
+    }
+    const folded = localStorage.getItem(FOLD) === String(sc.at);
+    const bits = [sc.place, sc.gameDate ? shortDate(sc.gameDate) : '', sc.weather].filter(Boolean);
+    box.className = `ch-scene ${folded ? 'folded' : ''}`;
+    box.innerHTML = `<div class="ch-sc-head">
+        <button type="button" class="ch-sc-fold" aria-expanded="${!folded}" title="${folded ? 'Show the scene' : 'Fold the scene away'}">
+          <span class="ch-sc-pin" aria-hidden="true">📌</span><span class="ch-sc-title">${esc(bits.join(' · ') || 'The scene')}</span><span class="ch-sc-chev" aria-hidden="true">${folded ? '▸' : '▾'}</span></button>
+        <button type="button" class="icon ch-scene-edit" aria-label="Change the scene" title="Change the scene">✎</button></div>
+      ${folded ? '' : `<div class="ch-sc-body">${sc.present ? `<p class="ch-sc-who">With ${esc(sc.present)}</p>` : ''}${sc.text ? `<div class="ch-sc-text">${mdBlock(sc.text)}</div>` : ''}
+        <p class="ch-sc-by">Set by ${esc(playerName(sc.by))} · ${esc(when(sc.at))}</p></div>`}`;
+  }
+  function sceneDialog() {
+    const sc = X.scene(camp);
+    const pid = partyPlaceId(camp);
+    const place = sc ? sc.place : (camp.get('locations', pid)?.name || (camp.isOwner ? camp.get('gm_locations', pid)?.name : '') || '');
+    const weather = sc ? sc.weather : weatherLine(weatherOn(camp, camp.today()));
+    const members = new Set(camp.record.members || []);
+    const present = sc ? sc.present : camp.all('trainers').filter(t => members.has(t.owner)).map(t => t.name).filter(Boolean).join(', ');
+    const m = modal('The scene', `<form class="form ch-scene-form">
+      <p class="small muted">Pinned at the top of the chat for everyone, so a player coming back knows where things stand. Anyone can change it when the scene moves on.</p>
+      <label>Where <input name="place" maxlength="160" value="${esc(place)}" placeholder="Route 4, the salt flats"></label>
+      <label>Weather and time <input name="weather" maxlength="160" value="${esc(weather)}" placeholder="Harsh sunlight, late afternoon"></label>
+      <label>Who's there <input name="present" maxlength="160" value="${esc(present)}" placeholder="Bruj, Sam, Mia"></label>
+      <label>What's happening <textarea name="text" rows="5" maxlength="1500" placeholder="Heat shimmers off the crust. Somewhere ahead, a Sandile is digging.">${esc(sc?.text || '')}</textarea></label>
+      <p class="small muted">Dated ${esc(shortDate(camp.today()))}, today in the game. Markdown works in the last box.</p>
+      <div class="row end">${sc ? '<button type="button" class="danger ch-sc-clear">Clear the scene</button>' : ''}<span class="spacer"></span><button type="button" class="cancel">Cancel</button><button class="primary">Pin it</button></div></form>`);
+    const f = m.el.querySelector('form');
+    f.querySelector('.cancel').onclick = m.close;
+    f.querySelector('.ch-sc-clear')?.addEventListener('click', async () => { m.close(); await X.setScene(camp, {}); });
+    f.addEventListener('submit', async e => {
+      e.preventDefault();
+      const v = Object.fromEntries(new FormData(f));
+      if (!X.SCENE_FIELDS.some(k => String(v[k] || '').trim())) { toast('Fill in at least one box, or Cancel.', { error: true }); return; }
+      m.close();
+      try { await X.setScene(camp, v); } catch (err) { console.error(err); toast(`The scene wasn't saved: ${err.message || err}`, { error: true }); }
+    });
+  }
+
+  // ---------------------------------------------------------------- handouts
+  function handoutDialog() {
+    const to = state.to;
+    const where = to ? `a whisper to ${playerName(to)}` : 'everyone in the campaign';
+    const m = modal('Send a handout', `<form class="form ch-ho-form">
+      <p class="small">A picture for the table: a letter, a map, a wanted poster, an NPC's portrait. It goes to <strong>${esc(where)}</strong>${state.kind === 'ic' ? ', in character' : ''}, as the message box is set. It's kept in the Handouts list by in-game day.</p>
+      <label>Picture <input type="file" name="file" accept="image/*" required></label>
+      <label>Title <input name="title" maxlength="80" required placeholder="Torn flyer"></label>
+      <p class="small muted">Large pictures are shrunk to ${uploadsOn ? X.HANDOUT_SIDE : X.HANDOUT_LOCAL_SIDE} pixels across and saved as WebP. Only the campaign owner can remove a handout.</p>
+      <p class="neg small ch-ho-err" aria-live="polite"></p>
+      <div class="row end"><button type="button" class="cancel">Cancel</button><button class="primary">Send</button></div></form>`);
+    const f = m.el.querySelector('form'), err = f.querySelector('.ch-ho-err'), go = f.querySelector('.primary');
+    f.querySelector('.cancel').onclick = m.close;
+    f.addEventListener('input', () => { err.textContent = ''; });
+    f.addEventListener('submit', async e => {
+      e.preventDefault();
+      const file = f.file.files[0], title = f.title.value.trim();
+      if (!file) { err.textContent = 'Pick a picture first.'; return; }
+      if (!title) { err.textContent = 'Give it a title.'; f.title.focus(); return; }
+      const msg = message(state.kind, { text: '', emote: false });
+      if (!msg) return;
+      go.disabled = true; go.textContent = 'Sending…';
+      try {
+        const img = await X.shrinkImage(file, uploadsOn ? {} : { side: X.HANDOUT_LOCAL_SIDE, maxKb: X.HANDOUT_LOCAL_KB });
+        const id = newId();
+        const player = to ? (camp.isOwner ? to : me) : null;
+        const h = { id, title, w: img.w, h: img.h };
+        if (uploadsOn) { h.path = X.handoutPath(camp.id, player, id); await uploadFile(h.path, img.blob); }
+        else h.data = await blobToDataUrl(img.blob);
+        await X.saveHandout(camp, h, player);
+        msg.handout = { id, title };
+        await camp.addChat(msg);
+        m.close();
+      } catch (x) {
+        console.error(x);
+        err.textContent = x?.code === 'storage/unauthorized' ? 'The bucket refused it: storage.rules must be published with the handouts rule (SETUP.md).' : (x?.message || "The handout couldn't be sent. Check the connection and try again.");
+        go.disabled = false; go.textContent = 'Send';
+      }
+    });
+  }
+  const blobToDataUrl = blob => new Promise((resolve, reject) => { const r = new FileReader(); r.onload = () => resolve(r.result); r.onerror = reject; r.readAsDataURL(blob); });
+  function viewHandout(id) {
+    const h = handoutById(id);
+    if (!h) { toast('That handout was removed.'); return; }
+    const m = modal(h.title || 'Handout', `<figure class="ch-ho-view">${handoutImg(h, 'big')}
+      <figcaption class="small muted">From ${esc(playerName(h.by))} · ${esc(h.gameDate ? shortDate(h.gameDate) : '')}${h.coll !== 'handouts' ? ` · whispered${h.to ? ` with ${esc(playerName(h.to))}` : ''}` : ''}</figcaption></figure>
+      ${camp.isOwner ? '<div class="row end"><button type="button" class="danger ch-ho-del">Remove the handout</button></div>' : ''}`);
+    m.el.querySelector('.ch-ho-del')?.addEventListener('click', async () => {
+      if (!await confirmBox('Remove handout', `Remove "${h.title}" for everyone? The picture is deleted, and its chat message says it was removed.`, { yes: 'Remove', danger: true })) return;
+      try {
+        if (h.path && uploadsOn) await deleteFile(h.path);
+        await camp.del(h.coll, h.id, `Handout removed: ${h.title}`);
+        m.close();
+      } catch (x) { console.error(x); toast(`The handout wasn't removed: ${x.message || x}`, { error: true }); }
+    });
   }
 
   // ---------------------------------------------------------------- sending
@@ -325,7 +491,25 @@ export function mount(root, ctx) {
   root.addEventListener('click', async e => {
     const b = e.target.closest('button');
     if (!b) return;
-    if (b.dataset.pick) {
+    if (b.dataset.react) {
+      state.react = state.react === b.dataset.react ? null : b.dataset.react;
+      drawFeed();
+    } else if (b.dataset.rx) {
+      const m = camp.chatMessages().find(x => x.id === b.dataset.msg);
+      state.react = null;
+      if (m) { try { await X.toggleReaction(camp, m, b.dataset.rx); } catch (err) { console.error(err); toast(`The reaction wasn't saved: ${err.message || err}`, { error: true }); } }
+      drawFeed();
+    } else if (b.matches('.ch-handout')) {
+      viewHandout(b.dataset.handout || camp.chatMessages().find(x => x.id === b.dataset.msg)?.handout?.id);
+    } else if (b.matches('.ch-ho-new')) {
+      state.picker = null; drawPicker(); handoutDialog();
+    } else if (b.matches('.ch-scene-edit')) {
+      sceneDialog();
+    } else if (b.matches('.ch-sc-fold')) {
+      const sc = X.scene(camp);
+      if (sc) { if (localStorage.getItem(FOLD) === String(sc.at)) localStorage.removeItem(FOLD); else localStorage.setItem(FOLD, String(sc.at)); }
+      drawScene();
+    } else if (b.dataset.pick) {
       state.picker = state.picker === b.dataset.pick ? null : b.dataset.pick;
       drawPicker();
       if (state.picker === 'stickers') root.querySelector('.ch-find')?.focus();
@@ -355,6 +539,7 @@ export function mount(root, ctx) {
       if (await confirmBox('Delete message', 'Delete this message for everyone? It can\'t be brought back.', { yes: 'Delete', danger: true })) {
         camp.data.get(b.dataset.coll)?.delete(b.dataset.id); camp.emit(b.dataset.coll);
         await camp.backend.remove(camp.id, b.dataset.coll, b.dataset.id);
+        await X.dropReactions(camp, b.dataset.id);
       }
     }
   });
@@ -409,17 +594,21 @@ export function mount(root, ctx) {
     else if (t.matches('.ch-to')) { state.to = t.value; t.classList.toggle('on', !!t.value); }
     else if (t.matches('.ch-rolls')) { state.rolls = t.checked; savePrefs(); drawFeed(); }
     else if (t.matches('.ch-faces-on')) { state.faces = t.checked; savePrefs(); }
+    else if (t.matches('.ch-share-on')) { state.share = t.checked; X.setSharesSeen(camp, t.checked).catch(err => console.warn('seen', err)); }
   });
 
+  drawScene();
   drawFeed();
   drawComposer();
   feed.scrollTop = feed.scrollHeight;
   setTimeout(() => $('.ch-input')?.focus(), 0);
   return {
     update(coll) {
-      if (coll === 'chat' || coll === 'rolls' || coll.startsWith('private_') || coll.startsWith('whispers_')) drawFeed();
+      if (['chat', 'rolls', 'reactions', 'seen', 'handouts'].includes(coll) || coll.startsWith('private_') || coll.startsWith('whispers_')) drawFeed();
+      else if (coll === 'meta') drawScene();
       else if (['trainers', 'pokemon', 'npcs', 'gm_npcs', 'campaigns'].includes(coll)) { drawComposer(); if (state.picker === 'stickers') drawPicker(); }
       else if (coll === 'rules') { dex = null; if (state.picker === 'stickers') drawPicker(); }
     },
+    unmount() { document.removeEventListener('visibilitychange', onVisible); },
   };
 }

@@ -185,5 +185,27 @@ await t('Chat: the OOC chip shows only out-of-character messages', async () => {
   app.noErrors();
 });
 
+await t('Delete for everyone removes the campaign and every collection, a former member\'s private notes and whispers too', async () => {
+  app.closeDialogs();
+  // someone who has left: their collections still go
+  const r = JSON.parse(localStorage.getItem('utt:campaigns'));
+  r[CID].formerMembers = ['sam@x'];
+  localStorage.setItem('utt:campaigns', JSON.stringify(r));
+  for (const coll of ['private_sam@x', 'whispers_sam@x', `private_${ME}`, 'chat', 'history']) localStorage.setItem(`utt:c:${CID}:${coll}`, JSON.stringify({ x: { id: 'x', updated: 1 } }));
+  app.w.location.hash = 'campaigns';
+  app.w.location.reload();   // so the app reads the changed record
+  await sleep(300);
+  app.doc = app.w.document;
+  await app.waitFor(() => app.w.document.querySelector('.delete'), { timeout: 10000, what: 'the Campaigns screen again' });
+  app.w.document.querySelector('.delete').click();
+  await sleep(100);
+  const d = await app.waitFor(() => [...app.w.document.querySelectorAll('.modal-wrap')].pop()?.querySelector('.d'), { what: 'the delete dialog' });
+  d.click();
+  await app.waitFor(() => !record(), { what: 'the campaign to go' });
+  await app.waitFor(() => !Object.keys(localStorage).some(k => k.startsWith(`utt:c:${CID}:`)), { what: 'every collection to go' })
+    .catch(() => { throw new Error(`left: ${Object.keys(localStorage).filter(k => k.startsWith(`utt:c:${CID}:`)).join(', ')}`); });
+  ok(!/This screen couldn't be shown/.test(app.w.document.body.innerText), 'the screen broke');
+});
+
 await finish();
 </script></body></html>

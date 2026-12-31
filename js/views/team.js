@@ -55,7 +55,7 @@ export function mount(root, ctx, param) {
   const setting = camp.record.config?.dex || (camp.record.setting === 'standard' ? 'standard' : 'tasmere');
   const itemSetting = camp.record.config?.items || setting;
   const tera = () => C.teraOn(camp);
-  const state = { tab: startTab, holder: null, openPk: null, pkSheet: null, specsOn: {}, selPk: null, last: {}, bagCat: '', dexSel: null, dexF: 'all', lgMode: 'gain' };
+  const state = { tab: startTab, holder: null, openPk: null, pkSheet: null, specsOn: {}, skOpen: false, selPk: null, last: {}, bagCat: '', dexSel: null, dexF: 'all', lgMode: 'gain' };
   const R = { dex: new Map(), moves: new Map(), abilities: new Map(), items: new Map(), archetypes: [] };
   let pending = false;
 
@@ -235,8 +235,11 @@ export function mount(root, ctx, param) {
         <button class="tile go-sheet" title="League ${+fame.league || 0} · Contest ${+fame.contest || 0} · Public ${+fame.public || 0}"><span class="g">${+fame.league || 0}</span><span class="lbl">League Fame</span></button>
         <button class="tile go-sheet"><span class="g">${+t.fatigue || 0}</span><span class="lbl">Fatigue</span></button></div>
       <div class="tr-skills"><div class="lbl-row"><span class="lbl">Skills · tap to roll</span><span class="lbl">${sp} / ${spAvail} pts</span></div>
-        <div class="skill-keys">${C.SKILLS.map(([name, stats]) => { const pts = +t.skills?.[name] || 0; const ok = stats.some(x => t.stats?.[x]);
-          return `<button class="sk skill-roll ${pts ? 'has' : ''}" data-skill="${esc(name)}" ${ok ? '' : 'disabled'} title="${esc(stats.join(' or '))} + ${level + pts + bonus.points}"><span>${esc(name)}</span><span>${pts}</span></button>`; }).join('')}</div>
+        ${(() => { const key = ([name, stats]) => { const pts = +t.skills?.[name] || 0; const ok = stats.some(x => t.stats?.[x]);
+            return `<button class="sk skill-roll ${pts ? 'has' : ''}" data-skill="${esc(name)}" ${ok ? '' : 'disabled'} title="${esc(stats.join(' or '))} + ${level + pts + bonus.points}"><span>${esc(name)}</span><span>${pts}</span></button>`; };
+          const has = C.SKILLS.filter(([n]) => +t.skills?.[n]), rest = C.SKILLS.filter(([n]) => !+t.skills?.[n]);
+          return `${has.length ? `<div class="skill-keys">${has.map(key).join('')}</div>` : ''}
+          ${rest.length ? `<details class="sk-fold" ${state.skOpen ? 'open' : ''}><summary class="small">${has.length ? `The other ${rest.length} skills` : `All ${rest.length} skills`} <span class="muted">(0 points)</span></summary><div class="skill-keys">${rest.map(key).join('')}</div></details>` : ''}`; })()}
         ${specList(t).length ? `<div class="row wrap small">${specToggles(t)}</div>` : ''}</div>
       ${lcd(`trainers:${t.id}`, 'Tap a stat or a skill to roll.')}
       ${state.tab === 'sheet' ? `<label class="tr-notes"><span class="lbl">Notes</span><textarea data-f="notes" rows="5" ${dis(edit)}>${esc(t.notes || '')}</textarea></label>` : ''}
@@ -282,7 +285,7 @@ export function mount(root, ctx, param) {
     const evo = D.evolutionStatus(p, R.dex.get(p.species));
     const info = [
       { l: 'Size', v: `${esc(z.category)}${z.height !== null || z.weight !== null ? ` <span class="hw">(${[z.height !== null && `${z.height} m`, z.weight !== null && `${z.weight} kg`].filter(Boolean).join(', ')})</span>` : ''}`,
-        sub: `${esc(p.size || 'Average')}<br>${D.rationsFor(z.category)} ration${D.rationsFor(z.category) > 1 ? 's' : ''} a day${['Large', 'Huge', 'Massive'].includes(z.category) ? ', ridable' : ''}`, raw: true, muted: true,
+        sub: `${p.size && p.size !== 'Average' ? `${esc(p.size)} · ` : ''}${D.rationsFor(z.category)} ration${D.rationsFor(z.category) > 1 ? 's' : ''}/day${['Large', 'Huge', 'Massive'].includes(z.category) ? ' · ridable' : ''}`, raw: true, muted: true,
         title: z.mult !== 1 && z.height !== null ? `Dex ${z.base} m${z.weightBase !== null ? `, ${z.weightBase} kg` : ''} × ${z.mult} for ${p.size}` : '' },
       { l: 'Held item', v: esc(p.heldItem || '–'), ...itemSummary(R.items.get(p.heldItem)) },
       ...(tera() ? [{ l: 'Tera Type', v: esc(p.teraType || '–'), title: p.teraUsed ? 'Terastallized this battle' : '' }] : []),
@@ -332,7 +335,7 @@ export function mount(root, ctx, param) {
         <div class="tile exp-tile"><div class="lbl-row"><span class="lbl">EXP${p.growth && p.growth !== 'Standard' ? ` · ${esc(p.growth)}` : ''}</span><strong>${+p.exp || 0}${ei.next !== null ? ` / ${ei.next}` : ''}</strong></div>
           <span class="bar ${ei.canRankUp ? 'full' : ''}"><span style="width:${expPct}%"></span></span>
           <div class="small muted exp-meta"><span>${below ? 'Gains doubled (below Trainer Level)' : ''}</span><span>${ei.next === null ? 'Rank 10: the highest Rank' : `Rank ${rank + 1}`}</span></div>
-          ${edit ? `<div class="exp-btns"><button class="add-exp small" data-n="-0.5" aria-label="EXP −0.5" ${(+p.exp || 0) > 0 ? '' : 'disabled'}>−½</button>${[0.5, 1, 2].map(n => `<button class="add-exp small" data-n="${n}" aria-label="EXP +${n * (below ? 2 : 1)}">+${n * (below ? 2 : 1)}</button>`).join('')}</div>
+          ${edit ? `<details class="exp-menu"><summary class="small">+ EXP</summary><div class="exp-btns"><button class="add-exp small" data-n="-0.5" aria-label="EXP −0.5" ${(+p.exp || 0) > 0 ? '' : 'disabled'}>−½</button>${[0.5, 1, 2].map(n => `<button class="add-exp small" data-n="${n}" aria-label="EXP +${n * (below ? 2 : 1)}">+${n * (below ? 2 : 1)}</button>`).join('')}</div></details>
           ${ei.canRankUp ? '<button class="primary rank-up">Rank up</button>' : ''}` : ''}</div></div>
       <div class="row wrap"><button class="primary open-pk icon-btn" data-id="${esc(p.id)}" aria-label="${edit ? 'Edit sheet' : 'Full sheet'}">${edit ? `${uiIcon('pencil')}<span class="btn-label">Edit sheet</span>` : 'Full sheet'}</button>
         ${edit ? `<button class="move-place icon-btn" aria-label="${p.place === 'box' ? 'To the team' : 'To the box'}">${uiIcon('box')}<span class="btn-label">${p.place === 'box' ? 'To the team' : 'To the box'}</span></button>` : ''}</div>
@@ -1400,6 +1403,8 @@ export function mount(root, ctx, param) {
   bindEditing(root);
 
   // ---------------------------------------------------------------- page actions
+  // the folded skills stay as they were left when the screen redraws
+  root.addEventListener('toggle', e => { if (e.target.matches?.('.sk-fold')) state.skOpen = e.target.open; }, true);
   root.addEventListener('click', async e => {
     const b = e.target.closest('button');
     if (!b) return;

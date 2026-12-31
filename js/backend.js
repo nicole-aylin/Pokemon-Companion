@@ -35,6 +35,10 @@ import { FIREBASE_CONFIG, GOOGLE_CLIENT_ID, SPRITE_BUCKET } from './firebase-con
 // Firebase is set up: for testing without signing in. It does nothing on the hosted app.
 const forceLocal = ['localhost', '127.0.0.1'].includes(location.hostname) && new URLSearchParams(location.search).has('local');
 export const firebaseEnabled = !!FIREBASE_CONFIG.apiKey && !forceLocal;
+// ?local&player also shows every campaign as a player sees it: someone else is the GM. It only changes
+// what's read; nothing saved changes (testing the player view without a second account).
+const asPlayer = forceLocal && new URLSearchParams(location.search).has('player');
+const GM_STAND_IN = 'gm@this-browser';
 
 // Sprites (sprites.js) come from the private bucket when one is set and Firebase is on. Reading
 // one needs a signed-in player, so spriteBlob() waits until sign-in has finished. Firebase's
@@ -118,7 +122,7 @@ function shapeSheet(v, coll) {
 }
 export const tidyDoc = (coll, v) => (v && typeof v === 'object' && SHEETS.has(coll) ? shapeSheet(tidy(v), coll) : tidy(v));
 // Append-only collections, where `by` is who sent the entry (and the rules check it)
-const SENT = new Set(['chat', 'rolls', 'history', 'gm_history', 'ledger']);
+const SENT = new Set(['chat', 'rolls', 'history', 'gm_history', 'ledger', 'reactions', 'seen', 'handouts']);
 
 // ---------------------------------------------------------------- this browser only
 // Most collections live in localStorage. localStorage holds only about 5 MB per site, so the
@@ -164,7 +168,8 @@ function localBackend() {
   return {
     kind: 'local', status: 'local', me,
     watchCampaigns(cb) {
-      const fire = () => cb(Object.values(read(KEY)));
+      const fire = () => cb(Object.values(read(KEY)).map(c => asPlayer && c.ownerEmail === me.email
+        ? { ...c, ownerEmail: GM_STAND_IN, members: [...new Set([GM_STAND_IN, ...(c.members || [])])] } : c));
       fire();
       return on(KEY, fire);
     },
@@ -368,7 +373,7 @@ async function firebaseBackend() {
     v.id = d.id;
     if (typeof x.updated === 'number') v.updated = x.updated;   // the saved time, which the capped queries sort on
     if (typeof x.owner === 'string') v.owner = x.owner; else delete v.owner;
-    if ((SENT.has(coll) || v._chat) && typeof x.by === 'string') {
+    if ((SENT.has(coll) || v._chat || v._handout) && typeof x.by === 'string') {
       v.by = x.by;
       // the display name can't be checked, so show who it really is
       v.byName = x.by.split('@')[0];

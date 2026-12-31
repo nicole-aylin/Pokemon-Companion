@@ -94,5 +94,37 @@ await t('a picked file as a data: address', async () => {
   eq(await S.asDataUrl(new File(['hi'], 'a.txt', { type: 'text/plain' })), 'data:text/plain;base64,aGk=');
 });
 
+await t('lazy loading: only sprites near the screen are fetched, later ones as they come near, removed ones never', async () => {
+  // the observer reports after the page is drawn: wait for what's expected, or a moment if nothing should come
+  const until = async (want, ms = 3000) => { const end = Date.now() + ms; while (JSON.stringify(filled) !== JSON.stringify(want) && Date.now() < end) await new Promise(r => setTimeout(r, 30)); };
+  const settle = () => new Promise(r => setTimeout(r, 400));
+  const box = document.createElement('div');
+  box.innerHTML = `<img data-sprite="a" alt="" width="16" height="16"><div style="height:${innerHeight + 2000}px"></div><img data-sprite="far" alt="" width="16" height="16"><div style="height:${innerHeight + 2000}px"></div><img data-upload="trainers/c/t/sprite.webp" alt="" width="16" height="16">`;
+  document.body.append(box);
+  const filled = [];
+  const stop = S.lazySprites(box, img => { img.dataset.filling = '1'; filled.push(img.dataset.sprite || img.dataset.upload); }, { margin: '0px' });
+  try {
+    scrollTo(0, 0);
+    await until(['a']); await settle();
+    eq(filled, ['a'], 'only the one on screen');
+    box.insertAdjacentHTML('afterbegin', '<img data-sprite="added" alt="" width="16" height="16">');
+    await until(['a', 'added']);
+    eq(filled, ['a', 'added'], 'one added on screen');
+    const far = box.querySelector('[data-sprite="far"]');
+    far.scrollIntoView();
+    await until(['a', 'added', 'far']);
+    eq(filled, ['a', 'added', 'far'], 'once scrolled to');
+    box.querySelector('[data-upload]').remove();   // taken off the page before it came near
+    scrollTo(0, document.body.scrollHeight);
+    await settle();
+    eq(filled, ['a', 'added', 'far'], 'a removed one is never fetched');
+    stop();
+    box.insertAdjacentHTML('beforeend', '<img data-sprite="after-stop" alt="" width="16" height="16">');
+    box.lastElementChild.scrollIntoView();
+    await settle();
+    eq(filled.includes('after-stop'), false, 'nothing after stopping');
+  } finally { stop(); box.remove(); scrollTo(0, 0); }
+});
+
 document.getElementById('sum').textContent = `${pass} passed, ${fail} failed`;
 </script></body></html>

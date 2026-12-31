@@ -254,7 +254,7 @@ export function mount(root, ctx, param = '') {
   function allDayNotes() {
     // every note with a day, shared and private alike
     const out = camp.all('notes');
-    for (const c of camp.privateColls) out.push(...camp.all(c).filter(d => !d._h && !d._chat));
+    for (const c of camp.privateColls) out.push(...camp.all(c).filter(d => !d._h && !d._chat && !d._handout));
     return out.filter(n => n.day);
   }
 

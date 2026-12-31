@@ -215,9 +215,10 @@ test('`by` must be your own email on every create and update, the owner\'s too',
   await assertSucceeds(setDoc(sub(as(P1), 'locations', 'l1'), packed(P1)));
 });
 
-test('chat, rolls, history, gm_history and ledger are append-only', async () => {
+test('chat, rolls, history, gm_history, ledger and handouts are append-only', async () => {
   await assertSucceeds(setDoc(sub(as(P1), 'ledger', 'e1'), packed(P1)));
-  for (const [coll, id] of [['rolls', 'r1'], ['chat', 'c1'], ['ledger', 'e1']]) {
+  await assertSucceeds(setDoc(sub(as(P1), 'handouts', 'h1'), packed(P1)));
+  for (const [coll, id] of [['rolls', 'r1'], ['chat', 'c1'], ['ledger', 'e1'], ['handouts', 'h1']]) {
     await assertFails(setDoc(sub(as(P1), coll, id), packed(P1)));    // not even the writer
     await assertFails(setDoc(sub(as(GM), coll, id), packed(GM)));    // not even the owner
     await assertFails(deleteDoc(sub(as(P1), coll, id)));
@@ -261,7 +262,7 @@ test('shared notes: owned by their writer; old notes without an owner are claime
 test('the world and the story: any member changes them, only the owner deletes from them', async () => {
   await assertSucceeds(setDoc(sub(as(P1), 'locations', 'l1'), packed(P1)));
   await assertSucceeds(setDoc(sub(as(P1), 'threads', 'th1'), packed(P1)));
-  for (const coll of ['regions', 'biomes', 'locations', 'swarms', 'meta', 'threads', 'npcs', 'countdowns', 'rumors']) {
+  for (const coll of ['regions', 'biomes', 'locations', 'swarms', 'meta', 'threads', 'npcs', 'countdowns', 'rumors', 'battles']) {
     await env.withSecurityRulesDisabled(ctx => setDoc(sub(ctx.firestore(), coll, 'x'), packed(GM)));
     await assertFails(deleteDoc(sub(as(P1), coll, 'x')), `${coll}: player delete`);
     await assertSucceeds(deleteDoc(sub(as(GM), coll, 'x')), `${coll}: owner delete`);
@@ -269,7 +270,7 @@ test('the world and the story: any member changes them, only the owner deletes f
 });
 
 test('everything else is fully shared: any member creates, changes and deletes', async () => {
-  for (const coll of ['stock', 'trades', 'encounters', 'journeys', 'battles', 'contests', 'days', 'activities']) {
+  for (const coll of ['stock', 'trades', 'encounters', 'journeys', 'contests', 'days', 'activities']) {
     await assertSucceeds(setDoc(sub(as(P1), coll, 'x'), packed(P1)));
     await assertSucceeds(setDoc(sub(as(P2), coll, 'x'), packed(P2)));
     await assertSucceeds(deleteDoc(sub(as(P2), coll, 'x')));
@@ -375,6 +376,42 @@ test('the public chat: every member reads it, outsiders don\'t, and a message ca
   await assertFails(updateDoc(sub(as(P2), 'chat', 'c9'), { text: 'edited', by: P2 }));
 });
 
+// ------------------------------------------------------------------ chat extras (chat-extras.js)
+test('reactions: any member adds one as themselves; only they (or the owner) change or remove it', async () => {
+  await assertSucceeds(setDoc(sub(as(P1), 'reactions', 'c1_0_p1'), packed(P1)));
+  await assertFails(setDoc(sub(as(P1), 'reactions', 'c1_1_p2'), packed(P2)));         // not as someone else
+  await assertFails(setDoc(sub(as(OUT), 'reactions', 'c1_0_out'), packed(OUT)));
+  await assertSucceeds(getDocs(collection(as(P2), 'campaigns', CID, 'reactions')));
+  await assertFails(getDocs(collection(as(OUT), 'campaigns', CID, 'reactions')));
+  await assertFails(setDoc(sub(as(P2), 'reactions', 'c1_0_p1'), packed(P2)));         // taking over P1's
+  await assertFails(deleteDoc(sub(as(P2), 'reactions', 'c1_0_p1')));
+  await assertSucceeds(setDoc(sub(as(P1), 'reactions', 'c1_0_p1'), packed(P1)));       // their own, again
+  await assertSucceeds(deleteDoc(sub(as(P1), 'reactions', 'c1_0_p1')));
+  await env.withSecurityRulesDisabled(ctx => setDoc(sub(ctx.firestore(), 'reactions', 'c1_2_p2'), packed(P2)));
+  await assertSucceeds(deleteDoc(sub(as(GM), 'reactions', 'c1_2_p2')));               // the owner tidies up
+});
+
+test("read markers: seen/<email> is written only by that person, and removed by them or the owner", async () => {
+  await assertSucceeds(setDoc(sub(as(P1), 'seen', P1), packed(P1)));
+  await assertSucceeds(setDoc(sub(as(P1), 'seen', P1), packed(P1, { at: 2 })));        // moving it on
+  await assertFails(setDoc(sub(as(P1), 'seen', P2), packed(P1)));                      // someone else's id
+  await assertFails(setDoc(sub(as(P1), 'seen', 'anything'), packed(P1)));
+  await assertFails(setDoc(sub(as(GM), 'seen', P1), packed(GM)));                      // not even the owner
+  await assertSucceeds(getDoc(sub(as(P2), 'seen', P1)));
+  await assertFails(getDoc(sub(as(OUT), 'seen', P1)));
+  await assertFails(deleteDoc(sub(as(P2), 'seen', P1)));
+  await assertSucceeds(deleteDoc(sub(as(P1), 'seen', P1)));                            // turning sharing off
+  await env.withSecurityRulesDisabled(ctx => setDoc(sub(ctx.firestore(), 'seen', P2), packed(P2)));
+  await assertSucceeds(deleteDoc(sub(as(GM), 'seen', P2)));
+});
+
+test("a whispered handout sits in the player's private collection: theirs and the owner's only", async () => {
+  await assertSucceeds(setDoc(sub(as(GM), `private_${P1}`, 'h2'), packed(GM, { owner: P1 })));
+  await assertSucceeds(getDoc(sub(as(P1), `private_${P1}`, 'h2')));
+  await assertFails(getDoc(sub(as(P2), `private_${P1}`, 'h2')));
+  await assertFails(setDoc(sub(as(P2), `private_${P1}`, 'h3'), packed(P2)));
+});
+
 // ------------------------------------------------------------------ store.js and the rules agree
 // Every collection the app uses (js/store.js), checked against what the rules should do with it.
 // A collection added to store.js that isn't in one of the groups below fails the last test, so
@@ -387,11 +424,12 @@ const GM_ONLY = listIn(STORE, /export const GM_ONLY = \[([^\]]+)\]/);
 const OWNER_WRITES = listIn(STORE, /export const OWNER_WRITES = \[([^\]]+)\]/);
 const OWNER_DELETES = listIn(STORE, /export const OWNER_DELETES = \[([^\]]+)\]/);
 const GROUPS = {
-  append: ['chat', 'rolls', 'history', 'ledger'],
+  append: ['chat', 'rolls', 'history', 'ledger', 'handouts'],
+  mine: ['reactions', 'seen'],
   ownerWrites: ['rules', 'marts'],
-  ownerDeletes: ['regions', 'biomes', 'locations', 'swarms', 'meta', 'threads', 'npcs', 'countdowns', 'rumors'],
+  ownerDeletes: ['regions', 'biomes', 'locations', 'swarms', 'meta', 'threads', 'npcs', 'countdowns', 'rumors', 'battles'],
   sheets: ['trainers', 'pokemon', 'eggs', 'breeding', 'notes'],
-  shared: ['days', 'activities', 'stock', 'trades', 'encounters', 'journeys', 'battles', 'contests'],
+  shared: ['days', 'activities', 'stock', 'trades', 'encounters', 'journeys', 'contests'],
 };
 
 test('OWNER_WRITES and OWNER_DELETES in store.js match ownerWrites() and ownerDeletes() in the rules', () => {

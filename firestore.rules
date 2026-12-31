@@ -34,11 +34,14 @@ rules_version = '2';
 //   can still change them (the first save then gives them an owner).
 // - The world (regions, biomes, locations, swarms, meta) and the story (threads, npcs, countdowns,
 //   rumors) can be changed by any member, but only the owner can delete from them, so no player
-//   can wipe the map or the story. marts (the regional mart list) can only be changed by the owner.
+//   can wipe the map or the story. Battles are the same: any member plays one, only the owner
+//   deletes it. (A battle is one JSON string, so the rules can't see which combatant a change
+//   touches: the app keeps players to their own trainer and Pokemon.) marts (the regional mart list)
+//   can only be changed by the owner.
 //   The hidden threads, npcs, countdowns and rumors (features 15, 16, 30, 8) are in gm_ collections.
 // - Everything else is fully shared: any member can create, change and delete. That is stock and
-//   trades (features 5 and 36), encounters (features 7 and 13), journeys (feature 17), battles and
-//   contests (features 12 and 33), and days and activities (features 4 and 31). These need no rule
+//   trades (features 5 and 36), encounters (features 7 and 13), journeys (feature 17), contests
+//   (feature 33), and days and activities (features 4 and 31). These need no rule
 //   of their own. gm_stock (hidden towns' marts) is owner-only, as every gm_ collection is.
 // - rolls, history, gm_history and ledger (the inventory ledger) are append-only: nobody can change
 //   an entry, and only the owner can delete one (the app does when it deletes the campaign, and
@@ -47,6 +50,11 @@ rules_version = '2';
 //   player and the owner go in whispers_<player email>: private like private_<email> (that player
 //   and the owner only) and append-only like chat. Whispers from before that collection are in
 //   private_<email>, where that player and the owner can change or delete them like anything else.
+// - handouts (pictures given to the table, chat-extras.js) are append-only too: any member can add
+//   one as themselves, and only the owner can delete one.
+// - reactions and seen (the chat's reactions and read markers) belong to the person who saved them
+//   (`by`): only they can change or delete theirs, and the owner can delete any. seen/<email> is
+//   that person's own document only.
 service cloud.firestore {
   match /databases/{database}/documents {
     function signedIn() { return request.auth != null && request.auth.token.email_verified == true; }
@@ -104,11 +112,14 @@ service cloud.firestore {
         function isPrivate() { return coll.matches('private_.*') || coll.matches('whispers_.*'); }
         function mine() { return coll == 'private_' + myEmail() || coll == 'whispers_' + myEmail(); }
         function playerMay() { return isMember() && !gmOnly() && (!isPrivate() || mine()); }
-        function appendOnly() { return coll in ['chat', 'rolls', 'history', 'gm_history', 'ledger'] || coll.matches('whispers_.*'); }
+        function appendOnly() { return coll in ['chat', 'rolls', 'history', 'gm_history', 'ledger', 'handouts'] || coll.matches('whispers_.*'); }
+        function mineOnly() { return coll in ['reactions', 'seen']; }
+        function sentByMe() { return resource.data.get('by', '') == myEmail(); }
+        function rightId() { return coll != 'seen' || id == myEmail(); }
         function honestSender() { return request.resource.data.get('by', '') == myEmail(); }
         // ownerWrites and ownerDeletes: the same lists as OWNER_WRITES and OWNER_DELETES in js/store.js
         function ownerWrites() { return coll in ['rules', 'marts']; }
-        function ownerDeletes() { return coll in ['regions', 'biomes', 'locations', 'swarms', 'meta', 'threads', 'npcs', 'countdowns', 'rumors']; }
+        function ownerDeletes() { return coll in ['regions', 'biomes', 'locations', 'swarms', 'meta', 'threads', 'npcs', 'countdowns', 'rumors', 'battles']; }
         function playerWrite() { return playerMay() && !ownerWrites(); }
         function sheets() { return coll in ['trainers', 'pokemon', 'eggs', 'breeding', 'notes']; }
         function oldNote() { return coll == 'notes' && resource.data.get('owner', '') == ''; }
@@ -116,10 +127,11 @@ service cloud.firestore {
         function ownsOld() { return resource.data.get('owner', '') == myEmail(); }
 
         allow read: if isOwner() || playerMay();
-        allow create: if honestSender() && (isOwner() || (playerWrite() && (!sheets() || ownsNew())));
-        allow update: if !appendOnly() && honestSender() && (isOwner() || (playerWrite() && (!sheets() || ((ownsOld() || oldNote()) && (ownsNew() || coll == 'pokemon')))));
+        allow create: if honestSender() && rightId() && (isOwner() || (playerWrite() && (!sheets() || ownsNew())));
+        allow update: if !appendOnly() && honestSender() && rightId() && (!mineOnly() || sentByMe()) && (isOwner() || (playerWrite() && (!sheets() || ((ownsOld() || oldNote()) && (ownsNew() || coll == 'pokemon')))));
         allow delete: if (appendOnly() && isOwner())
-          || (!appendOnly() && (isOwner() || (playerWrite() && !ownerDeletes() && (!sheets() || ownsOld() || oldNote()))));
+          || (mineOnly() && (isOwner() || (isMember() && sentByMe())))
+          || (!appendOnly() && !mineOnly() && (isOwner() || (playerWrite() && !ownerDeletes() && (!sheets() || ownsOld() || oldNote()))));
       }
     }
   }

@@ -76,7 +76,8 @@ export function modal(title, html, { onClose } = {}) {
     <header><h2>${esc(title)}</h2><button class="icon close" aria-label="Close">×</button></header>
     <div class="modal-body">${html}</div></div>`;
   const close = () => { wrap.remove(); document.removeEventListener('keydown', onKey); onClose?.(); };
-  const onKey = e => { if (e.key === 'Escape') close(); };
+  // Escape closes only the top dialog (a handout or scene dialog can open over the chat)
+  const onKey = e => { if (e.key === 'Escape' && [...document.querySelectorAll('.modal-wrap')].at(-1) === wrap) close(); };
   wrap.addEventListener('click', e => { if (e.target === wrap || e.target.closest('.close')) close(); });
   document.addEventListener('keydown', onKey);
   document.body.append(wrap);

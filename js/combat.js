@@ -82,10 +82,9 @@ export function matchup(moveType, def) {
 // ------------------------------------------------------------------ stages (Rules/01)
 export const STAGE_STATS = [['hp', 'HP'], ['atk', 'Attack'], ['def', 'Defense'], ['spa', 'Sp. Atk'], ['spd', 'Sp. Def'], ['spe', 'Speed']];
 export const STAGE_MAX = 12;
-/** 🏠 A move's or ability's stage change, halved and rounded up: ±1 or ±2 → ±1, ±3 or ±4 → ±2. */
-export const halveStage = n => Math.sign(+n || 0) * Math.ceil(Math.abs(+n || 0) / 2);
-/** Adds a (halved) change to a stage, within ±12. */
-export const addStage = (cur, raw) => Math.max(-STAGE_MAX, Math.min(STAGE_MAX, (+cur || 0) + halveStage(raw)));
+/** Adds a move's or ability's stage change to a stage, within ±12. 🏠 The values in Rules/Data are
+ *  already the halved ones (Rules/01), so they're added as written. */
+export const addStage = (cur, n) => Math.max(-STAGE_MAX, Math.min(STAGE_MAX, (+cur || 0) + (+n || 0)));
 
 // ------------------------------------------------------------------ combatants
 const bySide = { party: 'party', enemy: 'enemy' };

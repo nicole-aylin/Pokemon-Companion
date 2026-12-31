@@ -293,11 +293,90 @@ function renderHeader() {
       const about = n ? `${p.about}. ${n} unread` : p.about;
       return `<button class="pop-btn" data-pop="${k}" aria-label="${esc(about)}" title="${esc(p.label)}"><span aria-hidden="true">${p.icon}</span><span class="lbl">${esc(p.label)}</span>${n ? `<span class="unread" aria-hidden="true">${n > 99 ? '99+' : n}</span>` : ''}</button>`;
     }).join('')}</span>
+    <button class="tools-btn" aria-haspopup="menu" aria-controls="tools-menu" aria-expanded="${toolsOpen()}">Tools <span aria-hidden="true">▾</span></button>
     <span class="sync ${esc(ctx.backend.status)}${waiting ? ' saving' : ''}" title="${ctx.backend.status === 'offline' ? 'No connection. Your changes are saved on this device and sent when the connection returns.' : 'Where your changes are saved'}">${status}</span>
     ${ctx.backend.signOut ? `<button class="link signout" title="${esc(ctx.backend.me.email)}">Sign out</button>` : ''}`;
   document.querySelector('#top .signout')?.addEventListener('click', () => ctx.backend.signOut());
   document.querySelectorAll('#top .pop-btn').forEach(b => b.addEventListener('click', () => openPopup(b.dataset.pop)));
+  document.querySelector('#top .tools-btn').addEventListener('click', () => toolsOpen() ? closeTools() : openTools());
+  renderChatFab();
 }
+
+// ---------------------------------------------------------------- phones: Chat button and Tools menu
+// Under 720px the four header buttons give way to a round Chat button above the bottom tabs (with
+// the unread count) and a Tools menu in the header for the other pop-ups. Both live outside the
+// header, which clips what overflows it on phones. Wider screens keep the header buttons.
+function renderChatFab() {
+  let fab = document.getElementById('chat-fab');
+  if (!fab) {
+    fab = document.createElement('button');
+    fab.id = 'chat-fab';
+    fab.innerHTML = '<span aria-hidden="true">✉</span><span class="unread" aria-hidden="true" hidden></span>';
+    fab.addEventListener('click', () => openPopup('chat'));
+    document.body.append(fab);
+  }
+  const c = ctx.campaign;
+  const n = c && popup?.name !== 'chat' ? chatView.unread(c) : 0;
+  fab.hidden = !c || !!popup;
+  fab.setAttribute('aria-label', n ? `${POPUPS.chat.about}. ${n} unread` : POPUPS.chat.about);
+  fab.title = POPUPS.chat.label;
+  const badge = fab.querySelector('.unread');
+  badge.hidden = !n;
+  badge.textContent = n > 99 ? '99+' : String(n);
+}
+
+const toolsOpen = () => !!document.getElementById('tools-menu');
+function openTools() {
+  closeTools();
+  const items = Object.entries(POPUPS).filter(([k, p]) => k !== 'chat' && (!p.needsCampaign || ctx.campaign));
+  const menu = document.createElement('div');
+  menu.id = 'tools-menu';
+  menu.setAttribute('role', 'menu');
+  menu.setAttribute('aria-label', 'Tools');
+  menu.innerHTML = items.map(([k, p]) =>
+    `<button role="menuitem" data-pop="${k}"><span class="ico" aria-hidden="true">${p.icon}</span><span><b>${esc(p.label)}</b><small>${esc(p.about.replace(/^[^:]*:\s*/, ''))}</small></span></button>`).join('');
+  const bar = document.getElementById('bar').getBoundingClientRect();
+  menu.style.top = `${Math.max(0, bar.bottom) + 6}px`;
+  document.body.append(menu);
+  const btns = [...menu.querySelectorAll('button')];
+  menu.addEventListener('click', e => {
+    const b = e.target.closest('button[data-pop]');
+    if (b) { closeTools(); openPopup(b.dataset.pop); }
+  });
+  menu.addEventListener('keydown', e => {
+    const i = btns.indexOf(document.activeElement);
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      btns[(i + (e.key === 'ArrowDown' ? 1 : -1) + btns.length) % btns.length].focus();
+    } else if (e.key === 'Escape' || e.key === 'Tab') {
+      if (e.key === 'Escape') e.preventDefault();
+      closeTools(e.key === 'Escape');
+    }
+  });
+  // a tap anywhere else closes it; added on the next turn so the tap that opened it doesn't count
+  setTimeout(() => document.addEventListener('pointerdown', outside, true));
+  document.querySelector('#top .tools-btn')?.setAttribute('aria-expanded', 'true');
+  btns[0]?.focus();
+}
+function outside(e) {
+  if (!e.target.closest('#tools-menu, #top .tools-btn')) closeTools();
+}
+function closeTools(refocus = false) {
+  document.removeEventListener('pointerdown', outside, true);
+  if (!toolsOpen()) return;
+  document.getElementById('tools-menu').remove();
+  const btn = document.querySelector('#top .tools-btn');
+  btn?.setAttribute('aria-expanded', 'false');
+  if (refocus) btn?.focus();
+}
+// the round button steps aside while the on-screen keyboard is up, so it never sits on a text box
+// (the height is scaled back up, so zooming in with two fingers doesn't count as the keyboard)
+window.visualViewport?.addEventListener('resize', () => {
+  const v = window.visualViewport;
+  document.body.classList.toggle('kbd-up', v.height * v.scale < window.innerHeight * 0.75);
+});
+// the menu is placed under the header; if the screen turns or resizes, it closes rather than drift
+window.addEventListener('resize', () => { if (toolsOpen()) closeTools(); });
 
 function renderNav(active) {
   document.getElementById('nav').innerHTML = Object.entries(VIEWS).filter(([, v]) => !v.hidden).map(([k, v]) => {

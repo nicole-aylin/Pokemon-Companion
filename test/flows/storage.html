@@ -117,7 +117,6 @@ await t("End the day: the day before loses its undo record, today keeps one, and
     sent.push(body.content);
     return new app.w.Response('{}', { status: 200 });
   };
-  const changes = app.docs('history').length;
   await app.go('calendar');
   await app.click('.end-day');
   const f = await app.waitFor(() => app.dialog()?.querySelector('form'));
@@ -129,10 +128,8 @@ await t("End the day: the day before loses its undo record, today keeps one, and
   await app.waitFor(() => sent.some(s => /camp by the lake/.test(s || '')), { timeout: 8000, what: "today's chat on Discord" });
   ok(refused, 'the slow-down was never tried');
   ok(sent.some(s => /\*\*.+:\*\* We should camp by the lake/.test(s)), `chat line: ${sent.join(' / ')}`);
-  // history is saved once its 10-second merge window closes
-  await app.waitFor(() => app.docs('history').some(e => e.coll === 'days' && e.docId === TODAY && /^Ended/.test(e.label)), { timeout: 15000, what: 'the day end in the history' });
-  ok(!app.docs('history').some(e => e.coll === 'days' && e.docId === YESTERDAY && e.at > now), "clearing yesterday's record was recorded");
-  ok(app.docs('history').length > changes, 'nothing new in the history');
+  // neither the day nor the rested sheets are recorded in the history: the day end keeps its own undo record
+  ok(!app.docs('history').some(e => ['days', 'trainers', 'pokemon'].includes(e.coll) && e.at > now), 'the day end was recorded in the history');
   await app.waitFor(() => app.$('.undo-end'), { what: 'Undo for the new day end' });
   app.noErrors();
 });

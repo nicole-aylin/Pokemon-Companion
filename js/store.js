@@ -61,9 +61,17 @@ export const OWNER_DELETES = ['regions', 'biomes', 'locations', 'swarms', 'meta'
 // not recorded change by change. Mart stock is recorded by the roll log (restocks) and the ledger
 // (purchases), and undoing a purchase in the Bag puts it back on the shelf.
 // Battles and contests aren't either: each action saves the whole battle, so recording them made
-// most of the history. What a battle changes on sheets (Health, EXP, items used) is still recorded
-// there.
-const UNTRACKED = new Set(['chat', 'rolls', 'reactions', 'seen', 'handouts', 'history', 'gm_history', 'rules', 'ledger', 'stock', 'gm_stock', 'battles', 'contests']);
+// most of the history. What a battle uses from the bag is in the ledger.
+// Generated and calendar records aren't either: encounters, journeys and travel days (gm_travel) are
+// rerolled rather than undone; days, gm_days and activities are the calendar, and a day end keeps its
+// own undo record (end.snapshot, views/calendar.js) of the sheets it rests.
+// Marts (their settings) and trades aren't recorded either: undoing a trade record only changed its
+// status back, and the ledger records what a trade moves.
+const UNTRACKED = new Set(['chat', 'rolls', 'reactions', 'seen', 'handouts', 'history', 'gm_history', 'rules', 'ledger', 'stock', 'gm_stock', 'battles', 'contests',
+  'encounters', 'journeys', 'gm_travel', 'days', 'gm_days', 'activities', 'marts', 'trades']);
+// Trainer and Pokemon sheets: only deletions are recorded (releasing, selling, trading to an NPC,
+// deleting a trainer), since a deleted sheet can't be rebuilt by hand. Edits are fixed by hand.
+const DELETES_ONLY = new Set(['trainers', 'pokemon']);
 // What "Copy setup" copies into a new campaign: the world, not the play
 // Shared collections with an owner-only twin: what players can't see yet sits in the twin, and
 // the owner sees both. Players never load the twins (firestore.rules keeps them out too).
@@ -293,7 +301,7 @@ export class Campaign {
     const after = clone({ ...obj, updated: Date.now() });
     this.data.get(coll)?.set(obj.id, after);
     this.emit(coll);
-    if (history && !UNTRACKED.has(coll) && !same(stripMeta(before), stripMeta(after))) this.recordHistory(coll, obj.id, before, after, label);
+    if (history && !UNTRACKED.has(coll) && !DELETES_ONLY.has(coll) && !same(stripMeta(before), stripMeta(after))) this.recordHistory(coll, obj.id, before, after, label);
     await this.backend.set(this.id, coll, obj.id, after);
     return obj.id;
   }

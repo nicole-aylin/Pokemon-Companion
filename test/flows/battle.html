@@ -109,11 +109,9 @@ await t('End the battle as won: the battle ends and the picked Pokemon get their
   app.noErrors();
 });
 
-await t('the ended battle notes when it ended, and no battle step is in the history; the EXP it gave is', async () => {
+await t('the ended battle notes when it ended, and neither the battle steps nor the EXP it gave are in the history', async () => {
   ok(battle().endedAt > Date.now() - 60000, 'no end time');
-  // history is saved once its 10-second merge window closes
-  await app.waitFor(() => app.docs('history').some(e => e.coll === 'pokemon'), { timeout: 15000, what: "the EXP in the history" });
-  eq(app.docs('history').filter(e => e.coll === 'battles').length, 0);
+  eq(app.docs('history').filter(e => e.coll === 'battles' || (e.coll === 'pokemon' && e.after)).length, 0);
   app.noErrors();
 });
 

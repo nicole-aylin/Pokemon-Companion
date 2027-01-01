@@ -25,7 +25,7 @@ const TEAM_NEEDS = ['activities', 'breeding', 'days', 'eggs', 'ledger', 'locatio
 const VIEWS = {
   team: { label: 'Team', icon: '☺', load: () => import('./views/team.js'), needsCampaign: true, needs: TEAM_NEEDS },
   battles: { label: 'Battle', icon: '⚔', load: () => import('./views/battle.js'), needsCampaign: true, sections: ['encounters', 'battles', 'contests'], tabLabel: 'Battles', needs: ['battles', 'biomes', 'encounters', 'gm_npcs', 'ledger', 'npcs', 'pokemon', 'trainers'] },
-  calendar: { label: 'Calendar', icon: '▦', load: () => import('./views/calendar.js'), needsCampaign: true, sections: ['calendar', 'travel', 'notes'], tabLabel: 'Calendar', needs: ['activities', 'biomes', 'chat', 'days', 'eggs', 'gm_days', 'journeys', 'ledger', 'notes', 'pokemon', 'rolls', 'trainers'] },
+  calendar: { label: 'Calendar', icon: '▦', load: () => import('./views/calendar.js'), needsCampaign: true, sections: ['calendar', 'travel', 'notes'], tabLabel: 'Calendar', needs: ['activities', 'biomes', 'chat', 'contests', 'countdowns', 'days', 'eggs', 'encounters', 'gm_countdowns', 'gm_days', 'journeys', 'ledger', 'notes', 'pokemon', 'rolls', 'trainers'] },
   region: { label: 'World', icon: '⌖', load: () => import('./views/region-view.js'), needsCampaign: true, sections: ['region', 'map', 'story', 'marts'], tabLabel: 'Region', needs: ['biomes', 'gm_lists', 'gm_locations', 'gm_notes', 'gm_npcs', 'locations', 'notes', 'npcs', 'regions', 'rules', 'swarms'] },
   campaigns: { label: 'Campaigns', icon: '◫', load: () => import('./views/campaigns.js'), needsCampaign: false, sections: ['campaigns', 'history'], needs: ['trainers'] },
   // reached from those

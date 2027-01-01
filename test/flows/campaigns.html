@@ -32,9 +32,9 @@ await t('Rename saves the campaign\'s new name, and the header shows it', async 
   app.noErrors();
 });
 
-await t('Options: Terastallization on and a Discord channel are saved in the campaign\'s settings', async () => {
-  await app.click('#view .options');
-  const f = app.dialog().querySelector('form');
+await t('Settings: Terastallization on and a Discord channel are saved in the campaign\'s settings', async () => {
+  await app.click('#view .options[data-tab="general"]');
+  const f = await app.waitFor(() => app.$('#view form.cp-settings'));
   app.fill(f.tera, true);
   app.fill(f.dc, true);
   app.fill(f.dcchan, 'game-night');
@@ -42,6 +42,7 @@ await t('Options: Terastallization on and a Discord channel are saved in the cam
   await app.waitFor(() => record().config?.tera === true);
   eq(record().config.sync.discord, { on: true, channel: 'game-night' });
   eq(record().config.calendar?.start, '2026-12-01', 'the other settings are kept');
+  await app.click('#view .back-detail');
   app.noErrors();
 });
 
@@ -70,29 +71,39 @@ await t('New campaign opens the setup screen', async () => {
 });
 
 // ------------------------------------------------------------------ History
-await t('History lists a change, and Undo puts it back', async () => {
+await t('History: a sheet edit is not listed; a release is, and Undo brings the Pokemon back', async () => {
   app = await startApp({ hash: 'team/t1' });
   await app.click('[data-step="health"] .minus');
   await app.waitFor(() => app.get('trainers', 't1').health === 12);
+  await app.click('.open-pk.icon-btn[data-id="p1"]');
+  await app.click('.release-pk');
+  await app.waitFor(() => /Release Pip\?/.test(app.$$('.modal-wrap').pop()?.textContent));
+  await app.click(app.$$('.modal-wrap').pop().querySelector('button.danger, button.primary'));
+  await app.waitFor(() => !app.get('pokemon', 'p1'), { what: 'the sheet to go' });
+  app.closeDialogs();
   await app.go('history');
   const undo = await app.waitFor(() => app.$('.undo'));
+  eq(app.$$('.hist .entry').length, 1, 'only the release is listed');
   await app.click(undo);
   await app.click(app.dialog()?.querySelector('button.primary') || undo).catch(() => {});
-  await app.waitFor(() => app.get('trainers', 't1').health === 13);
+  await app.waitFor(() => app.get('pokemon', 'p1')?.nickname === 'Pip', { what: 'Pip back' });
   await app.waitFor('Undone');
   app.noErrors();
 });
 
-await t('History: the Mine and kind chips filter the list', async () => {
-  const rows = app.$$('.hist-row').length;
-  ok(rows >= 2, `${rows} rows`);
-  await app.click('.kind-c[data-k="pokemon"], .kind-c:nth-child(2)');
+await t('History: undos show only when asked, and the chips list only kinds that have changes', async () => {
+  const rows = () => app.$$('.hist .entry').length;
+  const before = rows();
+  ok(before >= 1, `${before} rows`);
+  ok(app.$('.hist .entry.undone'), 'the undone change is marked');
+  app.$('.show-undos').click();
+  await app.waitFor(() => rows() === before + 1, { what: 'the undo shown' });
+  eq(app.$$('.kind-c').map(b => b.dataset.k), ['all', 'pokemon'], 'kind chips');
+  ok(!app.$('.who-c'), 'Everyone / Mine shows with only one person');
+  await app.click('.kind-c[data-k="pokemon"]');
   await sleep(150);
-  ok(app.$$('.hist-row').length < rows, 'the Pokemon chip shows trainer changes too');
-  await app.click('.kind-c');
-  await app.click('.who-c:nth-child(2)');
-  await sleep(150);
-  eq(app.$$('.hist-row').length, rows, 'every change here is mine');
+  eq(rows(), before + 1);
+  ok(!app.$('select.coll'), 'the collection list is gone');
   app.noErrors();
 });
 

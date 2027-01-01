@@ -164,12 +164,12 @@ await t('get returns a copy', async () => {
 
 await t('a change is saved and shown in the history at once; the history is saved when the window closes', async () => {
   const c = campaign();
-  await c.put('trainers', { id: 't1', name: 'Ash' }, 'New trainer');
-  eq(c.backend.sets.map(s => s[0]), ['trainers'], 'history not saved yet');
+  await c.put('npcs', { id: 'n1', name: 'Ash' }, 'New NPC');
+  eq(c.backend.sets.map(s => s[0]), ['npcs'], 'history not saved yet');
   const [h] = hist(c);
-  eq([h.coll, h.docId, h.before, h.after.name, h.by, h.label, h.gameDate], ['trainers', 't1', null, 'Ash', OWNER, 'New trainer', '2026-01-01']);
+  eq([h.coll, h.docId, h.before, h.after.name, h.by, h.label, h.gameDate], ['npcs', 'n1', null, 'Ash', OWNER, 'New NPC', '2026-01-01']);
   c.flushHistory();
-  eq(c.backend.sets.map(s => s[0]), ['trainers', 'history']);
+  eq(c.backend.sets.map(s => s[0]), ['npcs', 'history']);
 });
 
 await t('quick edits with the same label merge; a different label starts a new entry', async () => {
@@ -340,10 +340,30 @@ await t('backup import: known collections only, with progress', async () => {
 
 await t('saving with { history: false } adds no history entry; a plain save does', async () => {
   const c = campaign();
-  await c.put('days', { id: 'd1', date: '2026-01-01' }, 'Day', { history: false });
+  await c.put('notes', { id: 'n1', title: 'Camp' }, 'Note', { history: false });
   eq(hist(c).length, 0);
-  await c.put('days', { id: 'd1', date: '2026-01-01', ended: true }, 'Ended');
-  eq(hist(c).map(h => h.label), ['Ended']);
+  await c.put('notes', { id: 'n1', title: 'Camp by the lake' }, 'Renamed');
+  eq(hist(c).map(h => h.label), ['Renamed']);
+});
+
+await t('trainer and Pokemon sheets: only deleting one is recorded, and undoing it brings the sheet back', async () => {
+  const c = campaign();
+  await c.put('pokemon', { id: 'p1', nickname: 'Pip', exp: 1 }, 'Caught');
+  await c.put('pokemon', { id: 'p1', nickname: 'Pip', exp: 5 }, 'EXP');
+  await c.put('trainers', { id: 't1', name: 'Ash' }, 'New trainer');
+  await c.put('trades', { id: 'x1', status: 'offered' }, 'Trade offered');
+  eq(hist(c).length, 0, 'edits recorded');
+  await c.del('pokemon', 'p1', 'Released Pip');
+  const [h] = hist(c);
+  eq([h.coll, h.before.exp, h.after, h.label], ['pokemon', 5, null, 'Released Pip']);
+  eq(await c.undo(h), 'done');
+  eq(c.get('pokemon', 'p1').exp, 5);
+});
+
+await t('generated and calendar records and marts add no history entry', async () => {
+  const c = campaign();
+  for (const coll of ['encounters', 'journeys', 'gm_travel', 'days', 'gm_days', 'activities', 'marts']) await c.put(coll, { id: 'x1', a: 1 }, 'Saved');
+  eq(hist(c).length, 0);
 });
 
 await t("a campaign's collections: shared, GM, and each person's private notes and whispers, former members too", () => {

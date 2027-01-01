@@ -35,7 +35,7 @@ export function mount(root, ctx, param = '', { embed = false } = {}) {
   const eggsOf = tid => camp.all('eggs').filter(e => e.trainerId === tid).sort((a, b) => (a.hatchOn || '9').localeCompare(b.hatchOn || '9') || (a.at || 0) - (b.at || 0));
   const canEdit = rec => camp.canEdit(rec);
   const pkName = p => (p ? p.nickname || p.species || 'Pokemon' : 'a Pokemon no longer here');
-  const sym = p => ({ Female: '♀', Male: '♂' }[p?.gender] || '');
+  const sym = p => ({ Female: '<span class="g-f" title="Female">♀</span>', Male: '<span class="g-m" title="Male">♂</span>' }[p?.gender] || '');
   const money = t => C.holdings(camp.all('ledger'), t.id).money;
   const today = () => camp.today();
   const row = s => dex.get(s) || null;

@@ -5,15 +5,18 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#c8102e">
   <title>Tasmere Companion</title>
+  <link rel="icon" type="image/svg+xml" href="assets/icons/app-icon.svg">
+  <link rel="icon" type="image/png" sizes="192x192" href="assets/icons/app-icon-192.png">
+  <link rel="apple-touch-icon" href="assets/icons/app-icon-180.png">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" crossorigin="anonymous" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap">
   <!-- stamp:start -->
-  <meta http-equiv="Content-Security-Policy" content="script-src 'self' 'sha256-ukXt2YcshtpaggN/2uRtAZ9vB6F9eXRRPWVpyIeQjFA=' https://www.gstatic.com/firebasejs/ https://accounts.google.com/gsi/ https://apis.google.com https://unpkg.com/leaflet@1.9.4/; object-src 'none'; base-uri 'self'">
+  <meta http-equiv="Content-Security-Policy" content="script-src 'self' 'sha256-R/L7yDJBhnPIbT39jAlmioHlC23IdPvNgJJXKAh6kZg=' https://www.gstatic.com/firebasejs/ https://accounts.google.com/gsi/ https://apis.google.com https://unpkg.com/leaflet@1.9.4/; object-src 'none'; base-uri 'self'">
   <script type="importmap">
   {
     "imports": {
       "./js/activities.js": "./js/activities.js?v=541b6b36c2",
-      "./js/app.js": "./js/app.js?v=48cbb2d1e3",
+      "./js/app.js": "./js/app.js?v=cee06d7188",
       "./js/backend.js": "./js/backend.js?v=1bbd556f8a",
       "./js/battlemap.js": "./js/battlemap.js?v=4353b7b786",
       "./js/breeding.js": "./js/breeding.js?v=a23ddb3b12",
@@ -28,11 +31,12 @@
       "./js/encounters.js": "./js/encounters.js?v=c35fb98dad",
       "./js/firebase-config.js": "./js/firebase-config.js?v=96788feb7a",
       "./js/housekeeping.js": "./js/housekeeping.js?v=9c762c6ef0",
-      "./js/icons.js": "./js/icons.js?v=be74447340",
+      "./js/icons.js": "./js/icons.js?v=c3bdbaae57",
       "./js/legendkeeper.js": "./js/legendkeeper.js?v=7f82e1446e",
       "./js/marts.js": "./js/marts.js?v=b00757910b",
       "./js/oracle.js": "./js/oracle.js?v=46ade0da7e",
       "./js/people.js": "./js/people.js?v=97d13ce6f9",
+      "./js/pk-icons.js": "./js/pk-icons.js?v=00df1538af",
       "./js/recap.js": "./js/recap.js?v=61ba418993",
       "./js/region.js": "./js/region.js?v=74db6c242c",
       "./js/rules.js": "./js/rules.js?v=72101915cf",
@@ -44,14 +48,14 @@
       "./js/trades.js": "./js/trades.js?v=78e5111732",
       "./js/travel.js": "./js/travel.js?v=53a219d376",
       "./js/ui.js": "./js/ui.js?v=3d567845f1",
-      "./js/views/battle.js": "./js/views/battle.js?v=6fa0c5bb74",
-      "./js/views/breeding.js": "./js/views/breeding.js?v=46df11f7e2",
+      "./js/views/battle.js": "./js/views/battle.js?v=ece43ec69b",
+      "./js/views/breeding.js": "./js/views/breeding.js?v=6ae5585cab",
       "./js/views/calendar.js": "./js/views/calendar.js?v=ac3d14c014",
       "./js/views/campaigns.js": "./js/views/campaigns.js?v=9885ada93b",
       "./js/views/chat.js": "./js/views/chat.js?v=21e33bd2c5",
       "./js/views/contests.js": "./js/views/contests.js?v=4612d4aba9",
       "./js/views/dice-view.js": "./js/views/dice-view.js?v=1ee71d99ba",
-      "./js/views/encounters.js": "./js/views/encounters.js?v=d4f2a21fc3",
+      "./js/views/encounters.js": "./js/views/encounters.js?v=e28ba876ac",
       "./js/views/hexflower.js": "./js/views/hexflower.js?v=615672b2f1",
       "./js/views/history.js": "./js/views/history.js?v=e0b846685d",
       "./js/views/lookup.js": "./js/views/lookup.js?v=6b92ca3490",
@@ -60,19 +64,19 @@
       "./js/views/notes.js": "./js/views/notes.js?v=384adc7e8e",
       "./js/views/npcgen.js": "./js/views/npcgen.js?v=400a882bda",
       "./js/views/oracle.js": "./js/views/oracle.js?v=44409cf7a3",
-      "./js/views/region-view.js": "./js/views/region-view.js?v=a8d113ed29",
+      "./js/views/region-view.js": "./js/views/region-view.js?v=4cf066fbac",
       "./js/views/rumors.js": "./js/views/rumors.js?v=8bd4fa8116",
       "./js/views/setup.js": "./js/views/setup.js?v=5b692ceaf7",
       "./js/views/story.js": "./js/views/story.js?v=ee0911a257",
-      "./js/views/team.js": "./js/views/team.js?v=85a727146a",
-      "./js/views/trades.js": "./js/views/trades.js?v=155cfc0aed",
+      "./js/views/team.js": "./js/views/team.js?v=e83e470b2a",
+      "./js/views/trades.js": "./js/views/trades.js?v=bc0ea1c7d2",
       "./js/views/travel.js": "./js/views/travel.js?v=3024a2e552",
       "./js/weather.js": "./js/weather.js?v=baadb0c508"
     }
   }
   </script>
-  <link rel="stylesheet" href="./css/app.css?v=5ec82fc54c">
-  <script type="module" src="./js/app.js?v=48cbb2d1e3"></script>
+  <link rel="stylesheet" href="./css/app.css?v=48460ff295">
+  <script type="module" src="./js/app.js?v=cee06d7188"></script>
   <!-- stamp:end -->
 </head>
 <body>

@@ -9,7 +9,7 @@ import { connect, firebaseEnabled } from './backend.js';
 import { Campaign } from './store.js';
 import { esc } from './ui.js';
 import { shortDate } from './days.js';
-import { uiIcon } from './icons.js';
+import { uiIcon, pkIcon } from './icons.js';
 import * as mapView from './views/map.js';
 import * as chatView from './views/chat.js';
 import { startSettling } from './trades.js';
@@ -23,11 +23,11 @@ import { startHousekeeping } from './housekeeping.js';
 // the Team screen's collections: the Bag is the same screen on another tab
 const TEAM_NEEDS = ['activities', 'breeding', 'days', 'eggs', 'ledger', 'locations', 'notes', 'pokemon', 'rules', 'trainers'];   // the Box tab holds Breeding too
 const VIEWS = {
-  team: { label: 'Team', icon: '☺', load: () => import('./views/team.js'), needsCampaign: true, needs: TEAM_NEEDS },
-  battles: { label: 'Battle', icon: '⚔', load: () => import('./views/battle.js'), needsCampaign: true, sections: ['encounters', 'battles', 'contests'], tabLabel: 'Battles', needs: ['battles', 'biomes', 'encounters', 'gm_npcs', 'ledger', 'npcs', 'pokemon', 'trainers'] },
-  calendar: { label: 'Calendar', icon: '▦', load: () => import('./views/calendar.js'), needsCampaign: true, sections: ['calendar', 'travel', 'notes'], tabLabel: 'Calendar', needs: ['activities', 'biomes', 'chat', 'contests', 'countdowns', 'days', 'eggs', 'encounters', 'gm_countdowns', 'gm_days', 'journeys', 'ledger', 'notes', 'pokemon', 'rolls', 'trainers'] },
-  region: { label: 'World', icon: '⌖', load: () => import('./views/region-view.js'), needsCampaign: true, sections: ['region', 'map', 'story', 'marts'], tabLabel: 'Region', needs: ['biomes', 'gm_lists', 'gm_locations', 'gm_notes', 'gm_npcs', 'locations', 'notes', 'npcs', 'regions', 'rules', 'swarms'] },
-  campaigns: { label: 'Campaigns', icon: '◫', load: () => import('./views/campaigns.js'), needsCampaign: false, sections: ['campaigns', 'history'], needs: ['trainers'] },
+  team: { label: 'Team', icon: pkIcon('nav-team', 22), load: () => import('./views/team.js'), needsCampaign: true, needs: TEAM_NEEDS },
+  battles: { label: 'Battle', icon: pkIcon('nav-battle', 22), load: () => import('./views/battle.js'), needsCampaign: true, sections: ['encounters', 'battles', 'contests'], tabLabel: 'Battles', needs: ['battles', 'biomes', 'encounters', 'gm_npcs', 'ledger', 'npcs', 'pokemon', 'trainers'] },
+  calendar: { label: 'Calendar', icon: pkIcon('nav-calendar', 22), load: () => import('./views/calendar.js'), needsCampaign: true, sections: ['calendar', 'travel', 'notes'], tabLabel: 'Calendar', needs: ['activities', 'biomes', 'chat', 'contests', 'countdowns', 'days', 'eggs', 'encounters', 'gm_countdowns', 'gm_days', 'journeys', 'ledger', 'notes', 'pokemon', 'rolls', 'trainers'] },
+  region: { label: 'World', icon: pkIcon('nav-world', 22), load: () => import('./views/region-view.js'), needsCampaign: true, sections: ['region', 'map', 'story', 'marts'], tabLabel: 'Region', needs: ['biomes', 'gm_lists', 'gm_locations', 'gm_notes', 'gm_npcs', 'locations', 'notes', 'npcs', 'regions', 'rules', 'swarms'] },
+  campaigns: { label: 'Campaigns', icon: pkIcon('nav-campaigns', 22), load: () => import('./views/campaigns.js'), needsCampaign: false, sections: ['campaigns', 'history'], needs: ['trainers'] },
   // reached from those
   encounters: { label: 'Encounters', load: () => import('./views/encounters.js'), needsCampaign: true, hidden: true, navAs: 'battles', needs: ['biomes', 'encounters', 'gm_locations', 'ledger', 'locations', 'pokemon', 'rules', 'swarms', 'trainers'] },
   contests: { label: 'Contests', load: () => import('./views/contests.js'), needsCampaign: true, hidden: true, navAs: 'battles', needs: ['contests', 'locations', 'npcs', 'pokemon', 'trainers'] },
@@ -51,9 +51,9 @@ const VIEWS = {
 // is a side panel on wide screens).
 const POPUPS = {
   chat: { label: 'Chat', icon: uiIcon('chat', 14), mod: chatView, needsCampaign: true, keep: true, about: 'Chat: talk in and out of character', needs: ['chat', 'gm_locations', 'gm_npcs', 'handouts', 'locations', 'npcs', 'pokemon', 'reactions', 'rolls', 'rules', 'seen', 'trainers'] },
-  dice: { label: 'Dice', icon: '⚄', load: () => import('./views/dice-view.js'), needsCampaign: true, about: 'Dice: roll, and the roll log', needs: ['pokemon', 'rolls', 'trainers'] },
-  oracle: { label: 'Oracle', icon: '◎', load: () => import('./views/oracle.js'), needsCampaign: true, about: 'Oracle: the 1d20 oracle', needs: ['locations', 'notes', 'npcs', 'pokemon', 'rolls', 'threads', 'trainers'] },
-  lookup: { label: 'Rules', icon: '❖', load: () => import('./views/lookup.js'), needsCampaign: false, about: 'Rules: look up the rules and data', needs: ['pokemon', 'rules', 'trainers'] },
+  dice: { label: 'Dice', icon: pkIcon('hdr-dice', 16), load: () => import('./views/dice-view.js'), needsCampaign: true, about: 'Dice: roll, and the roll log', needs: ['pokemon', 'rolls', 'trainers'] },
+  oracle: { label: 'Oracle', icon: pkIcon('hdr-oracle', 16), load: () => import('./views/oracle.js'), needsCampaign: true, about: 'Oracle: the 1d20 oracle', needs: ['locations', 'notes', 'npcs', 'pokemon', 'rolls', 'threads', 'trainers'] },
+  lookup: { label: 'Rules', icon: pkIcon('hdr-rules', 16), load: () => import('./views/lookup.js'), needsCampaign: false, about: 'Rules: look up the rules and data', needs: ['pokemon', 'rules', 'trainers'] },
 };
 const CURRENT = 'utt:current';
 
@@ -345,7 +345,7 @@ function renderHeader() {
       return `<button class="pop-btn" data-pop="${k}" aria-label="${esc(about)}" title="${esc(p.label)}"><span aria-hidden="true">${p.icon}</span><span class="lbl">${esc(p.label)}</span>${n ? `<span class="unread" aria-hidden="true">${n > 99 ? '99+' : n}</span>` : ''}</button>`;
     }).join('')}</span>
     <button class="tools-btn" aria-haspopup="menu" aria-controls="tools-menu" aria-expanded="${toolsOpen()}">Tools <span aria-hidden="true">▾</span></button>
-    <span class="sync ${esc(ctx.backend.status)}${waiting ? ' saving' : ''}" role="img" aria-label="${esc(status)}" title="${esc(status)}"></span>
+    <span class="sync ${esc(ctx.backend.status)}${waiting ? ' saving' : ''}" role="img" aria-label="${esc(status)}" title="${esc(status)}">${pkIcon('save', 20)}</span>
     ${ctx.backend.signOut ? `<button class="link signout" title="${esc(ctx.backend.me.email)}">Sign out</button>` : ''}`;
   document.querySelector('#top .signout')?.addEventListener('click', () => ctx.backend.signOut());
   document.querySelectorAll('#top .pop-btn').forEach(b => b.addEventListener('click', () => openPopup(b.dataset.pop)));
@@ -362,7 +362,7 @@ function renderChatFab() {
   if (!fab) {
     fab = document.createElement('button');
     fab.id = 'chat-fab';
-    fab.innerHTML = '<span aria-hidden="true">✉</span><span class="unread" aria-hidden="true" hidden></span>';
+    fab.innerHTML = '<span aria-hidden="true">' + uiIcon('chat', 24) + '</span><span class="unread" aria-hidden="true" hidden></span>';
     fab.addEventListener('click', () => openPopup('chat'));
     document.body.append(fab);
   }

@@ -13,7 +13,7 @@ import { load as loadRules, settingOf } from '../rules.js';
 
 const NPC = '@npc';
 
-import { typeLoz, typeFill } from '../icons.js';
+import { typeLoz, typeFill, pkIcon } from '../icons.js';
 import { avatar } from '../sprites.js';
 
 export function mount(root, ctx, param = '') {
@@ -81,7 +81,7 @@ export function mount(root, ctx, param = '') {
           <label>Trade with <select name="bId"><option value="">Pick…</option>${others.map(t => `<option value="${esc(t.id)}" ${t.id === draft.bId ? 'selected' : ''}>${esc(t.name)}${t.owner === me ? ' (yours)' : ''}</option>`).join('')}
             <option value="${NPC}" ${draft.bId === NPC ? 'selected' : ''}>An NPC…</option></select></label></div>
         ${draft.bId === NPC ? `<label>NPC's name <input name="npc" maxlength="60" value="${esc(draft.npc)}" required></label>` : ''}
-        <div class="trade-sides"><div class="side">${sideHtml('a')}</div><span class="swap" aria-hidden="true">⇄</span><div class="side">${sideHtml('b')}</div></div>
+        <div class="trade-sides"><div class="side">${sideHtml('a')}</div><span class="swap" aria-hidden="true">${pkIcon('tm-trade', 24)}</span><div class="side">${sideHtml('b')}</div></div>
         <label>Note <input name="note" maxlength="160" value="${esc(draft.note)}" placeholder="Optional"></label>
         <p class="neg err" role="alert"></p>
         <p class="muted small">${draft.bId === NPC ? 'With an NPC, confirming makes the trade at once.' : 'Offering is your confirm. Nothing moves until the other trainer\'s player (or the campaign owner) accepts.'}</p>
@@ -173,7 +173,7 @@ export function mount(root, ctx, param = '') {
     const [label] = STATUS[t.status] || [t.status];
     return `<div class="mt-head"><div class="grow"><div class="lbl">Trade ${open ? 'offer' : label.toLowerCase()} · from ${esc(t.a.name)}</div><h1 class="g">${esc(title(t))}</h1></div>
         <span class="small muted">${open ? 'Nothing moves until both sides confirm.' : esc(label)}</span></div>
-      <div class="tr-sides">${sideBox(t, 'a')}<span class="swap" aria-hidden="true">⇄</span>${sideBox(t, 'b')}</div>
+      <div class="tr-sides">${sideBox(t, 'a')}<span class="swap" aria-hidden="true">${pkIcon('tm-trade', 24)}</span>${sideBox(t, 'b')}</div>
       ${t.note ? `<div class="tile small"><span class="lbl">Note</span> ${esc(t.note)}</div>` : ''}
       ${short.length ? `<div class="egg-note small">Can't go through as it is: ${short.map(esc).join('; ')}.</div>` : ''}
       ${waitingOn.length ? `<div class="egg-note small">Items and money have moved. Waiting for ${waitingOn.map(esc).join(' and ')}'s player to open the campaign, which moves their Pokemon.</div>` : ''}

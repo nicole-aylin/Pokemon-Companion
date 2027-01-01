@@ -2,6 +2,7 @@
 // badge for each type, the contest ribbons (five categories and the Grand Festival), and a weather
 // icon for each weather in travel.js. No screen code, so any view (and the tests) can use them.
 import { esc } from './ui.js';
+import { PK_ICONS } from './pk-icons.js';
 
 // Type colours: [background, text]. Dark enough for white text, except Electric and Ice (dark text).
 export const TYPE = {
@@ -148,4 +149,25 @@ export function categoryIcon(cat, size = 14) {
   if (!k) return '';
   const [name, , paths] = CATEGORY[k];
   return `<svg class="cat-icon" width="${size}" height="${size}" viewBox="0 0 24 24" role="img" aria-label="${name}"><title>${name}</title>${paths}</svg>`;
+}
+
+/** One of the Pokemon-style icons (tools/make_icons.py draws them). label: read out and shown on
+ *  hover; without one the icon is decoration and screen readers skip it. */
+export function pkIcon(name, size = 18, label = '') {
+  const a = label ? `role="img" aria-label="${esc(label)}"><title>${esc(label)}</title>` : 'aria-hidden="true">';
+  return `<svg class="pk-icon" width="${size}" height="${size}" viewBox="0 0 24 24" ${a}${PK_ICONS[name] || ''}</svg>`;
+}
+
+// Status conditions as game-style tags: [tag, background, text]
+const STATUS_TAG = {
+  Asleep: ['SLP', '#6b6b5a', '#fff'], Blinded: ['BLD', '#3d3530', '#fff'], Bound: ['BND', '#8a6a2a', '#fff'],
+  Burned: ['BRN', '#c2410c', '#fff'], Confused: ['CNF', '#c8336b', '#fff'], Flinched: ['FLN', '#66727f', '#fff'],
+  Frozen: ['FRZ', '#74cdd2', '#1a1d22'], Infatuation: ['INF', '#e47aa9', '#1a1d22'], Paralyzed: ['PAR', '#f2c418', '#1a1d22'],
+  Poisoned: ['PSN', '#8b3fa8', '#fff'], 'Poisoned (Badly)': ['TOX', '#5c1f78', '#fff'], Fainted: ['FNT', '#23262d', '#fff'],
+};
+/** A status pill: its tag in the condition's colour, the full name on hover and for screen readers.
+ *  extra: HTML after the tag (a round count, a remove button). */
+export function statusPill(s, extra = '') {
+  const [tag, bg, ink] = STATUS_TAG[s] || [s, '', ''];
+  return `<span class="pill status st-tag" title="${esc(s)}"${bg ? ` style="background:${bg};color:${ink}"` : ''}><span aria-hidden="true">${esc(tag)}</span><span class="sr-only">${esc(s)}</span>${extra}</span>`;
 }

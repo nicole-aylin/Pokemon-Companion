@@ -16,7 +16,7 @@ import * as C from '../characters.js';
 import * as D from '../days.js';
 import { heldItemDamage, moveInfo } from '../combat.js';
 import * as breedingView from './breeding.js';
-import { typeLoz, typeFill, badgeSvg, ribbonSvg, RIBBON_KINDS, uiIcon, categoryIcon } from '../icons.js';
+import { typeLoz, typeFill, badgeSvg, ribbonSvg, RIBBON_KINDS, uiIcon, categoryIcon, pkIcon, statusPill } from '../icons.js';
 import { avatar, checkSprite, asDataUrl, trainerSpritePath, UPLOAD_RULE } from '../sprites.js';
 
 // The trainer page's tabs. 'trainer' is the trainer panel on its own (phones: on wide screens it is always
@@ -236,8 +236,8 @@ export function mount(root, ctx, param, opts = {}) {
       <div class="tr-hp" data-step="health" data-min="${C.trainerDeathAt(t)}" data-max="${max}">
         <div class="lbl-row"><span class="lbl">Health</span><strong class="hp-n">${hp} / ${max}</strong></div>
         <div class="tr-hp-row"><button class="pm sm minus" ${dis(edit)} aria-label="1 damage">−</button><span class="bar ${pct <= 50 ? 'low' : ''}"><span style="width:${pct}%"></span></span><button class="pm sm plus" ${dis(edit && hp < max)} aria-label="Heal 1">+</button>
-          ${edit ? `<button class="small rest-hour icon-btn" aria-label="Rest an hour" title="Rest an hour">${uiIcon('hourglass', 14)}<span class="btn-label">Rest</span></button>` : ''}</div></div>
-      ${(t.status || []).length ? `<div class="row wrap">${t.status.map(x => `<span class="pill status">${esc(x)}</span>`).join('')}</div>` : ''}
+          ${edit ? `<button class="small rest-hour icon-btn" aria-label="Rest an hour" title="Rest an hour">${pkIcon('tm-rest', 16)}<span class="btn-label">Rest</span></button>` : ''}</div></div>
+      ${(t.status || []).length ? `<div class="row wrap">${t.status.map(x => statusPill(x)).join('')}</div>` : ''}
       <div><div class="lbl">Stats</div>
         <div class="stat-keys">${C.TRAINER_STATS.map(([k, name]) => { const d = esc(t.stats?.[k] || '');
           return `<button class="key c roll-btn" data-roll="${d ? `${d}! + ${level}` : ''}" data-why="${esc(t.name)}: ${name}" ${d ? '' : 'disabled'} title="${name}: ${d ? `${d} + ${level}` : 'no die yet'}"><span class="lbl">${k}</span><strong>${d || '–'}</strong></button>`; }).join('')}</div></div>
@@ -266,8 +266,8 @@ export function mount(root, ctx, param, opts = {}) {
       const ei = C.expInfo(p);
       return `<button class="scr pk-tile pick-pk ${p.id === state.selPk ? 'sel' : ''} ${p.shiny ? 'shiny' : ''}" data-id="${esc(p.id)}" aria-pressed="${p.id === state.selPk}">
         ${avatar({ species: p.species, gender: p.gender, label: name, bg: typeFill(p.types) })}
-        <span class="pk-tile-body"><span class="pk-tile-name"><strong>${esc(name)}</strong>${p.shiny ? ' ✦' : ''}<span class="muted small">${esc(p.species && p.species !== name ? `${p.species} · ` : '')}R${+p.rank || 1}</span></span>
-          <span class="row wrap tight">${typeLoz(p.types || [])}${(p.status || []).map(x => `<span class="pill status">${esc(x)}</span>`).join('')}${hp <= 0 ? '<span class="pill status">Fainted</span>' : ''}${ei.canRankUp ? '<span class="pill ok">Can Rank up</span>' : ''}</span>
+        <span class="pk-tile-body"><span class="pk-tile-name"><strong>${esc(name)}</strong>${p.shiny ? ` ${pkIcon('bt-shiny', 14, 'Shiny')}` : ''}<span class="muted small">${esc(p.species && p.species !== name ? `${p.species} · ` : '')}R${+p.rank || 1}</span></span>
+          <span class="row wrap tight">${typeLoz(p.types || [])}${(p.status || []).map(x => statusPill(x)).join('')}${hp <= 0 ? statusPill('Fainted') : ''}${ei.canRankUp ? '<span class="pill ok">Can Rank up</span>' : ''}</span>
           <span class="pk-hp"><span class="bar thin ${pct <= 50 ? 'low' : ''}"><span style="width:${pct}%"></span></span><span class="small"><strong>${esc(hp)} / ${esc(max)}</strong></span></span>
           <span class="small muted">${esc([p.nature, `${kind[0].toUpperCase()}${kind.slice(1)} ${+p.companion?.points || 0}/${C.COMPANION[kind]}`].filter(Boolean).join(' · '))}</span></span></button>`;
     };
@@ -286,7 +286,7 @@ export function mount(root, ctx, param, opts = {}) {
     const pct = max ? Math.max(0, Math.min(100, hp / max * 100)) : 0;
     const nat = C.NATURES[p.nature], ei = C.expInfo(p);
     const kind = p.companion?.kind || 'friendship', cp = +p.companion?.points || 0, cpMax = C.COMPANION[kind];
-    const g = p.gender === 'Male' ? '♂ ' : p.gender === 'Female' ? '♀ ' : '';
+    const g = p.gender === 'Male' ? '<span class="g-m" title="Male">♂</span> ' : p.gender === 'Female' ? '<span class="g-f" title="Female">♀</span> ' : '';
     const mark = k => !nat || nat.up === nat.down ? '' : nat.up === k ? ' ▲' : nat.down === k ? ' ▼' : '';
     const moves = (p.moves || []).filter(Boolean);
     const t = camp.get('trainers', p.trainerId) || {};
@@ -315,7 +315,7 @@ export function mount(root, ctx, param, opts = {}) {
     return `<section class="scr pk-panel ${p.shiny ? 'shiny' : ''}" data-rec="pokemon:${esc(p.id)}">
       <div class="pk-head">${avatar({ species: p.species, gender: p.gender, label: name, bg: typeFill(p.types), cls: 'big' })}
         <div class="grow"><h2>${esc(name)} <span class="muted sub">${g}${esc(p.species && p.species !== name ? `${p.species} · ` : '')}Rank ${rank}</span></h2>
-          <div class="small">${p.ability ? `<span title="${esc(R.abilities.get(p.ability)?.Description || '')}">${esc(p.ability)}</span>` : 'No ability set'}${p.nature ? ` <span class="sep">◆</span> <span title="${esc(nat && nat.up !== nat.down ? `▲ ${statName(nat.up)}, ▼ ${statName(nat.down)}` : 'No stat change')}">${esc(p.nature)}</span>` : ''}${p.shiny ? ' · ✦ Shiny' : ''}</div></div>
+          <div class="small">${p.ability ? `<span title="${esc(R.abilities.get(p.ability)?.Description || '')}">${esc(p.ability)}</span>` : 'No ability set'}${p.nature ? ` <span class="sep">◆</span> <span title="${esc(nat && nat.up !== nat.down ? `▲ ${statName(nat.up)}, ▼ ${statName(nat.down)}` : 'No stat change')}">${esc(p.nature)}</span>` : ''}${p.shiny ? ` · ${pkIcon('bt-shiny', 14)} Shiny` : ''}</div></div>
         ${typeLoz(p.types || [], { big: true })}</div>
       ${alerts.length ? `<div class="row wrap tight">${alerts.map(([c, x]) => `<span class="badge ${c}">${esc(x)}</span>`).join('')}</div>` : ''}
       <div class="two-tiles">
@@ -324,7 +324,7 @@ export function mount(root, ctx, param, opts = {}) {
           <div class="cp-line"><button class="pm sm minus" ${dis(edit)} aria-label="1 damage">−</button>
             <span class="bar ${pct <= 50 ? 'low' : ''}"><span style="width:${pct}%"></span></span>
             <button class="pm sm plus" ${dis(edit && hp < max)} aria-label="Heal 1">+</button></div>
-          ${(p.status || []).length ? `<div class="row wrap tight">${p.status.map(x => `<span class="pill status">${esc(x)}</span>`).join('')}</div>` : ''}</div>
+          ${(p.status || []).length ? `<div class="row wrap tight">${p.status.map(x => statusPill(x)).join('')}</div>` : ''}</div>
         <div class="tile cp-tile" data-step="companion.points" data-min="0" data-max="${cpMax}">
           <div class="lbl-row"><span class="lbl">${kind === 'friendship' ? 'Friendship' : kind === 'rage' ? 'Rage' : 'Fear'}</span><strong>${cp} / ${cpMax}</strong></div>
           <div class="cp-line"><button class="pm sm minus" ${dis(edit && cp > 0)} aria-label="${kind} −1">−</button>
@@ -350,7 +350,7 @@ export function mount(root, ctx, param, opts = {}) {
           ${edit ? `<details class="exp-menu"><summary class="small">+ EXP</summary><div class="exp-btns"><button class="add-exp small" data-n="-0.5" aria-label="EXP −0.5" ${(+p.exp || 0) > 0 ? '' : 'disabled'}>−½</button>${[0.5, 1, 2].map(n => `<button class="add-exp small" data-n="${n}" aria-label="EXP +${n * (below ? 2 : 1)}">+${n * (below ? 2 : 1)}</button>`).join('')}</div></details>
           ${ei.canRankUp ? '<button class="primary rank-up">Rank up</button>' : ''}` : ''}</div></div>
       <div class="row wrap"><button class="primary open-pk icon-btn" data-id="${esc(p.id)}" aria-label="${edit ? 'Edit sheet' : 'Full sheet'}">${edit ? `${uiIcon('pencil')}<span class="btn-label">Edit sheet</span>` : 'Full sheet'}</button>
-        ${edit ? `<button class="move-place icon-btn" aria-label="${p.place === 'box' ? 'To the team' : 'To the box'}">${uiIcon('box')}<span class="btn-label">${p.place === 'box' ? 'To the team' : 'To the box'}</span></button>` : ''}</div>
+        ${edit ? `<button class="move-place icon-btn" aria-label="${p.place === 'box' ? 'To the team' : 'To the box'}">${pkIcon(p.place === 'box' ? 'tm-team' : 'tm-box')}<span class="btn-label">${p.place === 'box' ? 'To the team' : 'To the box'}</span></button>` : ''}</div>
     </section>`;
   }
 
@@ -408,7 +408,7 @@ export function mount(root, ctx, param, opts = {}) {
       <h2>Stats <span class="badge ${spent > C.POINT_BUY ? 'unsafe' : spent === C.POINT_BUY ? 'safe' : ''}">${spent}/${esc(C.POINT_BUY)} points</span></h2>
       <div class="stat-grid">${C.TRAINER_STATS.map(([k, name]) => `<label>${name}
         <span class="row">${sel(`stats.${k}`, t.stats?.[k] || '', [['', '–'], 'd4', 'd6', 'd8', 'd10', 'd12'], edit)}
-        <button class="roll-btn" data-roll="${t.stats?.[k] ? `${esc(t.stats[k])}! + ${esc(level)}` : ''}" data-why="${esc(t.name)}: ${name}" ${t.stats?.[k] ? '' : 'disabled'} aria-label="Roll ${name}">⚄</button></span></label>`).join('')}</div>
+        <button class="roll-btn" data-roll="${t.stats?.[k] ? `${esc(t.stats[k])}! + ${esc(level)}` : ''}" data-why="${esc(t.name)}: ${name}" ${t.stats?.[k] ? '' : 'disabled'} aria-label="Roll ${name}">${pkIcon('hdr-dice', 16)}</button></span></label>`).join('')}</div>
       <p class="muted small">15-point buy: d4 = 1, d6 = 2, d8 = 3, d10 = 4, d12 = 5. Stat rolls add your Trainer Level.</p>
     </section>
     <section class="card">
@@ -738,7 +738,7 @@ export function mount(root, ctx, param, opts = {}) {
         return `<tr><td>${name}${mark}</td><td>${sel(`base.${k}`, p.base?.[k] || '', [['', '–'], ...C.DICE.map(n => `d${n}`)], edit)}</td>
           <td>${step(`vit.${k}`, v, edit && (vit.length < C.VITAMIN_MAX || v > 0), { min: 0 })}</td>
           <td><strong>${esc(dice[k] || '–')}</strong></td>
-          <td>${dice[k] ? `<button class="roll-btn small" data-roll="${esc(dice[k])}!" data-why="${esc(p.nickname || p.species)}: ${name}" aria-label="Roll ${name}">⚄</button>` : ''}</td></tr>`;
+          <td>${dice[k] ? `<button class="roll-btn small" data-roll="${esc(dice[k])}!" data-why="${esc(p.nickname || p.species)}: ${name}" aria-label="Roll ${name}">${pkIcon('hdr-dice', 14)}</button>` : ''}</td></tr>`;
       }).join('')}</tbody></table>
       <p class="muted small">Die = species die, one size up and one down for the Nature, one size up per Vitamin (${vit.length}/${esc(C.VITAMIN_MAX)} used, up to d20). Every Pokemon has a d10 Charm for Friendship checks.</p>
     </section>

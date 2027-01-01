@@ -21,6 +21,9 @@ import { notesFor } from './notes.js';
 import { settingOf } from '../rules.js';
 import { asDataUrl } from '../sprites.js';
 import { visibleList } from '../store.js';
+import { pkIcon } from '../icons.js';
+// a slot's marks (region.js) with the Master Ball for Ultra Rare or Pseudo-legendary
+const marksHtml = m => esc(m || '').replace('★', pkIcon('tm-rare', 14, 'Ultra Rare or Pseudo-legendary'));
 
 export function mount(root, ctx, param = '') {
   const camp = ctx.campaign;
@@ -146,7 +149,7 @@ export function mount(root, ctx, param = '') {
     const cell = slot => {
       if (!slot) return '<span class="muted">—</span>';
       if (!slot.species) return '<span class="muted" title="The GM hasn\'t revealed this one">?</span>';
-      return `${esc(slot.species)}${slot.marks ? ` <span class="marks">${esc(slot.marks)}</span>` : ''}${owner ? ` <span class="small" title="${slot.visible ? 'Players can see this one' : 'Hidden from players'}">${slot.visible ? '👁' : '🔒'}</span>` : ''}`;
+      return `${esc(slot.species)}${slot.marks ? ` <span class="marks">${marksHtml(slot.marks)}</span>` : ''}${owner ? ` <span class="small" title="${slot.visible ? 'Players can see this one' : 'Hidden from players'}">${slot.visible ? '👁' : '🔒'}</span>` : ''}`;
     };
     return `<div class="wild-wrap"><table class="wild ${editable ? 'editable' : ''}" data-owner="${esc(ownerKey || '')}" data-biome="${esc(biomeId || '')}">
       <thead><tr><th scope="col">d6</th>${COLUMNS.map(([, label]) => `<th scope="col">${label}</th>`).join('')}</tr></thead>
@@ -154,12 +157,12 @@ export function mount(root, ctx, param = '') {
         const slot = L[c]?.[i];
         if (!editable) return `<td>${cell(slot)}</td>`;
         return `<td><input class="slot" list="dex-names" data-col="${c}" data-i="${i}" value="${esc(slot?.species || '')}" aria-label="${c} ${i + 1}" placeholder="—" autocomplete="off">
-          <span class="marks">${esc(slot?.marks || '')}</span>
+          <span class="marks">${marksHtml(slot?.marks)}</span>
           ${slot?.species ? `<button class="icon vis" data-col="${c}" data-i="${i}" aria-pressed="${!!slot.visible}" aria-label="${slot.visible ? `Hide ${esc(slot.species)} from players` : `Show ${esc(slot.species)} to players`}" title="${slot.visible ? 'Players can see this one: tap to hide it' : 'Hidden from players: tap to show it'}">${slot.visible ? '👁' : '🔒'}</button>` : ''}</td>`;
       }).join('')}</tr>`).join('')}</tbody></table></div>
       ${editable ? `<div class="row wrap"><span class="small muted">${n.filled ? (n.visible ? `Players can see ${n.visible} of ${n.filled}.` : 'Players can see none of these.') : ''}</span><span class="spacer"></span>
         <button class="small vis-all" data-v="1" ${n.filled && n.visible < n.filled ? '' : 'disabled'}>Show all to players</button><button class="small vis-all" data-v="0" ${n.visible ? '' : 'disabled'}>Hide all</button></div>` : ''}
-      <p class="muted small">${owner ? '🔒 hidden from players · 👁 players can see it · ' : '? is a Pokemon the GM hasn\'t revealed · '}† not its usual rarity here · 📍 restricted to certain places · ★ Ultra Rare or Pseudo-legendary · an empty slot is rerolled.</p>`;
+      <p class="muted small">${owner ? '🔒 hidden from players · 👁 players can see it · ' : '? is a Pokemon the GM hasn\'t revealed · '}† not its usual rarity here · 📍 restricted to certain places · ${pkIcon('tm-rare', 14)} Ultra Rare or Pseudo-legendary · an empty slot is rerolled.</p>`;
   }
 
   /** The record a list table belongs to, and where it lives. */
@@ -201,7 +204,7 @@ export function mount(root, ctx, param = '') {
     // a new Pokemon in the slot starts hidden; the same one keeps what players could see
     lists[col][i] = res.slot ? { ...res.slot, visible: old?.species === res.slot.species ? !!old.visible : false } : null;
     input.value = res.slot?.species || '';
-    input.nextElementSibling.textContent = res.slot?.marks || '';
+    input.nextElementSibling.innerHTML = marksHtml(res.slot?.marks);
     await saveLists(camp, coll, doc, lists, `Wild Pokemon: ${doc.name}`);
     // redraw for the new slot's 👁/🔒 button, unless the GM has moved on to another slot
     if (openSheet) openSheet.redraw = true;

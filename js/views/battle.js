@@ -22,7 +22,7 @@ import * as P from '../people.js';
 import * as M from '../battlemap.js';
 import { findPlace } from '../region.js';
 import { weatherOn } from '../weather.js';
-import { typeLoz, typeFill, categoryIcon, uiIcon } from '../icons.js';
+import { TYPE, typeLoz, typeFill, categoryIcon, uiIcon, pkIcon, weatherSvg, statusPill } from '../icons.js';
 import { avatar } from '../sprites.js';
 import { throwDialog } from '../catching.js';
 import { stageEffects } from '../stages.js';
@@ -232,7 +232,7 @@ export function mount(root, ctx, param = '') {
     if (!phaseSel && !byCid(b, view.sel)) view.sel = null;
     const sel = byCid(b, view.sel) || now || inB[0] || b.combatants[0];
     const phaseRow = (key, label, sub) => `<li><button class="order-row pick-phase phase-row ${phaseSel === key ? 'sel' : ''} ${b.phase === key ? 'cur' : ''}" data-phase="${key}" aria-pressed="${phaseSel === key}">
-      <span class="init g" aria-hidden="true">${key === 'priority' ? '⚡' : '📣'}</span><span class="grow"><span class="order-name"><strong>${label}</strong><span class="small muted">${sub}</span></span></span></button></li>`;
+      <span class="init g" aria-hidden="true">${key === 'priority' ? pkIcon('bt-priority', 20) : '📣'}</span><span class="grow"><span class="order-name"><strong>${label}</strong><span class="small muted">${sub}</span></span></span></button></li>`;
     const declared = b.combatants.filter(c => c.priority && c.inBattle && !B.fainted(c)).length;
     const fans = crowdOn ? spectators(b) : [];
     const w = b.weather;
@@ -412,7 +412,7 @@ export function mount(root, ctx, param = '') {
     const types = B.defTypes(c);
     const acting = now && now.cid === c.cid;
     const pk = B.isPokemon(c);
-    const g = sheet?.gender === 'Male' ? '♂ ' : sheet?.gender === 'Female' ? '♀ ' : '';
+    const g = sheet?.gender === 'Male' ? '<span class="g-m" title="Male">♂</span> ' : sheet?.gender === 'Female' ? '<span class="g-f" title="Female">♀</span> ' : '';
     const who = acting ? `Now acting${tr ? ` · ${esc(tr.name)}'s` : ''}` : c.side === 'enemy' ? (c.kind === 'wild' ? 'Wild · enemy' : `Enemy${tr ? ` · ${esc(tr.name)}'s` : ''}`) : `Party${tr ? ` · ${esc(tr.name)}'s` : ''}`;
     const SH = { atk: 'Atk', def: 'Def', spa: 'Sp. Atk', spd: 'Sp. Def', spe: 'Spe', hp: 'HP' };
     const mark = k => !nat || nat.up === nat.down ? '' : nat.up === k ? ' ▲' : nat.down === k ? ' ▼' : '';
@@ -421,11 +421,11 @@ export function mount(root, ctx, param = '') {
       // the nature's ▲ and ▼ show on the stat tiles below; the chip names it (and says them on hover)
       nat ? `<span class="chip-i" ${nat.up !== nat.down ? `title="${esc(`${sheet.nature}: ▲ ${SH[nat.up]}, ▼ ${SH[nat.down]}`)}"` : ''}><strong>${esc(sheet.nature)}</strong></span>` : '',
       sheet ? (() => { const cp = +sheet.companion?.points || 0, mx = C.COMPANION[kind], ed = !done && canEdit(sheet), lbl = `${kind[0].toUpperCase()}${kind.slice(1)}`;
-        return `<span class="chip-i cp-chip" title="${esc(lbl)}">${ed ? `<button class="icon cp-step" data-d="-1" ${cp <= 0 ? 'disabled' : ''} aria-label="${lbl} −1">−</button>` : ''}<span aria-hidden="true">${kind === 'friendship' ? '♡' : esc(lbl)}</span><span class="sr-only">${lbl}</span> <strong>${cp}/${esc(mx)}</strong>${ed ? `<button class="icon cp-step" data-d="1" ${cp >= mx ? 'disabled' : ''} aria-label="${lbl} +1">+</button>` : ''}</span>`; })() : '',
+        return `<span class="chip-i cp-chip" title="${esc(lbl)}">${ed ? `<button class="icon cp-step" data-d="-1" ${cp <= 0 ? 'disabled' : ''} aria-label="${lbl} −1">−</button>` : ''}<span aria-hidden="true">${kind === 'friendship' ? pkIcon('bt-friendship', 16) : esc(lbl)}</span><span class="sr-only">${lbl}</span> <strong>${cp}/${esc(mx)}</strong>${ed ? `<button class="icon cp-step" data-d="1" ${cp >= mx ? 'disabled' : ''} aria-label="${lbl} +1">+</button>` : ''}</span>`; })() : '',
       c.heldItem ? `<span class="chip-i">${esc(c.heldItem)}</span>` : '',
-      c.tera ? `<span class="chip-i">💎 Tera ${esc(c.teraType)}</span>` : '', c.boss ? '<span class="chip-i">Boss</span>' : '',
+      c.tera ? `<span class="chip-i tera-chip" style="--tera:${TYPE[c.teraType]?.[0] || '#74cdd2'}">${pkIcon('bt-tera', 16)} Tera ${esc(c.teraType)}</span>` : '', c.boss ? '<span class="chip-i">Boss</span>' : '',
       c.dirty ? '<span class="chip-i muted" title="Its sheet is updated from its player\'s device or the owner\'s">Sheet not updated yet</span>' : '',
-      ...(c.status || []).map(s => `<span class="pill status">${esc(s)}${c.timers?.[s] && B.TIMED.includes(s) ? ` (${c.timers[s]})` : ''}${!done ? ` <button class="icon c-unstatus" data-s="${esc(s)}" aria-label="Remove ${esc(s)}">×</button>` : ''}</span>`),
+      ...(c.status || []).map(s => statusPill(s, `${c.timers?.[s] && B.TIMED.includes(s) ? ` (${c.timers[s]})` : ''}${!done ? ` <button class="icon c-unstatus" data-s="${esc(s)}" aria-label="Remove ${esc(s)}">×</button>` : ''}`)),
       (() => { const ob = B.obscureOf(c, b);
         return ob ? `<span class="pill status obscure" title="Minus this on its attack and spot rolls (Rules/14)">${esc(ob)} Obscurement (−${B.OBSCURE[ob]})${!done ? ` <button class="icon c-unobscure" aria-label="Remove ${esc(ob)} Obscurement">×</button>` : ''}</span>` : ''; })(),
       done ? '' : (() => { const ob = B.obscureOf(c, b);
@@ -680,8 +680,8 @@ ${endBtn()}</div>`;
         <label class="small">Rounds left <input name="${rName}" type="number" min="0" max="20" class="pts" value="${esc(rounds ?? '')}" placeholder="–" inputmode="numeric"></label>
         ${x?.key && note(x.key) ? `<p class="small muted">${esc(note(x.key))}</p>` : ''}</div></details>`;
     return `<form class="field-form fx-chips row tight">
-      ${chip('w', w, w?.rounds, 'No weather', 'Weather', `<select name="weather"><option value="">None</option>${B.BATTLE_WEATHER.map(k => `<option value="${k}" ${w?.key === k ? 'selected' : ''}>${FIELD_ICON[k]} ${k}</option>`).join('')}</select>`, 'wRounds', weatherNote)}
-      ${chip('t', t, t?.rounds, 'No terrain', 'Terrain', `<select name="terrain"><option value="">None</option>${B.TERRAINS.map(k => `<option value="${k}" ${t?.key === k ? 'selected' : ''}>${FIELD_ICON[k]} ${k}</option>`).join('')}</select>`, 'tRounds', terrainNote)}
+      ${chip('w', w, w?.rounds, 'No weather', 'Weather', `<select name="weather"><option value="">None</option>${B.BATTLE_WEATHER.map(k => `<option value="${k}" ${w?.key === k ? 'selected' : ''}>${k}</option>`).join('')}</select>`, 'wRounds', weatherNote)}
+      ${chip('t', t, t?.rounds, 'No terrain', 'Terrain', `<select name="terrain"><option value="">None</option>${B.TERRAINS.map(k => `<option value="${k}" ${t?.key === k ? 'selected' : ''}>${k}</option>`).join('')}</select>`, 'tRounds', terrainNote)}
       <label class="key fx-crowd ${b.crowd?.on ? 'on' : ''}" title="For gym and major battles (Rules/07): players not battling get 3 Cheer Points (+1 each round) to cheer a Pokemon on in the Crowd Phase: +1 to its next attack or defence roll, 1 Health back, or 1 Friendship Point."><input type="checkbox" name="crowd" ${b.crowd?.on ? 'checked' : ''}> Crowd cheers</label>
       ${help(how)}</form>`;
   }
@@ -700,8 +700,10 @@ ${endBtn()}</div>`;
     return rows.length ? `<ol class="plain battle-log">${rows.join('')}</ol>` : '<p class="muted small">Nothing yet.</p>';
   }
   /** Icons for battle weather and terrain (Rules/14), matching the travel weather where they overlap. */
-  const FIELD_ICON = { 'Harsh Sunlight': '☀️', Rain: '🌧️', Sandstorm: '🏜️', Hail: '🧊', 'Strong Winds': '🌬️', 'Extremely Harsh Sunlight': '🔥',
-    'Heavy Rain': '⛈️', 'Electric Terrain': '⚡', 'Grassy Terrain': '🌿', 'Misty Terrain': '🌸', 'Psychic Terrain': '🔮' };
+  const WX_OF = { 'Harsh Sunlight': 'hot', Rain: 'rain', Sandstorm: 'dust-storm', Hail: 'hail', 'Strong Winds': 'gale',
+    'Extremely Harsh Sunlight': 'heat-wave', 'Heavy Rain': 'thunderstorm' };
+  const FIELD_ICON = new Proxy({}, { get: (o, k) => WX_OF[k] ? weatherSvg(WX_OF[k], 18)
+    : /Terrain$/.test(k) ? pkIcon(`terrain-${String(k).split(' ')[0].toLowerCase()}`, 18) : '' });
   const terrainNote = k => ({
     'Electric Terrain': 'Electric moves +2 damage; no one can fall Asleep.',
     'Grassy Terrain': 'Grass moves +2 damage; everyone heals 1 at the end of each round.',
@@ -1511,6 +1513,7 @@ ${endBtn()}</div>`;
       return change(b => { const c = byCid(b, cid); const v = Math.max(c.deathAt, Math.min(c.maxHealth, Math.round(+el.value || 0))); const was = c.health; c.health = v; c.dirty = true; if (was > 0 && v <= 0) { c.status = []; c.timers = {}; addLog(b, `${c.name} faints.`); } if (was > c.deathAt && v <= c.deathAt) addLog(b, `${c.name} has died (Rules/03).`); }, 'Battle: Health');
     }
     if (el.matches('.c-cond') && cid && el.value) {
+      el.blur();   // the screen holds its redraw while a field has focus; this one is done with
       const [kind, ...rest] = el.value.split(':'), v = rest.join(':');
       if (kind === 'o') return change(b => { const c = byCid(b, cid); c.obscure = v; addLog(b, `${c.name} is in ${v} Obscurement: −${B.OBSCURE[v]} to its attack and spot rolls.`); }, 'Battle: Obscurement');
       if (kind === 's') return addStatus(cid, v);

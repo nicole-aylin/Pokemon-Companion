@@ -507,10 +507,12 @@ h2 { font-size: 17px; font-weight: 700; }
 #top .pop-btn { background: #fff; color: var(--bezel); border: 2px solid var(--bezel); border-radius: 10px; min-height: 38px; font-weight: 600; font-size: 13px; padding: 0 12px; }
 #top .pop-btn:hover { background: #fff6d6; }
 /* the save status: a light, green when synced and red while syncing or offline; the words are its hover */
-#top .sync { flex: none; width: 14px; height: 14px; box-sizing: border-box; border-radius: 50%; padding: 0; opacity: 1;
-  background: #3fae49; border: 2px solid #fff; box-shadow: 0 0 0 1.5px var(--bezel); cursor: help; }
-#top .sync.saving, #top .sync.offline { background: #ff3b3b; }
-#top .sync.local { background: #cfd6e2; }
+#top .sync { flex: none; width: 20px; height: 20px; padding: 0; opacity: 1; color: var(--bezel); cursor: help; display: inline-flex; }
+#top .sync .pk-icon { display: block; }
+#top .sync .pk-light { fill: #3ccf5a; }
+#top .sync.saving .pk-light, #top .sync.offline .pk-light { fill: #ff3b3b; }
+#top .sync.local .pk-light { fill: #cfd6e2; }
+#top .sync.offline { color: var(--bezel); }
 #top .link { color: #fff; }
 #nav { background: var(--bezel); border-top: 0; box-shadow: 0 -2px 8px #0003; }
 #nav a { color: #c3c8cf; font-size: 11px; }
@@ -2577,3 +2579,17 @@ details.menu > summary { background: #fff; border: 1.5px solid var(--key-edge); 
 .fl-palette .paint-c { display: inline-flex; align-items: center; gap: 6px; }
 .fl-palette .paint-c.on .muted { color: inherit; }
 .hist-filters .lcd-chip { background: var(--lcd); color: var(--lcd-ink); }
+
+/* the Pokemon-style icons (icons.js pkIcon) sit on the text's middle, in its colour */
+.pk-icon { display: inline-block; vertical-align: -0.2em; flex: none; }
+#nav a .ico .pk-icon, #tools-menu .ico .pk-icon { vertical-align: middle; }
+@media (max-width: 719px) { #nav a .ico { display: inline-flex; } }
+#top .pop-btn .pk-icon { vertical-align: -3px; }
+#chat-fab .ui-icon { display: block; }
+/* status conditions as game tags: the colour comes with the tag */
+.pill.st-tag { letter-spacing: .04em; font-family: var(--display); }
+/* natures and genders, coloured as in the games */
+.nat-up { color: #d2374a; } .nat-down { color: #3a78d0; }
+.g-m { color: #3a78d0; } .g-f { color: #d2374a; }
+.tera-chip .pk-icon path:first-child { fill: var(--tera, #74cdd2); fill-opacity: .8; }
+.fx-chip summary .wx, .field-chips summary .wx { vertical-align: -4px; }

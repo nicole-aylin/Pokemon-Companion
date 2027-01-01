@@ -23,7 +23,7 @@ import * as E from '../encounters.js';
 import { shortDate } from '../days.js';
 import { weatherOn } from '../weather.js';
 import { weatherLine, weatherOf } from '../travel.js';
-import { typeLoz, typeFill } from '../icons.js';
+import { typeLoz, typeFill, pkIcon } from '../icons.js';
 import { avatar } from '../sprites.js';
 import { throwDialog } from '../catching.js';
 
@@ -343,7 +343,7 @@ export function mount(root, ctx, param = '') {
   }
 
   function wildSummary(w, withLog = false) {
-    return `<li class="wild"><div><strong>${esc(w.species)}</strong>${w.shiny ? ' ✨' : ''} <span class="badge">Rank ${esc(w.rank)}</span>
+    return `<li class="wild"><div><strong>${esc(w.species)}</strong>${w.shiny ? ` ${pkIcon('bt-shiny', 14, 'Shiny')}` : ''} <span class="badge">Rank ${esc(w.rank)}</span>
       ${typeLoz(w.types || [])}</div>
       <div class="small muted">${[w.gender, w.nature, w.ability, w.size, w.randomSkill && `Skills: ${w.speciesSkill || '—'}, ${w.randomSkill}`, w.teraType && `Tera ${w.teraType}`, w.eggMoves && `${w.eggMoves} egg move${w.eggMoves > 1 ? 's' : ''}`, `Catch Die ${w.catchDie || '?'}`].filter(Boolean).map(esc).join(' · ')}</div>
       ${withLog && w.log ? `<details class="small"><summary>Rolls</summary>${w.log.map(esc).join('<br>')}</details>` : ''}</li>`;
@@ -412,7 +412,7 @@ export function mount(root, ctx, param = '') {
     const extra = [w.size, w.randomSkill && `Skills: ${w.speciesSkill || '—'}, ${w.randomSkill}`, w.teraType && `Tera ${w.teraType}`, w.eggMoves && `${w.eggMoves} egg move${w.eggMoves > 1 ? 's' : ''}`].filter(Boolean);
     return `<article class="scr wild wild-card ${done ? 'done' : ''} ${cur <= 0 && !done ? 'out' : ''}" data-e="${esc(e.id)}" data-w="${esc(w.wid)}">
       <div class="wc-head">${avatar({ species: w.species, gender: w.gender, bg: typeFill(w.types || []), cls: 'big' })}
-        <div class="grow"><h2 class="g">${esc(w.species)}${w.shiny ? ' ✨' : ''}</h2><div class="small">${esc([w.gender === 'Male' ? '♂' : w.gender === 'Female' ? '♀' : '', `Rank ${w.rank}`, w.boss ? 'Boss' : ''].filter(Boolean).join(' '))}</div></div>
+        <div class="grow"><h2 class="g">${esc(w.species)}${w.shiny ? ` ${pkIcon('bt-shiny', 20, 'Shiny')}` : ''}</h2><div class="small">${w.gender === 'Male' ? '<span class="g-m" title="Male">♂</span> ' : w.gender === 'Female' ? '<span class="g-f" title="Female">♀</span> ' : ''}${esc([`Rank ${w.rank}`, w.boss ? 'Boss' : ''].filter(Boolean).join(' '))}</div></div>
         ${typeLoz(w.types || [])}</div>
       ${done ? `<p class="wc-out"><span class="att-pill ${w.outcome === 'caught' ? 'safe' : ''}">${esc(w.outcome === 'caught' ? `Caught${by ? ` by ${by.name}` : ''}` : w.outcome === 'fled' ? 'Fled' : 'Defeated')}</span>
         ${w.outcome === 'caught' && by ? `<a href="#team/${esc(by.id)}">Open ${esc(by.name)}'s Pokemon</a>` : `<button class="small-key undo-out">Back in the encounter</button>`}</p>` : `

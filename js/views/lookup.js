@@ -52,7 +52,7 @@ export function mount(root, ctx, param = '') {
     $('.results').innerHTML = hits.length ? hits.map((e, i) => `<button class="lk-hit ${state.open === i ? 'on' : ''}" data-i="${i}" aria-pressed="${state.open === i}">
         <span class="grow"><strong>${esc(e.name)}</strong><span class="small">${esc(subOf(e))}</span></span><span class="lbl">${esc(e.label)}</span></button>`).join('')
       : state.label === 'Rule' && !data.entries.some(e => e.label === 'Rule')
-        ? `<p class="muted">This campaign's rules data is older than the rule chapters. ${camp.isOwner ? 'Load the new' : 'The campaign owner can load the new'} <code>App-Import/rules-data.json</code> on the Campaigns screen.</p>`
+        ? `<p class="muted">This campaign's rules data is older than the rule chapters. ${camp.isOwner ? 'Load the new' : 'The campaign owner can load the new'} rules data file on the Campaigns screen.</p>`
         : `<p class="muted">Nothing matches "${esc(state.q)}".</p>`;
     const e = hits[state.open];
     $('.lk-detail').innerHTML = e ? detail(e) : '<p class="muted">Search for a rule, Pokemon, move, ability, item, Archetype or App.</p>';
@@ -72,7 +72,7 @@ export function mount(root, ctx, param = '') {
 
   function noRules() {
     $('.meta').innerHTML = camp.isOwner
-      ? `This campaign has no rules data yet. Load <code>App-Import/rules-data.json</code>, made by <code>tools/build_data.py</code>.
+      ? `This campaign has no rules data yet. Load the rules data file (rules-data.json):
          <label class="file-pick">Rules data file <input type="file" class="rules-file" accept=".json,application/json"></label>`
       : 'This campaign has no rules data yet. The campaign owner needs to load it.';
   }

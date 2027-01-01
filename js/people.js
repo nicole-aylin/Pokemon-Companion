@@ -446,7 +446,7 @@ const norm = s => String(s || '').trim().toLowerCase().replace(/[’']/g, "'");
  */
 export function fromStoryImport(file, { existing, places, gmNote, today, me }) {
   if (file?.app !== 'tasmere-companion' || file?.kind !== 'story-import') {
-    throw new Error("That file isn't an NPC and rumor import. Pick App-Import/tasmere-story.json (made by tools/build_story.py).");
+    throw new Error("That file isn't an NPC and rumor import. Pick the NPC and rumor file, tasmere-story.json.");
   }
   const placeId = new Map(places.map(p => [norm(p.name), p.id]));
   const missingPlaces = new Set();

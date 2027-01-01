@@ -112,7 +112,7 @@ export function mount(root, ctx, param = '') {
       <span class="st-npc-main"><span class="st-row"><strong class="grow">${esc(n.name || 'Unnamed')}</strong>${n._hidden ? '<span class="st-pill gm">🔒</span>' : ''}</span>
         <span class="small muted">${esc([n.role || (n.roleKind ? P.roleKindName(n.roleKind) : ''), n.faction ? npcName(n.faction) : '', placeName(n.place)].filter(Boolean).join(' · '))}</span>
         ${attitudeBadges(n) ? `<span class="att-row">${attitudeBadges(n)}</span>` : ''}</span></a>`).join('')
-      || `<p class="muted small">${filtered ? 'No NPCs match.' : `No NPCs yet. Add the ones you meet, roll a <a href="#npcgen">random NPC</a>${owner ? ', or import the Tasmere NPCs (App-Import/tasmere-story.json)' : ''}.`}</p>`}</div>`;
+      || `<p class="muted small">${filtered ? 'No NPCs match.' : `No NPCs yet. Add the ones you meet, roll a <a href="#npcgen">random NPC</a>${owner ? ', or import the Tasmere NPCs' : ''}.`}</p>`}</div>`;
   }
 
   function dueBanner() {
@@ -651,7 +651,7 @@ export function mount(root, ctx, param = '') {
   // ================================================================ import (owner)
   async function importStory() {
     const m = modal('Import NPCs and rumors', `<form class="form">
-      <p class="small">Pick <code>App-Import/tasmere-story.json</code> (made by <code>python app/tools/build_story.py</code>). It holds the
+      <p class="small">Pick the NPC and rumor file (tasmere-story.json). It holds the
         Tasmere NPCs, gym leaders, villain teams and the setting's rumors. Every new one starts hidden from players.
         NPCs and factions you already have (by name) are kept, with only their empty fields filled in.</p>
       <label>File <input type="file" name="file" accept=".json,application/json" required></label>

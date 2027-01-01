@@ -81,7 +81,7 @@ export async function load(camp) {
 /** Checks a rules-data.json file. Returns its build date and counts, or throws a readable error. */
 export function checkRulesFile(file) {
   if (file?.app !== 'tasmere-companion' || file?.kind !== 'rules-data' || !Array.isArray(file.parts)) {
-    throw new Error("That file isn't rules data. Pick App-Import/rules-data.json (made by tools/build_data.py).");
+    throw new Error("That file isn't rules data. Pick the rules data file, rules-data.json.");
   }
   const rows = file.files.reduce((n, f) => n + f.rows, 0);
   return { built: file.built, files: file.files.length, rows };

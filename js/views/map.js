@@ -136,7 +136,7 @@ export function mount(root, ctx) {
   function empty() {
     // only the owner of a Tasmere campaign gets here without a map (app.js hides the tab otherwise)
     canvas.innerHTML = owner && hasMapFile(camp) ? `<div class="map-msg"><p><strong>This campaign has no map yet.</strong></p>
-      <p class="muted">Pick <strong>Load map positions…</strong> and choose <code>App-Import/tasmere-map.json</code>, made by <code>python app/tools/build_map.py</code>. It puts each town, place and route on the map. Hidden places stay hidden from players.</p>
+      <p class="muted">Pick <strong>Load map positions…</strong> and choose the map file (tasmere-map.json). It puts each town, place and route on the map. Hidden places stay hidden from players.</p>
       <p class="muted">Players see the Map tab once the map is loaded.</p></div>`
       : '<div class="map-msg"><p><strong>This campaign has no map.</strong></p></div>';
     find.hidden = true;
@@ -277,7 +277,7 @@ export function mount(root, ctx) {
   // ---------------------------------------------------------------- loading positions (owner)
   async function loadPositions(file) {
     if (file?.app !== 'tasmere-companion' || file?.kind !== 'map-positions') {
-      throw new Error("That file isn't a map file. Pick App-Import/tasmere-map.json (made by tools/build_map.py).");
+      throw new Error("That file isn't a map file. Pick the map file, tasmere-map.json.");
     }
     const norm = s => String(s || '').trim().toLowerCase();
     const byName = new Map(file.places.map(p => [norm(p.name), p]));

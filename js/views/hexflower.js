@@ -38,13 +38,21 @@ export const movesHtml = () => `<p class="small muted">Each day: 2d6 from yester
 export function flowerEditor(el, cells, onChange = () => {}) {
   let cur = [...cells];
   let paint = 'clear';
+  // the flower beside a palette: one chip per weather, with how many hexes it has; the chip picked
+  // is the paint
   const draw = () => {
-    el.innerHTML = `<div class="flower-edit"><label class="small">Paint with <select class="paint">${Object.entries(T.WEATHER).map(([k, v]) => `<option value="${k}" ${k === paint ? 'selected' : ''}>${v.icon} ${esc(v.label)}</option>`).join('')}</select></label>
-      ${flowerSvg(cur, { editable: true })}${sharesHtml(cur)}</div>`;
+    const n = k => cur.filter(x => x === k).length;
+    el.innerHTML = `<div class="flower-edit">${flowerSvg(cur, { editable: true })}
+      <div class="fl-palette"><span class="small muted">Paint with, then click hexes (${esc(T.HEX_COUNT)} in all)</span>
+        <div class="chips" role="radiogroup" aria-label="Paint with">${Object.entries(T.WEATHER).map(([k, v]) => `<button type="button" class="chip paint-c ${k === paint ? 'on' : ''}" data-k="${k}" role="radio" aria-checked="${k === paint}">
+          ${weatherSvg(k, 16)} ${esc(v.label)} <span class="muted">${n(k)}</span></button>`).join('')}</div></div></div>`;
   };
   const set = i => { if (cur[i] === paint) return; cur[i] = paint; draw(); onChange([...cur]); };
-  el.addEventListener('change', e => { if (e.target.matches('.paint')) paint = e.target.value; });
-  el.addEventListener('click', e => { const g = e.target.closest('g.hex'); if (g) set(+g.dataset.i); });
+  el.addEventListener('click', e => {
+    const p = e.target.closest('.paint-c');
+    if (p) { paint = p.dataset.k; draw(); return; }
+    const g = e.target.closest('g.hex'); if (g) set(+g.dataset.i);
+  });
   el.addEventListener('keydown', e => { const g = e.target.closest('g.hex'); if (g && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); set(+g.dataset.i); } });
   draw();
   return { get: () => [...cur], set: c => { cur = [...c]; draw(); } };

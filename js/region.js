@@ -207,7 +207,7 @@ export async function secureLists(camp) {
  */
 export function fromImport(file, what = 'all') {
   if (file?.app !== 'tasmere-companion' || file?.kind !== 'region-import') {
-    throw new Error("That file isn't a region import. Pick App-Import/tasmere-region.json (made by tools/build_region.py).");
+    throw new Error("That file isn't a region import. Pick a region file, such as tasmere-region.json.");
   }
   const regionId = new Map(), biomeId = new Map(), locId = new Map();
   const regions = file.regions.map(r => {

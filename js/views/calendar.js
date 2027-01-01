@@ -124,7 +124,7 @@ export function mount(root, ctx, param = '') {
     const last = todo[todo.length - 1].end.lk;
     const span = todo.length === 1 ? D.shortDate(todo[0].date) : `${D.shortDate(todo[0].date)} – ${D.shortDate(todo[todo.length - 1].date)}`;
     return `<p class="small warn-text lk-head" title="${esc(todo.map(d => D.shortDate(d.date)).join(', '))}${last.error ? `: ${esc(last.error)}` : ''}">LegendKeeper: ${todo.length === 1 ? '1 day' : `${todo.length} days`} not synced (${esc(span)}) ·
-      ${lkKey() ? '<button class="link lk-sync">Sync now</button>' : 'add the API key in Campaign options (<a href="#campaigns">Campaigns</a>)'}</p>`;
+      ${lkKey() ? '<button class="link lk-sync">Sync now</button>' : 'add the API key on the campaign\'s Sync tab (<a href="#campaigns">Campaigns</a>)'}</p>`;
   }
 
   /**
@@ -204,7 +204,7 @@ export function mount(root, ctx, param = '') {
   /** In a dialog: reads Today from LegendKeeper and says whether it matches the app's date. */
   async function lkDateCheck(el, onUse) {
     if (!el) return;
-    if (!lkKey()) { el.textContent = 'To check the date against LegendKeeper, add its API key in Campaign options.'; return; }
+    if (!lkKey()) { el.textContent = 'To check the date against LegendKeeper, add its API key on the campaign Sync tab (Campaigns).'; return; }
     el.textContent = 'Checking the date in LegendKeeper…';
     try {
       const c = await LK.connect(lkKey(), cfg().sync.legendkeeper);
@@ -661,7 +661,7 @@ export function mount(root, ctx, param = '') {
     const night = trainers().filter(t => acts.some(a => a.trainerId === t.id && a.night));
     const lkHere = sync.legendkeeper?.on && camp.isOwner && lkKey();
     const hasHook = !!(localStorage.getItem(WEBHOOK_KEY(camp.id)) || '').trim();
-    const setUp = 'add it in Campaign options (Campaigns tab)';
+    const setUp = 'add it on the campaign Sync tab (Campaigns)';
     const next5 = [
       D.weekday(next) === 1 ? '<li>Monday: the weekly swarm roll (1d4; a 4 means a swarm somewhere in the region).</li>' : '',
       D.weekday(next) === 1 ? `<li>Sunday night: ${M.partyTown(camp) ? `the ${esc(M.partyTown(camp).name)} Pokemart rolls a new week's stock` : 'no Pokemart restocks (the party isn\'t in a town with one)'}.</li>` : '',
@@ -1037,7 +1037,7 @@ export function mount(root, ctx, param = '') {
   }
 
   function setDateDialog() {
-    // the LegendKeeper key is set in Campaign options; here it's only used if this device has it
+    // the LegendKeeper key is set on the campaign's Sync tab; here it's only used if this device has it
     const lk = lkOn() && camp.isOwner && !!lkKey();
     const m = modal('Set the in-game date', `<form class="form"><label>Date <input type="date" name="d" value="${esc(today())}" required></label>
       <p class="muted small">Moves the date only. No rest, rations or timed events.</p>

@@ -281,7 +281,7 @@ export function mount(root, ctx, param = '') {
         <span class="spacer"></span>${state.tab === 'roll' ? `<button class="key settings">${camp.isOwner ? 'Settings' : 'Table settings'}</button>` : ''}`;
     root.innerHTML = `<div class="st-bar wild-bar">${bar}</div>
     ${R.noRules ? '<p class="egg-note small">This campaign has no rules data, so there are no roll tables, dex or items. The owner can load it on the Rules screen.</p>'
-      : R.loaded && !R.tables.size ? '<p class="egg-note small">The campaign\'s rules data is older than the roll tables. The owner can rebuild it (python app/tools/build_data.py) and load App-Import/rules-data.json again on the Rules screen.</p>' : ''}
+      : R.loaded && !R.tables.size ? '<p class="egg-note small">The campaign\'s rules data is older than the roll tables. The owner can load a newer rules data file on the Campaigns screen.</p>' : ''}
     ${state.tab === 'roll' ? rollTab() : state.tab === 'open' ? openTab() : lootTab()}
     <datalist id="dl-enc-species">${[...R.dex.keys()].sort().map(n => `<option value="${esc(n)}">`).join('')}</datalist>
     <datalist id="dl-enc-moves">${[...R.moves.keys()].sort().map(n => `<option value="${esc(n)}">`).join('')}</datalist>

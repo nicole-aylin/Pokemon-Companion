@@ -558,30 +558,42 @@ export function mount(root, ctx) {
 
 /**
  * The owner's travel and weather tables: the rumor DC, default travel times, the d20 travel events
- * and each climate's hex flowers. Opened from Campaign options (campaigns.js), on the open campaign.
+ * and each climate's hex flowers. Drawn into `host` (the Travel and weather tab of the campaign's
+ * settings, campaigns.js), or in a dialog when there is no host; on the open campaign.
  */
-export function editTravelTables(camp) {
+export function editTravelTables(camp, host = null) {
   const s = T.settingsOf(camp);
   const { weather: _old, ...own } = camp.get('meta', 'travel') || {};   // weather: the d20 tables before hex flowers
-  const m = modal('Travel and weather tables', `<form class="form travel-tables">
-    <div class="two"><label>Rumor check DC (d20) <input name="rumorDC" type="number" min="1" max="21" value="${esc(s.rumorDC)}"></label>
-      <label>Progress in obstacle weather (days) <input name="slowed" type="number" min="0" max="1" step="0.25" value="${esc(s.slowed)}"></label></div>
-    <div class="two"><label>A route with no travel time (days) <input name="routeDays" type="number" min="0.25" max="30" step="0.25" value="${esc(s.routeDays)}"></label>
-      <label>A ferry with no travel time (days) <input name="ferryDays" type="number" min="0.25" max="30" step="0.25" value="${esc(s.ferryDays)}"></label></div>
-    <label>Each railway hop (days) <input name="railDays" type="number" min="0" max="5" step="0.05" value="${esc(s.railDays)}"></label>
-    <label>Travel events, one per d20 row <textarea name="events" rows="10">${esc(s.events.join('\n'))}</textarea></label>
+  const num = (name, label, attrs) => `<label>${label} <input name="${name}" type="number" ${attrs} value="${esc(s[name])}"></label>`;
+  const html = `<form class="form travel-tables">
+    <div class="tt-nums">${num('rumorDC', 'Rumor check DC', 'min="1" max="21"')}${num('slowed', 'Obstacle weather (days)', 'min="0" max="1" step="0.25"')}
+      ${num('routeDays', 'Route, untimed (days)', 'min="0.25" max="30" step="0.25"')}${num('ferryDays', 'Ferry, untimed (days)', 'min="0.25" max="30" step="0.25"')}
+      ${num('railDays', 'Railway hop (days)', 'min="0" max="5" step="0.05"')}</div>
+    <div class="tt-events-head"><strong>Travel events</strong><span class="small muted">One per d20 row · <span class="ev-count"></span></span></div>
+    <div class="tt-events"><ol class="tt-gutter" aria-hidden="true">${Array.from({ length: 20 }, () => '<li></li>').join('')}</ol>
+      <textarea name="events" rows="12" wrap="off" aria-label="Travel events, one per d20 row">${esc(s.events.join('\n'))}</textarea></div>
     <p class="muted small">Tags in braces also do something: ${T.EVENT_TAGS.map(t => `{${t}}`).join(' ')}. {delay} and {ahead} change the day's progress by half a day on a road.</p>
     <h3>Weather hex flowers</h3>
     <p class="muted small">The flower each climate uses in each season, unless a biome has its own (on its sheet on the Region screen).</p>
     <div class="row wrap"><label class="small">Climate <select class="fl-climate">${T.CLIMATES.map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join('')}</select></label>
-      <span class="chips fl-seasons">${T.SEASONS.map((se, i) => `<button type="button" class="chip fl-season ${i ? '' : 'on'}" data-se="${se}">${se}</button>`).join('')}</span>
-      <button type="button" class="small fl-reset">Default for this season</button></div>
+      <span class="chips fl-seasons">${T.SEASONS.map((se, i) => `<button type="button" class="chip fl-season ${i ? '' : 'on'}" data-se="${se}">${se}</button>`).join('')}</span></div>
     <div class="fl-editor"></div>${HF.movesHtml()}
     <p class="neg err" role="alert"></p>
-    <div class="row end"><button type="button" class="reset">Defaults</button><button type="button" class="cancel">Cancel</button><button class="primary">Save</button></div></form>`);
-  m.el.querySelector('.modal').classList.add('wide');
-  const f = m.el.querySelector('form');
-  m.el.querySelector('.cancel').onclick = m.close;
+    <div class="row end"><button type="button" class="fl-reset">Reset this season</button><button type="button" class="reset">Reset all</button>
+      <span class="spacer"></span>${host ? '' : '<button type="button" class="cancel">Cancel</button>'}<button class="primary">Save</button></div></form>`;
+  let m = null;
+  if (host) host.innerHTML = html;
+  else { m = modal('Travel and weather tables', html); m.el.querySelector('.modal').classList.add('wide'); }
+  const done = () => m?.close();
+  const f = (host || m.el).querySelector('form');
+  f.querySelector('.cancel')?.addEventListener('click', done);
+  // the d20 rows: numbered, and counted against the 20 they need
+  const ta = f.events, gutter = f.querySelector('.tt-gutter'), count = f.querySelector('.ev-count');
+  const lines = () => ta.value.split('\n').map(x => x.trim()).filter(Boolean).length;
+  const showCount = () => { const n = lines(); count.textContent = `${n} / 20`; count.classList.toggle('neg', n !== 20); };
+  ta.addEventListener('input', showCount);
+  ta.addEventListener('scroll', () => { gutter.scrollTop = ta.scrollTop; });
+  showCount();
   // a working copy of every climate's flowers; only ones that differ from the default are saved
   const work = Object.fromEntries(T.CLIMATES.map(([c]) => [c, Object.fromEntries(T.SEASONS.map(se => [se, [...(s.flowers[c]?.[se] || T.defaultFlower(c, se))]]))]));
   const fl = { c: 'temperate', se: T.SEASONS[0] };
@@ -591,10 +603,10 @@ export function editTravelTables(camp) {
   f.querySelector('.fl-climate').onchange = e => { fl.c = e.target.value; showFl(); };
   f.querySelectorAll('.fl-season').forEach(b => { b.onclick = () => { fl.se = b.dataset.se; showFl(); }; });
   f.querySelector('.fl-reset').onclick = () => { work[fl.c][fl.se] = T.defaultFlower(fl.c, fl.se); showFl(); };
-  m.el.querySelector('.reset').onclick = async () => {
-    if (!await confirmBox('Default tables', 'Put the travel and weather tables and settings back to the defaults?', { yes: 'Reset' })) return;
+  f.querySelector('.reset').onclick = async () => {
+    if (!await confirmBox('Reset all', 'Put all the travel and weather tables and settings back to the defaults?', { yes: 'Reset all' })) return;
     await camp.put('meta', { id: 'travel' }, 'Travel tables reset');
-    m.close();
+    if (host) editTravelTables(camp, host); else done();
   };
   f.onsubmit = async e => {
     e.preventDefault();
@@ -607,7 +619,8 @@ export function editTravelTables(camp) {
     }
     await camp.put('meta', { ...own, id: 'travel', rumorDC: +f.rumorDC.value, slowed: +f.slowed.value, routeDays: +f.routeDays.value, ferryDays: +f.ferryDays.value,
       railDays: +f.railDays.value, events, flowers }, 'Travel and weather tables');
-    m.close();
+    err.textContent = '';
+    done();
     toast('Saved.');
   };
 }

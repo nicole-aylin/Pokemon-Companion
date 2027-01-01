@@ -86,7 +86,7 @@ export function rollTable(tables, name, d, { skip = [] } = {}) {
   const chain = [];
   const skipped = new Set(skip.map(n => String(n).toLowerCase()));
   let t = tables.get(String(name).toLowerCase());
-  if (!t) throw new Error(`The ${name} table isn't in this campaign's rules data. Rebuild it with tools/build_data.py and load it again.`);
+  if (!t) throw new Error(`The ${name} table isn't in this campaign's rules data. Load a newer rules data file.`);
   let tries = 0;
   while (t && chain.length < 6 + tries) {
     const n = d(t.sides, t.name);

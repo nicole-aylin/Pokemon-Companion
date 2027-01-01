@@ -239,12 +239,13 @@ function lateArrival(camp, coll, reader) {
   clearTimeout(lateTimer);
   lateTimer = setTimeout(() => {
     if (camp !== ctx.campaign) return;
-    if (mounted) {
+    // a screen whose code is still arriving isn't drawn yet: whenReady draws it, with this collection, once it has
+    if (mounted && VIEWS[mounted.name]?.mod) {
       mounted.view.unmount?.();
       mounted.root = freshRoot(mounted.root);
       mounted.view = safeMount(VIEWS[mounted.name], mounted.root, mounted.param);
     }
-    if (popup) {
+    if (popup && POPUPS[popup.name]?.mod) {
       popup.view.unmount?.();
       popup.root = freshRoot(popup.root);
       popup.view = safeMount(POPUPS[popup.name], popup.root, popup.param);

@@ -6,8 +6,10 @@
 # Actions → Discord alerts).
 name: Discord alerts
 on:
-  schedule:
-    - cron: '7,37 * * * *'
+  # Paused (2 Jan 2027): the schedule is off, so it only runs from Actions → Run workflow.
+  # To turn it back on, restore these two lines under `on:`:
+  # schedule:
+  #   - cron: '7,37 * * * *'
   workflow_dispatch: {}
 permissions:
   contents: read

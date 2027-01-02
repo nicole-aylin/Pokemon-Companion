@@ -41,6 +41,8 @@ This reads `Setting/Region-Gazetteer.md`, `Setting/Biome-Encounters.md`, `Settin
 
 The file holds GM-only material (real-world bases, hooks, hideouts, hidden places), so it's written outside `app/` and never published. In the app, pick it on the **Region** step of **New campaign**. Places the player map hides, and all villain hideouts, start hidden from players. Each place's "Based on" note, hooks and GM notes go to the owner-only GM notes.
 
+To bring it into a campaign you already have (after you change the Setting files, for example), the owner uses **World → Import a region file…**. Regions and biomes match by name, and places and routes by kind and name, hidden or not. One the campaign already has is kept, with only its empty fields filled in from the file, so nothing you've typed, revealed or hidden changes. A biome whose wild list you've filled keeps it. Anything new comes in as it would in a new campaign. Tick **Replace travel times you've already set** to take every route's travel time from the file, for when you've changed a distance in the Gazetteer. A place you've renamed in the app doesn't match, so it comes in a second time under its file name.
+
 ## Build the Tasmere map
 
 The **World → Map** screen shows the player map with every town, place, route, railway and ferry lane on it tappable. To make its files, run:
@@ -200,6 +202,7 @@ GitHub Pages tells browsers to keep each file for 10 minutes, so after a push a 
 | `test/dice.html` | Dice tests: open http://127.0.0.1:8765/test/dice.html |
 | `test/marts.html` | Mart and trade tests: open http://127.0.0.1:8765/test/marts.html |
 | `test/encounters.html` | Encounter, catch and loot tests: open http://127.0.0.1:8765/test/encounters.html |
+| `test/region.html` | Region import into a campaign that has one: open http://127.0.0.1:8765/test/region.html |
 | `test/people.html` | NPC and rumor tests: open http://127.0.0.1:8765/test/people.html |
 | `test/breeding.html` | Breeding, price and recap tests: open http://127.0.0.1:8765/test/breeding.html |
 | `test/characters.html` | Trainer and Pokemon rules, ledger tests: open http://127.0.0.1:8765/test/characters.html |

@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Region import tests</title>
+<style>body{font:14px system-ui;padding:1rem} .ok{color:#2f7a3d} .bad{color:#a3302a;font-weight:700}</style></head>
+<body><h1>Region import tests</h1><ol id="out"></ol><p id="sum"></p>
+<script type="module">
+import * as G from '../js/region.js';
+const out = document.getElementById('out');
+let pass = 0, fail = 0;
+const t = (name, fn) => { try { fn(); pass++; out.insertAdjacentHTML('beforeend', `<li class="ok">${name}</li>`); }
+  catch (e) { fail++; out.insertAdjacentHTML('beforeend', `<li class="bad">${name}: ${e.message}</li>`); } };
+const eq = (a, b, m = '') => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${m} expected ${JSON.stringify(b)}, got ${JSON.stringify(a)}`); };
+
+const list = sp => ({ common: [{ species: sp, marks: '' }, null, null, null, null, null], uncommon: Array(6).fill(null), rare: Array(6).fill(null) });
+const FILE = {
+  app: 'tasmere-companion', kind: 'region-import', name: 'Test',
+  regions: [{ key: 'coast', name: 'Coast', description: 'Sea cliffs' }, { key: 'hills', name: 'Hills', description: 'Green' }],
+  biomes: [{ key: 'beach', regionKey: 'coast', name: 'Beach', where: 'Sand', lists: list('Wingull') },
+    { key: 'moor', regionKey: 'hills', name: 'Moor', lists: list('Mareep') }],
+  restricted: [{ species: 'Lapras', foundOnly: 'Beach', why: 'rare', biomes: ['Beach'] }],
+  locations: [
+    { key: 'a', kind: 'town', name: 'Alder', regionKey: 'coast', description: 'A port', gm: { basedOn: 'Dover' } },
+    { key: 'b', kind: 'town', name: 'Birch', regionKey: 'hills', description: 'A farm town' },
+    { key: 'cave', kind: 'poi', name: 'Cave', hidden: true, description: 'Dark' },
+    { key: 'r1', kind: 'route', name: 'Route 1', number: 1, regionKey: 'coast',
+      route: { ends: ['a', 'b'], safe: true, travelDays: 15, terrain: '', dc: null },
+      gm: { basedOn: 'The A2', notes: ['Real distance: 880 km. At half scale that is 15 days on foot.'] } },
+  ],
+};
+// a campaign that was set up blank, then had some of the same things typed in by hand
+const have = () => ({
+  regions: [{ id: 'R1', name: 'Coast', description: '', order: 0 }],
+  biomes: [{ id: 'B1', regionId: 'R1', name: 'Beach', where: 'My beach', habitats: '', lists: list('Pikachu'), notes: '' }],
+  places: [
+    { id: 'P1', kind: 'town', name: 'Alder', regionId: '', description: 'My port', _coll: 'locations', _hidden: false },
+    { id: 'P2', kind: 'route', name: 'Route 1', number: 1, regionId: 'R1', description: '', _coll: 'gm_locations', _hidden: true,
+      route: { ends: ['P1', ''], safe: null, travelDays: null, terrain: 'Road', dc: 12 } },
+  ],
+  notes: { P2: { id: 'P2', text: 'My own notes', nearby: null, localPlaces: [] } },
+  gmLists: { B1: { id: 'B1', lists: list('Pikachu') } },
+  restricted: [],
+});
+const merge = (h, opts) => G.mergeImport(FILE, { ...h, gmNote: id => h.notes[id], gmList: id => h.gmLists[id] }, opts);
+
+t('fillEmpty fills only empty fields, deep, and never the id', () => {
+  eq(G.fillEmpty({ id: 'x', a: '', b: 'mine', c: { d: null, e: 1 }, f: [] }, { id: 'y', a: 'A', b: 'B', c: { d: 2, e: 3 }, f: [1], g: false }),
+    { id: 'x', a: 'A', b: 'mine', c: { d: 2, e: 1 }, f: [1], g: false });
+});
+
+t('what the campaign has is kept, under its own ids, with empty fields filled', () => {
+  const r = merge(have());
+  eq(r.regions.map(x => [x.id, x.name, x.description]), [['R1', 'Coast', 'Sea cliffs'], [r.regions[1].id, 'Hills', 'Green']]);
+  const alder = r.locations.find(x => x.name === 'Alder');
+  eq([alder.id, alder.description, alder.regionId], ['P1', 'My port', 'R1'], 'typed text stays, the empty region is filled');
+  eq(r.counts.regions, 1); eq(r.counts.biomes, 1);
+});
+
+t('a hidden place stays hidden, and a route gets its ends and travel time', () => {
+  const r = merge(have());
+  eq(r.locations.some(x => x.id === 'P2'), false);
+  const route = r.gmLocations.find(x => x.id === 'P2');
+  const birch = r.locations.find(x => x.name === 'Birch');
+  eq(route.route, { ends: ['P1', birch.id], safe: true, travelDays: 15, terrain: 'Road', dc: 12 });
+  eq(r.counts.travel, 1);
+});
+
+t('a travel time already set stays, unless replaceTravel', () => {
+  const h = have(); h.places[1].route.travelDays = 4;
+  eq(merge(h).gmLocations.find(x => x.id === 'P2').route.travelDays, 4);
+  eq(merge(h, { replaceTravel: true }).gmLocations.find(x => x.id === 'P2').route.travelDays, 15);
+});
+
+t('GM notes: typed text kept, the real distance added once', () => {
+  const r = merge(have());
+  const n = r.gmNotes.find(x => x.id === 'P2');
+  eq(n.text, 'My own notes\n\nReal distance: 880 km. At half scale that is 15 days on foot.');
+  const h = have(); h.notes.P2.text = n.text; h.places[1].route = { ...h.places[1].route, travelDays: 15 };
+  eq(merge(h).gmNotes.find(x => x.id === 'P2'), undefined, 'a second import changes nothing');
+  eq(r.gmNotes.find(x => x.id === 'P1').text, 'Based on: Dover', 'a place with no notes gets the file\'s');
+});
+
+t('wild lists: a biome the GM has filled keeps its own; a new one comes in hidden', () => {
+  const r = merge(have());
+  eq(r.listIds.has('B1'), false);
+  eq(r.biomes.some(x => x.id === 'B1'), false, 'nothing empty to fill, so the Beach is left alone');
+  const h = have(); h.biomes[0].lists = null; delete h.gmLists.B1;
+  const r2 = merge(h);
+  eq([r2.listIds.has('B1'), r2.biomes.find(x => x.id === 'B1').lists.common[0].species], [true, 'Wingull'], 'a biome with no list gets the file\'s');
+  const moor = r.biomes.find(x => x.name === 'Moor');
+  eq([r.listIds.has(moor.id), moor.regionId === r.regions[1].id], [true, true]);
+});
+
+t('new hidden places stay hidden; restricted Pokemon point at the campaign\'s biome', () => {
+  const r = merge(have());
+  eq(r.gmLocations.map(x => x.name).sort(), ['Cave', 'Route 1']);
+  eq(r.counts.hidden, 1);
+  eq(r.restricted, [{ species: 'Lapras', foundOnly: 'Beach', why: 'rare', placedByGM: false, biomeIds: ['B1'] }]);
+});
+
+t('regions and biomes only leaves places alone', () => {
+  const r = merge(have(), { what: 'biomes' });
+  eq([r.locations.length, r.gmLocations.length, r.counts.places], [0, 0, 0]);
+});
+
+t('importing into a blank campaign brings everything', () => {
+  const r = merge({ regions: [], biomes: [], places: [], notes: {}, gmLists: {}, restricted: [] });
+  eq([r.counts.regions, r.counts.biomes, r.counts.places, r.counts.hidden, r.counts.filled], [2, 2, 4, 1, 0]);
+  const route = r.locations.find(x => x.name === 'Route 1');
+  eq(route.route.ends.every(id => r.locations.some(x => x.id === id)), true);
+});
+
+t('a file that isn\'t a region import is refused', () => {
+  try { G.mergeImport({ app: 'x' }, {}); throw new Error('no error'); } catch (e) { if (!/isn't a region import/.test(e.message)) throw e; }
+});
+
+document.getElementById('sum').innerHTML = `<strong class="${fail ? 'bad' : 'ok'}">${pass} passed, ${fail} failed</strong>`;
+</script></body></html>

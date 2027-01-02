@@ -52,10 +52,10 @@ GAZ = """# Region Gazetteer
 
 ## Numbered routes
 
-| Route | Ends | Safety | Basis |
-|---|---|---|---|
-| Route 2 | Brindle – Pebble | Safe | B road |
-| Route 3 | Pebble – Bog | Wild | C road |
+| Route | Ends | Safety | Basis | Distance |
+|---|---|---|---|---|
+| Route 2 | Brindle – Pebble | Safe | B road | 1,160 km (via the hills) |
+| Route 3 | Pebble – Bog | Wild | C road | ⚠️ a guess |
 """.splitlines()
 
 
@@ -115,6 +115,18 @@ class Gazetteer(unittest.TestCase):
         named, numbered = R.parse_routes(GAZ)
         self.assertEqual([(r['number'], r['name'], r['ends']) for r in named], [(1, 'Coast Road', ['Brindle', 'Pebble'])])
         self.assertEqual([(r['number'], r['ends'], r['safe']) for r in numbered], [(2, ['Brindle', 'Pebble'], True), (3, ['Pebble', 'Bog'], False)])
+
+    def test_route_distances(self):
+        named, numbered = R.parse_routes(GAZ)
+        self.assertEqual([r['km'] for r in named + numbered], [None, 1160, None], 'no column, a distance, no km in the cell')
+        self.assertEqual(numbered[0]['distance'], '1,160 km (via the hills)')
+
+    def test_travel_days_are_half_scale_to_the_half_day(self):
+        self.assertEqual(R.travel_days(880), 15)      # 880 / 2 / 29 = 15.2
+        self.assertEqual(R.travel_days(170), 3)       # 2.9
+        self.assertEqual(R.travel_days(1160), 20)
+        self.assertEqual(R.travel_days(10), 0.5, 'never less than half a day')
+        self.assertIsNone(R.travel_days(None))
 
     def test_public_items_drop_hidden_and_gm_places(self):
         self.assertEqual(R.public_items(['Brindle', 'Cave 🔒', 'Lab 🕶️', 'Bog ⚠️']), ['Brindle', 'Bog'])

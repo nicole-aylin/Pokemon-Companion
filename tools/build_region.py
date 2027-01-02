@@ -255,21 +255,45 @@ def parse_simple_table(lines, heading):
     return table_after(lines, find_heading(lines, heading))
 
 
+# 🏠 Tasmere is drawn at half scale: a route's travel time is its real road distance ÷ 2, walked at
+# 18 miles (29 km) a day (Rules/03), to the nearest half day. See the gazetteer's Routes section.
+MAP_SCALE = 2
+KM_A_DAY = 29
+
+
+def parse_distance(text):
+    """The real km in a Distance cell ("1,160 km (via ...)"), or None when it gives none."""
+    m = re.search(r'([\d,]+(?:\.\d+)?)\s*km', text or '')
+    return float(m.group(1).replace(',', '')) if m else None
+
+
+def travel_days(km):
+    """The on-foot travel time for a real distance: half scale, nearest half day, at least half a day."""
+    if not km:
+        return None
+    return max(0.5, round(km / MAP_SCALE / KM_A_DAY * 2) / 2)
+
+
 def parse_routes(lines):
+    def distance(h, r):
+        i = next((k for k, x in enumerate(h) if plain(x).startswith('Distance')), None)
+        text = plain(r[i]) if i is not None and i < len(r) else ''
+        return {'distance': text, 'km': parse_distance(text)}
+
     named = []
     h, rows = parse_simple_table(lines, 'Named routes')
     for r in rows:
         m = re.match(r'\*\*(.+?)\*\*\s*\(Route (\d+)\)', r[0])
         a, b = [plain(x) for x in r[2].split(' and ')]
         named.append({'number': int(m.group(2)), 'name': m.group(1), 'where': plain(r[1]), 'ends': [a, b],
-                      'basis': plain(r[3]), 'theme': plain(r[4])})
+                      'basis': plain(r[3]), 'theme': plain(r[4]), **distance(h, r)})
     numbered = []
     h, rows = parse_simple_table(lines, 'Numbered routes')
     for r in rows:
         num = int(re.search(r'\d+', r[0]).group())
         a, b = [plain(x) for x in r[1].split('–')]
         numbered.append({'number': num, 'name': '', 'where': '', 'ends': [a, b], 'safe': plain(r[2]) == 'Safe',
-                         'basis': plain(r[3]), 'theme': ''})
+                         'basis': plain(r[3]), 'theme': '', **distance(h, r)})
     return named, numbered
 
 
@@ -476,9 +500,12 @@ def main():
         name = f'{r["name"]} (Route {r["number"]})' if r['name'] else f'Route {r["number"]}'
         add({'kind': 'route', 'name': name, 'number': r['number'], 'area': '', 'group': 'Named route' if r['name'] else 'Route',
              'regionKey': ra or rb, 'biomeKey': '', 'description': r['where'], 'hidden': False,
-             'route': {'ends': [slug(a), slug(b)], 'safe': safe, 'travelDays': None, 'terrain': '', 'dc': None},
-             'gm': {'basedOn': r['basis'], 'theme': r['theme'], 'notes': [] if ra == rb else
-                    [f'Crosses from {region_name.get(ra, "?")} to {region_name.get(rb, "?")}: its region was taken from {a}.']}})
+             'route': {'ends': [slug(a), slug(b)], 'safe': safe, 'travelDays': travel_days(r.get('km')), 'terrain': '', 'dc': None},
+             'gm': {'basedOn': r['basis'], 'theme': r['theme'], 'notes': ([] if ra == rb else
+                    [f'Crosses from {region_name.get(ra, "?")} to {region_name.get(rb, "?")}: its region was taken from {a}.'])
+                    + ([f'Real distance: {r["distance"]}. At half scale that is {travel_days(r["km"]):g} days on foot.'] if r.get('km') else [])}})
+        if not r.get('km'):
+            problems.append(f'Route {r["number"]}: no Distance in km, so the app will guess its travel time')
 
     # railways
     rh, rails = parse_simple_table(gz, 'Railways')

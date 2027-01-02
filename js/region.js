@@ -274,6 +274,124 @@ export async function saveImport(camp, recs, label) {
   if (recs.restricted.length) await camp.putMany('meta', [{ id: 'restricted', list: recs.restricted }], `${label}: restricted Pokemon`);
 }
 
+// ------------------------------------------------------------------ import into a campaign that has a region
+// Regions and biomes match by name, places by kind and name, hidden or not. One the campaign
+// already has is kept, with only its empty fields filled in from the file: nothing the GM typed,
+// revealed or hid changes. Anything new comes in as a fresh import would. replaceTravel: a route's
+// or ferry lane's travel time from the file replaces the one it has (when the file gives one).
+
+const isEmpty = v => v == null || v === '' || (Array.isArray(v) && !v.length)
+  || (typeof v === 'object' && !Array.isArray(v) && Object.values(v).every(isEmpty));
+const isPlain = v => v && typeof v === 'object' && !Array.isArray(v);
+
+/** `have` with its empty fields (deep, in plain objects) taken from `from`. Never changes ids. */
+export function fillEmpty(have, from) {
+  const out = { ...have };
+  for (const [k, v] of Object.entries(from || {})) {
+    if (k === 'id' || isEmpty(v)) continue;
+    if (isEmpty(out[k])) out[k] = v;
+    else if (isPlain(out[k]) && isPlain(v)) out[k] = fillEmpty(out[k], v);
+  }
+  return out;
+}
+
+const DISTANCE_NOTE = /^Real distance: /;
+/** GM notes text with the file's "Real distance" paragraph in place of any old one. */
+function withDistance(text, fileText) {
+  const note = (fileText || '').split('\n\n').find(p => DISTANCE_NOTE.test(p));
+  if (!note) return text || '';
+  const kept = (text || '').split('\n\n').filter(p => p && !DISTANCE_NOTE.test(p));
+  return [...kept, note].join('\n\n');
+}
+
+/**
+ * Merges a region import file into what a campaign already has.
+ * have: { regions, biomes, places (shared and hidden, each with _coll), gmNote(id), gmList(id), restricted }.
+ * Returns recs for saveMerge: { regions, biomes, locations, gmLocations, gmNotes, listIds, restricted, counts }.
+ */
+export function mergeImport(file, have, { what = 'all', replaceTravel = false } = {}) {
+  const recs = fromImport(file, what);
+  const idMap = new Map();   // the file's fresh id -> the id the campaign already uses
+  const match = (list, existing, key) => {
+    const by = new Map(existing.map(x => [key(x), x]));
+    return list.map(r => { const e = by.get(key(r)); if (e) idMap.set(r.id, e.id); return [r, e]; });
+  };
+  const id = x => idMap.get(x) || x;
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const counts = { regions: 0, biomes: 0, places: 0, hidden: 0, filled: 0, travel: 0, restricted: 0 };
+  const out = { regions: [], biomes: [], locations: [], gmLocations: [], gmNotes: [], listIds: new Set(), restricted: null, counts };
+
+  const regionPairs = match(recs.regions, have.regions, x => x.name);
+  const biomePairs = match(recs.biomes, have.biomes, x => x.name);
+  const placeKey = x => `${x.kind}|${x.name}`;
+  const placePairs = match([...recs.locations.map(r => [r, 'locations']), ...recs.gmLocations.map(r => [r, 'gm_locations'])].map(([r, c]) => ({ ...r, _coll: c })),
+    have.places, placeKey);
+
+  const keep = (put, e, merged) => { if (!same(merged, e)) { put.push(merged); counts.filled++; } };
+
+  for (const [r, e] of regionPairs) {
+    if (!e) { out.regions.push(r); counts.regions++; } else keep(out.regions, e, fillEmpty(e, r));
+  }
+  for (const [r, e] of biomePairs) {
+    const rec = { ...r, regionId: id(r.regionId) };
+    if (!e) { out.biomes.push(rec); if (rec.lists) out.listIds.add(rec.id); counts.biomes++; continue; }
+    // a biome's wild lists come in only when it has none at all (a list the GM has filled is theirs)
+    const { lists, ...rest } = rec;
+    const merged = fillEmpty(e, rest);
+    if (lists && !have.gmList(e.id) && isEmpty(e.lists)) { merged.lists = lists; out.listIds.add(e.id); }
+    keep(out.biomes, e, merged);
+  }
+  const gmFile = new Map(recs.gmNotes.map(n => [n.id, n]));
+  for (const [r, e] of placePairs) {
+    const { _coll, ...rec } = r;
+    rec.regionId = id(rec.regionId); rec.biomeId = id(rec.biomeId);
+    if (rec.route) rec.route = { ...rec.route, ends: rec.route.ends.map(id) };
+    if (rec.rail) rec.rail = { stops: rec.rail.stops.map(id) };
+    const note = gmFile.get(r.id);
+    if (!e) {
+      (_coll === 'gm_locations' ? out.gmLocations : out.locations).push(rec);
+      if (note) out.gmNotes.push(note);
+      counts.places++; if (_coll === 'gm_locations') counts.hidden++;
+      continue;
+    }
+    const { _coll: coll, _hidden, ...was } = e;
+    const merged = fillEmpty(was, rec);
+    // a route's or railway's ends are filled one at a time: a route with one end set gets the other
+    if (merged.route?.ends && rec.route) merged.route = { ...merged.route, ends: merged.route.ends.map((x, i) => x || rec.route.ends[i] || '') };
+    if (merged.rail?.stops && rec.rail && merged.rail.stops.length === rec.rail.stops.length) merged.rail = { stops: merged.rail.stops.map((x, i) => x || rec.rail.stops[i]) };
+    const fileDays = +rec.route?.travelDays > 0 ? +rec.route.travelDays : null;
+    if (fileDays && replaceTravel && merged.route) merged.route = { ...merged.route, travelDays: fileDays };
+    const travelFromFile = fileDays && merged.route?.travelDays === fileDays && was.route?.travelDays !== fileDays;
+    if (travelFromFile) counts.travel++;
+    if (!same(merged, was)) { (coll === 'gm_locations' ? out.gmLocations : out.locations).push(merged); counts.filled++; }
+    if (note) {
+      const old = have.gmNote(e.id);
+      const base = old ? { ...old } : { id: e.id, text: '', nearby: null, localPlaces: [] };
+      let n = fillEmpty(base, { ...note, id: e.id });
+      if (fileDays && merged.route?.travelDays === fileDays) n = { ...n, text: withDistance(n.text, note.text) };
+      if (!old || !same(n, old)) out.gmNotes.push(n);
+    }
+  }
+  // restricted Pokemon: the file's species the campaign doesn't list yet
+  const species = new Set(have.restricted.map(r => r.species));
+  const more = recs.restricted.filter(r => !species.has(r.species)).map(r => ({ ...r, biomeIds: r.biomeIds.map(id) }));
+  if (more.length) { out.restricted = [...have.restricted, ...more]; counts.restricted = more.length; }
+  return out;
+}
+
+/** Saves what mergeImport returned. New wild lists go in hidden, as in a fresh import. */
+export async function saveMerge(camp, recs, label) {
+  if (recs.regions.length) await camp.putMany('regions', recs.regions, `${label}: ${recs.regions.length} regions`);
+  const full = recs.biomes.filter(b => recs.listIds.has(b.id)).map(b => ({ id: b.id, lists: hideAll(b.lists) }));
+  if (full.length) await camp.putMany('gm_lists', full, `${label}: wild Pokemon lists (hidden)`);
+  const biomes = recs.biomes.map(b => (recs.listIds.has(b.id) ? { ...b, lists: publicLists(hideAll(b.lists)) } : b));
+  if (biomes.length) await camp.putMany('biomes', biomes, `${label}: ${biomes.length} biomes`);
+  if (recs.locations.length) await camp.putMany('locations', recs.locations, `${label}: ${recs.locations.length} places`);
+  if (recs.gmLocations.length) await camp.putMany('gm_locations', recs.gmLocations, `${label}: ${recs.gmLocations.length} hidden places`);
+  if (recs.gmNotes.length) await camp.putMany('gm_notes', recs.gmNotes, `${label}: GM notes`);
+  if (recs.restricted) await camp.putMany('meta', [{ id: 'restricted', list: recs.restricted }], `${label}: restricted Pokemon`);
+}
+
 const hideAll = lists => Object.fromEntries(COLUMNS.map(([c]) => [c, (lists[c] || Array(6).fill(null)).map(s => (s?.species ? { species: s.species, marks: s.marks || '', visible: false } : null))]));
 
 // ------------------------------------------------------------------ local places

@@ -4,8 +4,8 @@
 //
 // #npcgen
 //
-// Anyone in the campaign can roll one (the oracle's "a new NPC appears"). A player's rolls go to the
-// shared roll log, so the ones they don't keep stay there. The owner's rolls stay out of it unless
+// Anyone in the campaign can roll one (the oracle's "a new NPC appears"), but only the owner adds one
+// to the NPC list, hidden from players by default. A player's rolls go to the shared roll log. The owner's rolls stay out of it unless
 // they untick "secret", so GM prep doesn't show. The tables are the campaign's (people.js); only
 // the owner changes them.
 import { esc, opt, modal, toast, confirmBox, attempt, holdWhileTyping } from '../ui.js';
@@ -25,7 +25,7 @@ export function mount(root, ctx, param = '') {
   const owner = camp.isOwner;
   const setting = settingOf(camp);
   const R = { dex: new Map(), loaded: false, noRules: false };
-  const state = { draft: null, secret: owner, place: '', hidden: false };
+  const state = { draft: null, secret: owner, place: '', hidden: true }; // a kept NPC starts hidden, as every new NPC does
   const run = attempt;
 
   const tables = () => P.tablesOf(camp).npc;
@@ -90,6 +90,7 @@ export function mount(root, ctx, param = '') {
   }
 
   async function keep() {
+    if (!owner) return; // NPCs are the GM's to add: players see one once the GM reveals it
     const g = state.draft;
     const rec = { id: newId(), ...P.npcFromRoll(camp, g, { place: state.place, trainerIds: trainers().map(t => t.id) }) };
     const coll = owner && state.hidden ? 'gm_npcs' : 'npcs';
@@ -153,7 +154,8 @@ export function mount(root, ctx, param = '') {
       <form class="form keep-form">
         <div class="npc-keep"><span class="lbl">At</span><select name="place" aria-label="Where they're found"><option value="">— nowhere yet —</option>${places().map(p => opt(p.id, p.name + (p._hidden ? ' (hidden)' : ''), p.id === state.place)).join('')}</select>
           ${owner ? `<label class="check small"><input type="checkbox" name="hidden" ${state.hidden ? 'checked' : ''}> Hidden</label>` : ''}</div>
-        <div class="npc-actions"><button type="button" class="key discard">Discard</button><button type="button" class="key roll">Roll again</button><button class="primary">Add to the NPC list</button></div></form>`;
+        <div class="npc-actions"><button type="button" class="key discard">Discard</button><button type="button" class="key roll">Roll again</button>${owner ? '<button class="primary">Add to the NPC list</button>' : ''}</div>
+        ${owner ? '' : '<p class="muted small">Only the GM adds NPCs to the list. Players see one once the GM reveals it.</p>'}</form>`;
   }
 
   const held = holdWhileTyping(root, () => draw(), { fields: 'select, input', when: a => !!a.closest('.keep-form'), catchUp: false });
@@ -163,7 +165,7 @@ export function mount(root, ctx, param = '') {
         ${owner ? `<label class="check small"><input type="checkbox" class="secret" ${state.secret ? 'checked' : ''}> Secret roll</label>` : ''}</div>
       ${R.loaded && R.noRules ? '<p class="egg-note small">No rules data in this campaign yet, so trainers get no team. The campaign owner loads it on the Rules screen.</p>' : ''}
       ${state.draft ? draftCard(state.draft) : `<div class="npc-empty"><p class="muted small">A d20 on each column, and a d10 on the Reaction scale for their attitude to the party. A trainer role (T) also rolls a team: Easy 1 Pokemon, Average 2, Hard 3, Very Hard 4, on the Tasmere 2d6 difficulty.</p>
-        ${owner ? '' : '<p class="muted small">Every roll goes to the roll log, so an NPC you don\'t keep stays there.</p>'}
+        ${owner ? '' : '<p class="muted small">Every roll goes to the roll log, so the GM can add the NPC later.</p>'}
         <button class="primary big-end roll">Roll an NPC</button></div>`}`;
     // as a Story tab: the same tabs as Threads, People, Factions and Rumors
     const tabs = [['threads', 'Threads'], ['people', 'People'], ['factions', 'Factions'], ['rumors', 'Rumors'], ['npcgen', 'Random NPC']].map(([k, l]) => k === 'npcgen'

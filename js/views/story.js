@@ -45,6 +45,11 @@ export function mount(root, ctx, param = '') {
   const npcName = id => S.find(camp, 'npcs', id)?.doc.name || '';
   const factions = () => S.listOf(camp, 'npcs').filter(n => n.kind === 'faction').sort((a, b) => String(a.name).localeCompare(String(b.name)));
   const hiddenBadge = h => (h ? ' <span class="badge warn">🔒 Hidden</span>' : '');
+  // A countdown whose faction is hidden stays hidden too: players see a countdown only once its
+  // faction is revealed (and then only the countdowns the GM reveals). For a player a hidden
+  // faction can't be found at all, so a countdown that names one is left out.
+  const factionHidden = factionId => !!factionId && !!S.find(camp, 'npcs', factionId)?.hidden;
+  const playerSeesCd = cd => !cd.factionId || !!S.find(camp, 'npcs', cd.factionId);
   const go = hash => { location.hash = hash; };
   const run = attempt;
 
@@ -67,9 +72,9 @@ export function mount(root, ctx, param = '') {
         ${owner ? '<button class="key import-story">Import NPCs and rumors…</button>' : ''}</div>
       <div class="story-dash" data-tab="${esc(state.tab)}">
         <section class="scr st-col st-threads"><div class="st-head"><span class="lbl grow">Threads · ${nOpen} open</span><a class="key small-key" href="#story/thread/new">+ Thread</a></div>${threadsList()}</section>
-        <section class="scr st-col st-people"><div class="st-head"><span class="lbl grow">People</span><a class="key small-key" href="#story/npc/new">+ NPC</a></div>
+        <section class="scr st-col st-people"><div class="st-head"><span class="lbl grow">People</span>${owner ? '<a class="key small-key" href="#story/npc/new">+ NPC</a>' : ''}</div>
           <div class="st-filters">${peopleFilters}</div>${peopleList()}</section>
-        <section class="scr st-col st-factions"><div class="st-head"><span class="lbl grow">Factions and countdowns</span><a class="key small-key" href="#story/npc/new/faction">+ Faction</a></div>${factionsList()}</section>
+        <section class="scr st-col st-factions"><div class="st-head"><span class="lbl grow">Factions and countdowns</span>${owner ? '<a class="key small-key" href="#story/npc/new/faction">+ Faction</a>' : ''}</div>${factionsList()}</section>
       </div>`;
   }
   const matches = (...parts) => !state.q.trim() || parts.join(' \n ').toLowerCase().includes(state.q.trim().toLowerCase());
@@ -112,7 +117,7 @@ export function mount(root, ctx, param = '') {
       <span class="st-npc-main"><span class="st-row"><strong class="grow">${esc(n.name || 'Unnamed')}</strong>${n._hidden ? '<span class="st-pill gm">🔒</span>' : ''}</span>
         <span class="small muted">${esc([n.role || (n.roleKind ? P.roleKindName(n.roleKind) : ''), n.faction ? npcName(n.faction) : '', placeName(n.place)].filter(Boolean).join(' · '))}</span>
         ${attitudeBadges(n) ? `<span class="att-row">${attitudeBadges(n)}</span>` : ''}</span></a>`).join('')
-      || `<p class="muted small">${filtered ? 'No NPCs match.' : `No NPCs yet. Add the ones you meet, roll a <a href="#npcgen">random NPC</a>${owner ? ', or import the Tasmere NPCs' : ''}.`}</p>`}</div>`;
+      || `<p class="muted small">${filtered ? 'No NPCs match.' : (owner ? 'No NPCs yet. Add the ones you meet, roll a <a href="#npcgen">random NPC</a>, or import the Tasmere NPCs. Every new NPC starts hidden from players.' : 'No NPCs revealed yet. The GM reveals people as you meet them.')}</p>`}</div>`;
   }
 
   function dueBanner() {
@@ -142,7 +147,7 @@ export function mount(root, ctx, param = '') {
   }
 
   function factionsList() {
-    const cds = S.countdowns(camp).filter(c => state.showHidden || !c._hidden);
+    const cds = S.countdowns(camp).filter(c => (state.showHidden || !c._hidden) && (owner || playerSeesCd(c)));
     const list = factions().filter(f => state.showHidden || !f._hidden).filter(f => matches(f.name, f.role, f.notes));
     const loose = cds.filter(c => !list.some(f => f.id === c.factionId) && (!c.factionId || !S.find(camp, 'npcs', c.factionId)));
     return dueBanner() + `<div class="st-cards">` + list.map(f => `<div class="st-faction">
@@ -150,10 +155,10 @@ export function mount(root, ctx, param = '') {
       ${f.role ? `<span class="small muted">${esc(f.role)}</span>` : ''}
       ${attitudeBadges(f) ? `<span class="att-row">${attitudeBadges(f)}</span>` : ''}
       ${cds.filter(c => c.factionId === f.id).map(countdownRow).join('') || `<span class="muted small">${owner ? 'No countdowns.' : 'No countdowns revealed.'}</span>`}
-      ${owner || !f._hidden ? `<a class="key small-key dashed" href="#story/countdown/new/${esc(f.id)}">+ Countdown</a>` : ''}</div>`).join('')
+      ${owner ? `<a class="key small-key dashed" href="#story/countdown/new/${esc(f.id)}">+ Countdown</a>` : ''}</div>`).join('')
       + (loose.length ? `<div class="st-faction"><strong>Other countdowns</strong>${loose.map(countdownRow).join('')}</div>` : '')
-      + (!list.length && !loose.length ? '<p class="muted small">No factions yet. A faction has an attitude to each player character, and countdowns (Rules/09) for its goals.</p>' : '')
-      + `</div><div class="egg-note small">${owner ? '<strong>GM only:</strong> your device rolls each active countdown at day end, on its time scale. Countdowns stay hidden from players until you reveal them.' : 'Faction countdowns are secret until the campaign owner reveals them.'}</div>`;
+      + (!list.length && !loose.length ? `<p class="muted small">${owner ? 'No factions yet. A faction has an attitude to each player character, and countdowns (Rules/09) for its goals.' : 'No factions revealed yet.'}</p>` : '')
+      + `</div><div class="egg-note small">${owner ? '<strong>GM only:</strong> your device rolls each active countdown at day end, on its time scale. Factions and their countdowns stay hidden from players until you reveal them: a countdown can only be revealed once its faction is.' : 'Factions and their countdowns are secret until the GM reveals them.'}</div>`;
   }
 
   // ================================================================ thread page
@@ -223,6 +228,7 @@ export function mount(root, ctx, param = '') {
   function npcPage() {
     const f = state.id === 'new' ? null : S.find(camp, 'npcs', state.id);
     if (state.id !== 'new' && !f) return missing('That NPC');
+    if (!f && !owner) return missing(state.extra === 'faction' ? 'A new faction' : 'A new NPC'); // NPCs and factions are the GM's to add
     const n = f?.doc || state.draft || (state.draft = S.blankNpc(camp, state.extra === 'faction' ? 'faction' : 'npc'));
     const isFaction = n.kind === 'faction';
     const back = isFaction ? '#story/factions' : '#story/people';
@@ -252,6 +258,7 @@ export function mount(root, ctx, param = '') {
     const tname = id => camp.get('trainers', id)?.name || 'a trainer who has left';
     const members = isFaction ? S.listOf(camp, 'npcs').filter(x => x.faction === n.id) : [];
     const cds = isFaction ? S.countdowns(camp).filter(c => c.factionId === n.id) : [];
+    const newCd = owner ? `<a class="button-like small" href="#story/countdown/new/${esc(n.id)}">New countdown</a>` : '';
     const threads = S.listOf(camp, 'threads').filter(t => (t.npcs || []).includes(n.id));
     return `<section class="card">
       <header class="row wrap"><a href="${back}" class="back-link">← Story</a>${isFaction ? '' : `<button class="tr-sprite npc-sprite" aria-label="${esc(n.name || 'NPC')}'s sprite: change it" title="Change the sprite">${npcFace(n, 'big')}</button>`}<h1>${esc(n.name || 'Unnamed')}</h1>
@@ -287,7 +294,7 @@ export function mount(root, ctx, param = '') {
       ${log.length ? `<h3>Changes</h3><ol class="plain entries small">${log.map(e => `<li><strong>${esc(tname(e.trainerId))}</strong>: ${esc(S.reactionName(e.from))} → <strong>${esc(S.reactionName(e.to))}</strong>${e.reason ? ` · ${esc(e.reason)}` : ''}
         <span class="muted">${esc(shortDate(e.gameDate))} · ${esc(e.by)}</span></li>`).join('')}</ol>` : ''}
     </section>
-    ${isFaction ? `<section class="card"><header class="row wrap"><h2>Countdowns</h2><span class="spacer"></span><a class="button-like small" href="#story/countdown/new/${esc(n.id)}">New countdown</a></header>
+    ${isFaction ? `<section class="card"><header class="row wrap"><h2>Countdowns</h2><span class="spacer"></span>${newCd}</header>
       <ul class="plain place-list">${cds.map(countdownRow).join('') || `<li class="muted small" style="padding:.5rem 1rem">${owner ? 'None yet.' : 'None revealed.'}</li>`}</ul></section>` : ''}`;
   }
 
@@ -388,6 +395,7 @@ export function mount(root, ctx, param = '') {
   function countdownPage() {
     const f = state.id === 'new' ? null : S.find(camp, 'countdowns', state.id);
     if (state.id !== 'new' && !f) return missing('That countdown');
+    if (!f && !owner) return missing('A new countdown'); // countdowns are the GM's to add
     const cd = f?.doc || state.draft || (state.draft = S.blankCountdown(camp, { factionId: state.extra || '' }));
     if (state.editing || !f) return countdownForm(cd, f);
     const fac = S.find(camp, 'npcs', cd.factionId);
@@ -458,7 +466,7 @@ export function mount(root, ctx, param = '') {
         <p class="muted small">For example, when the League captures a villain team's Admin, the villain team takes a setback at once.</p>
         <div class="links">${(cd.links || []).map((l, i) => linkRow(l, i, others)).join('')}</div>
         <button type="button" class="small add-link-row">Add a link</button>
-        ${!f && owner ? '<label class="check"><input type="checkbox" name="hidden" checked> Hidden from players</label>' : ''}
+        ${!f && owner ? '<label class="check"><input type="checkbox" name="hidden" checked> Hidden from players</label><p class="muted small">A countdown for a hidden faction stays hidden whatever this says, until the faction is revealed.</p>' : ''}
         <div class="row end">${f ? '<button type="button" class="cancel-edit">Cancel</button>' : '<a class="button-like" href="#story/factions">Cancel</a>'}<button class="primary">Save</button></div>
       </form></section>`;
   }
@@ -494,8 +502,13 @@ export function mount(root, ctx, param = '') {
       cd.die = cd.startDie;
       cd.rolledThrough = addDays(camp.today(), -1);
     }
-    const coll = f ? f.coll : (owner && fd.has('hidden') ? 'gm_countdowns' : 'countdowns');
+    let coll = f ? f.coll : (owner && fd.has('hidden') ? 'gm_countdowns' : 'countdowns');
+    if (factionHidden(cd.factionId)) coll = 'gm_countdowns'; // a hidden faction's countdowns are hidden too
     await camp.put(coll, S.saveable(cd), f ? `Countdown: ${cd.name}` : `New countdown: ${cd.name}`);
+    if (f && f.coll !== coll) {
+      await camp.del(f.coll, cd.id, `Hid ${cd.name}`);
+      toast(`${cd.name} is now hidden from players, as its faction is.`);
+    }
     state.draft = null; state.editing = false;
     if (!f) go(`#story/countdown/${cd.id}`); else draw();
   }
@@ -526,8 +539,33 @@ export function mount(root, ctx, param = '') {
     const f = S.find(camp, base, state.id);
     if (!f) return;
     const name = f.doc.title || f.doc.name;
+    if (base === 'countdowns' && f.hidden && factionHidden(f.doc.factionId)) {
+      return toast(`Reveal ${S.find(camp, 'npcs', f.doc.factionId).doc.name || 'its faction'} first: players can't see a countdown for a faction they don't know of.`);
+    }
+    const isFaction = base === 'npcs' && f.doc.kind === 'faction';
+    const own = isFaction ? S.countdowns(camp).filter(c => c.factionId === f.doc.id) : [];
+    let alsoCds = [];
+    if (isFaction && f.hidden) {
+      const hiddenCds = own.filter(c => c._hidden);
+      if (hiddenCds.length && await confirmBox(`Reveal ${name}`, `Reveal its ${hiddenCds.length} countdown${hiddenCds.length > 1 ? 's' : ''} as well (${hiddenCds.map(c => c.name).join(', ')})? Otherwise only the faction is revealed, and you can reveal each countdown from its page later.`, { yes: 'Reveal the countdowns too', no: 'Only the faction' })) alsoCds = hiddenCds;
+    } else if (isFaction) alsoCds = own.filter(c => !c._hidden); // hiding a faction hides all its countdowns
     await camp.move(f.coll, f.hidden ? base : S.BASES[base], f.doc.id, `${f.hidden ? 'Revealed' : 'Hid'} ${name}`);
-    toast(f.hidden ? `${name} is now visible to players.` : `${name} is hidden from players.`);
+    for (const c of alsoCds) await camp.move(f.hidden ? 'gm_countdowns' : 'countdowns', f.hidden ? 'countdowns' : 'gm_countdowns', c.id, `${f.hidden ? 'Revealed' : 'Hid'} ${c.name}`);
+    const cdNote = alsoCds.length ? ` with ${alsoCds.length} countdown${alsoCds.length > 1 ? 's' : ''}` : '';
+    toast(f.hidden ? `${name}${cdNote} is now visible to players.` : `${name}${cdNote} is hidden from players.`);
+  }
+
+  // Older records: a countdown left in the shared collection while its faction is hidden. The
+  // owner's device moves it to gm_countdowns, so no player can read it.
+  let fixing = false;
+  async function hideOrphanCountdowns() {
+    if (!owner || fixing) return;
+    const stray = camp.all('countdowns').filter(c => factionHidden(c.factionId));
+    if (!stray.length) return;
+    fixing = true;
+    try { for (const c of stray) await camp.move('countdowns', 'gm_countdowns', c.id, `Hid ${c.name} (its faction is hidden)`); }
+    catch (err) { console.error('hide countdowns', err); }
+    finally { fixing = false; }
   }
 
   async function remove() {
@@ -544,6 +582,7 @@ export function mount(root, ctx, param = '') {
   function draw() {
     const html = state.page === 'thread' ? threadPage() : state.page === 'npc' ? npcPage() : state.page === 'countdown' ? countdownPage() : listPage();
     root.innerHTML = html;
+    hideOrphanCountdowns();
   }
 
   function editingNow() {

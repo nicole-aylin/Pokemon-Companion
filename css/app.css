@@ -1296,9 +1296,11 @@ i.dot.d-planned { background: transparent; border: 1.5px solid #c8102e; box-sizi
 .cal-day .td-acts { gap: 6px; margin-top: 6px; }
 /* End the day: at the foot of today, highlighted */
 .cal-end { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; border: 2px solid var(--yellow); border-radius: 12px; padding: 10px 12px; background: var(--card); }
+.cal-end > .grow { flex: 1 1 16rem; }   /* wraps above the button on a phone, instead of being squeezed beside it */
 .cal-end .lbl { margin-bottom: 2px; }
 .cal-end .egg-note { margin-top: 6px; }
 .end-act { display: flex; flex-direction: column; gap: 4px; min-width: 220px; }
+.cal-end > .end-act { flex: 1 1 220px; }
 .end-form .night-row { align-items: flex-end; gap: 12px; }
 .end-form .night-row label:not(.check) { margin: 0; }
 .end-form .edit-amt label { display: inline-flex; flex-direction: column; margin: 0 6px 0 0; }
@@ -1759,7 +1761,7 @@ main:has(.wild-dash), main:has(.loot-dash), main:has(.contest-dash), main:has(.b
 .wl-head { flex-direction: row !important; align-items: center; }
 .wl-head h1 { margin: 2px 0 0; font-size: 24px; }
 .wl-head .primary-key, .wl-head a.key { white-space: nowrap; font-weight: 600; text-decoration: none; color: inherit; display: inline-flex; align-items: center; min-height: 44px; padding: 0 14px; }
-.wild-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; align-content: start; }
+.wild-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr)); gap: 12px; align-content: start; }
 .wild-card { padding: 14px; display: flex; flex-direction: column; gap: 10px; }
 .wild-card.out { border-color: #23262d; }
 .wild-card.done { opacity: .72; }
@@ -1804,7 +1806,7 @@ main:has(.wild-dash), main:has(.loot-dash), main:has(.contest-dash), main:has(.b
   .wild-dash:not(.roll) { grid-template-columns: 240px minmax(0, 1fr); }
   .wild-dash:not(.roll) > .wl-side { grid-column: 1 / -1; }
 }
-.wild-grid { grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); }
+.wild-grid { grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); }   /* min(): never wider than a phone */
 @media (min-width: 900px) { .wl-main .wild-grid { flex: 1; grid-auto-rows: minmax(min-content, 1fr); } }
 
 /* ===== The Battles list ===== */
@@ -1840,7 +1842,7 @@ main:has(.wild-dash), main:has(.loot-dash), main:has(.contest-dash), main:has(.b
 .bl-side .bl-enc { align-items: flex-start !important; text-align: left; }
 
 /* ===== Contests (as P-Contests) ===== */
-.contest-list { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); align-content: start; }
+.contest-list { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(min(340px, 100%), 1fr)); align-content: start; }
 .cs-card { padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; color: inherit; text-decoration: none; }
 .cs-card.done { opacity: .85; }
 .cs-card h2, .cs-empty h2 { margin: 0; font-size: 22px; }

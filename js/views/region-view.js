@@ -11,7 +11,7 @@ import { newId, uploadsOn, uploadFile, deleteFile, firebaseEnabled } from '../ba
 import * as X from '../chat-extras.js';
 import {
   KINDS, GROUPS, COLUMNS, emptyLists, loadDex, checkSlot, effectiveLists, findPlace, placeName,
-  fullOf, listCounts, saveLists, dropLists, setLocalPlaceVisible, mergeImport, saveMerge,
+  fullOf, listCounts, saveLists, dropLists, setLocalPlaceVisible,
 } from '../region.js';
 import * as TR from '../travel.js';
 import * as HF from './hexflower.js';
@@ -67,7 +67,6 @@ export function mount(root, ctx, param = '') {
         <div class="results rg-items"></div>
         <span class="spacer-v"></span>
         <button class="primary add">+ Add a place, route or biome…</button>
-        ${owner ? '<button class="key import-region">Import a region file…</button>' : ''}
       </section>
       <section class="scr rg-detail"><header class="sr-only"><h2></h2></header><div class="sheet-body"></div></section>
       <section class="scr rg-here"></section>
@@ -106,7 +105,7 @@ export function mount(root, ctx, param = '') {
         return `<div class="rg-group"><div class="lbl-row"><span class="lbl">${esc(r.name)}</span><button class="link small edit-region" data-id="${esc(r.id)}">Edit</button></div>
           ${list.map(biomeRow).join('') || '<p class="muted small">No biomes yet.</p>'}</div>`;
       }).join('') + (noRegion.length && !state.region ? `<div class="rg-group"><div class="lbl">No region</div>${noRegion.map(biomeRow).join('')}</div>` : '')
-        || '<p class="muted small">No regions or biomes yet. Use <strong>+ Add</strong> to make one, or <strong>Import a region file</strong>.</p>';
+        || '<p class="muted small">No regions or biomes yet. Use <strong>+ Add</strong> to make one, or import a region file on its page under <strong>Campaigns</strong>.</p>';
     } else {
       const list = places()
         .filter(p => KINDS[p.kind]?.group === state.group)
@@ -786,60 +785,7 @@ export function mount(root, ctx, param = '') {
     else if (b.classList.contains('open-biome')) select('biome', b.dataset.id);
     else if (b.classList.contains('edit-region')) sheet('region', b.dataset.id);
     else if (b.classList.contains('add')) addMenu();
-    else if (b.classList.contains('import-region')) importRegion();
   });
-
-  // ---------------------------------------------------------------- import into this campaign (owner)
-  function importRegion() {
-    const m = modal('Import a region file', `<form class="form">
-      <p class="small">Pick a region file, such as tasmere-region.json. Regions and biomes you already have (by name),
-        and places and routes (by name), are kept, with only their empty fields filled in from the file: nothing you've
-        written, revealed or hidden changes. Anything new comes in as it would in a new campaign, with hidden places hidden.</p>
-      <label>File <input type="file" name="file" accept=".json,application/json" required></label>
-      <fieldset class="row wrap"><legend class="small">Bring in</legend>
-        <label class="check"><input type="radio" name="what" value="all" checked> Everything</label>
-        <label class="check"><input type="radio" name="what" value="biomes"> Regions and biomes only</label></fieldset>
-      <label class="check"><input type="checkbox" name="replaceTravel"> Replace travel times you've already set with the file's</label>
-      <div class="preview small"></div><p class="neg err" role="alert"></p>
-      <div class="row end"><button type="button" class="cancel">Cancel</button><button class="primary" disabled>Import</button></div></form>`);
-    const form = m.el.querySelector('form');
-    let data = null, recs = null;
-    m.el.querySelector('.cancel').onclick = m.close;
-    const preview = () => {
-      const err = form.querySelector('.err'), pv = form.querySelector('.preview'), go = form.querySelector('button.primary');
-      err.textContent = ''; pv.textContent = ''; go.disabled = true; recs = null;
-      if (!data) return;
-      try {
-        recs = mergeImport(data, {
-          regions: camp.all('regions'), biomes: camp.all('biomes'), places: visibleList(camp, 'locations'),
-          gmNote: id => camp.get('gm_notes', id), gmList: id => camp.get('gm_lists', id), restricted: restricted(),
-        }, { what: form.what.value, replaceTravel: form.replaceTravel.checked });
-        const c = recs.counts;
-        const bits = [c.regions && `${c.regions} regions`, c.biomes && `${c.biomes} biomes`, c.places && `${c.places} places${c.hidden ? ` (${c.hidden} hidden)` : ''}`].filter(Boolean);
-        pv.innerHTML = `<p>New: ${esc(bits.join(', ') || 'nothing')}.${c.filled ? ` ${esc(c.filled)} you already have get their empty fields filled.` : ''}${c.travel ? ` ${esc(c.travel)} routes get their travel time from the file.` : ''}${c.restricted ? ` ${esc(c.restricted)} more restricted Pokemon.` : ''}</p>`;
-        go.disabled = !(c.regions + c.biomes + c.places + c.filled + c.restricted + recs.gmNotes.length);
-        if (go.disabled) pv.innerHTML += '<p>Nothing new to import.</p>';
-      } catch (e) { err.textContent = e.message || String(e); }
-    };
-    form.file.onchange = async () => {
-      data = null;
-      try { data = JSON.parse(await form.file.files[0].text()); } catch { form.querySelector('.err').textContent = "That file isn't JSON. Pick a region file, such as tasmere-region.json."; return; }
-      preview();
-    };
-    form.addEventListener('change', e => { if (e.target.name !== 'file') preview(); });
-    form.onsubmit = async e => {
-      e.preventDefault();
-      if (!recs) return;
-      const go = form.querySelector('button.primary');
-      go.disabled = true; go.textContent = 'Importing…';
-      try {
-        await saveMerge(camp, recs, `Imported ${data.name || 'region'}`);
-        m.close();
-        toast(`Region imported: ${recs.counts.places} new places, ${recs.counts.filled} updated.`);
-        render();
-      } catch (err) { reportError(err); go.disabled = false; go.textContent = 'Import'; }
-    };
-  }
   let timer;
   root.addEventListener('input', e => {
     if (e.target.classList.contains('q')) { clearTimeout(timer); timer = setTimeout(() => { state.q = e.target.value; renderResults(); }, 120); }

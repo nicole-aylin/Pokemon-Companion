@@ -9,6 +9,7 @@ import { uploadsOn, deleteFile, onThisComputer } from '../backend.js';
 import { longDate, WEBHOOK_STORE, DISCORD_PREFIXES } from '../days.js';
 import { KEY_STORE as LK_STORE } from '../legendkeeper.js';
 import * as Alerts from '../alerts.js';
+import { importRegionDialog, REGION_COLLECTIONS } from './region-import.js';
 
 const inGameDate = c => longDate(c.config?.calendar?.current || c.config?.calendar?.start);
 const inviteLink = c => `${location.origin}${location.pathname}#join/${c.id}/${c.inviteCode}`;
@@ -103,6 +104,7 @@ export function mount(root, ctx) {
       <div class="cp-cells">${cell('Setting', esc(SETTINGS[c.config?.items || c.setting] || c.setting))}
         ${cell('Options', `Tera ${c.config?.tera === true ? 'on' : 'off'} · Crafting ${c.config?.crafting === true ? 'on' : 'off'}`)}
         ${cell('Rules data', c.rulesBuilt ? `Built ${esc(c.rulesBuilt)}` : '<span class="neg">None yet</span>', owner ? `<button class="small load-rules">${c.rulesBuilt ? 'Replace…' : 'Load…'}</button>` : '')}
+        ${owner ? cell('Region', esc(c.region || 'Tasmere'), '<button class="small import-region">Import…</button>') : ''}
         ${cell('Last backup', c.lastBackup ? esc(shortDay(c.lastBackup)) : 'Never', '<button class="small export">Download</button>', backupAge > BACKUP_DAYS && !c.archived ? 'warn-tile' : '')}</div>
       <div class="st-row"><span class="lbl grow">Members · ${(c.members || []).length}</span>${owner && ctx.backend.kind !== 'local' ? '<button class="key invite">Invite…</button>' : ''}</div>
       <div class="cp-members">${members}</div>
@@ -322,6 +324,7 @@ export function mount(root, ctx) {
       else if (b.classList.contains('open-c')) ctx.openCampaign(c.id);
       else if (b.classList.contains('copy-setup')) ctx.go(`setup/copy/${c.id}`);
       else if (b.classList.contains('load-rules')) { rulesTarget = c; root.querySelector('.rules-file').click(); }
+      else if (b.classList.contains('import-region')) await importRegion(c);
       else if (b.classList.contains('close-c')) ctx.closeCampaign();
       else if (b.classList.contains('invite')) inviteForm(c);
       else if (b.classList.contains('make-owner')) await makeOwner(c, b.dataset.e);
@@ -364,6 +367,13 @@ export function mount(root, ctx) {
     const c = byId(settings?.id);
     if (c) saveSettings(c, e.target).catch(reportError);
   });
+
+  // a region file into this campaign: opened just for the import when it isn't the open campaign
+  async function importRegion(c) {
+    const open = ctx.campaign?.id === c.id;
+    const camp = open ? ctx.campaign : await new Campaign(ctx.backend, c).open(REGION_COLLECTIONS).need(REGION_COLLECTIONS);
+    importRegionDialog(camp, { onClose: () => { if (!open) camp.close(); } });
+  }
 
   let rulesTarget = null;
   async function loadRules(c, file) {

@@ -31,7 +31,7 @@ const FORMAT_HELP = [['# Heading', 'a heading'], ['**bold**', 'bold'], ['*italic
 /** Every note this person can read, with `coll` set on each. */
 export function allNotes(camp) {
   const out = camp.all('notes').map(n => ({ ...n, coll: 'notes' }));
-  for (const c of camp.privateColls) out.push(...camp.all(c).filter(d => !d._h && !d._chat && !d._handout).map(n => ({ ...n, coll: c })));
+  for (const c of camp.privateColls) out.push(...camp.all(c).filter(d => !d._h && !d._chat && !d._handout && !d._alerts).map(n => ({ ...n, coll: c })));
   return out.sort((a, b) => (b.updated || b.at || 0) - (a.updated || a.at || 0));
 }
 /** Notes that link to a thing (or, for a day, are dated that day). */

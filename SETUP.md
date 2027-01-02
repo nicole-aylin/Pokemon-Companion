@@ -187,7 +187,9 @@ GitHub Pages tells browsers to keep each file for 10 minutes, so after a push a 
 | `js/people.js` | NPC and rumor lists: the NPC and rumor generators and their tables, trainer teams, drawing a rumor, the NPC and rumor import |
 | `js/views/*.js` | One file per screen |
 | `js/breeding.js`, `js/recap.js` | Breeding, Eggs and Pokemon prices (feature 32); the daily recap (feature 22) |
-| `sw.js` | The offline copy of the app (feature 25) |
+| `sw.js` | The offline copy of the app (feature 25), and opening the app from an alert's notification |
+| `js/alerts.js` | Alerts: unread chat, trades to answer and quiet battle turns, the strip above the screen and notifications |
+| `tools/discord_alerts.py` | The same alerts as Discord pings, run every 30 minutes by `.github/workflows/discord-alerts.yml` |
 | `tools/build_data.py` | Turns `Rules/Data/*.md` tables and the Sage roll tables into `App-Import/rules-data.json` |
 | `tools/build_region.py` | Builds the Tasmere region import (`App-Import/tasmere-region.json`) |
 | `tools/build_story.py` | Builds the Tasmere NPC and rumor import (`App-Import/tasmere-story.json`) |
@@ -211,6 +213,7 @@ GitHub Pages tells browsers to keep each file for 10 minutes, so after a push a 
 | `test/activities.html` | Recording days (EXP, Care, trainer battle funds, Travel Days) tests: open http://127.0.0.1:8765/test/activities.html |
 | `test/story.html` | Thread, NPC attitude and faction countdown tests: open http://127.0.0.1:8765/test/story.html |
 | `test/weather.html` | Party place, climate and day-weather tests: open http://127.0.0.1:8765/test/weather.html |
+| `test/alerts.html` | Alert tests (unread chat, trades, battle turns, meta/turns): open http://127.0.0.1:8765/test/alerts.html |
 | `test/store.html` | Campaign store (history, undo, chat, backups) tests: open http://127.0.0.1:8765/test/store.html |
 | `test/legendkeeper.html` | LegendKeeper calendar sync tests, against a fake API: open http://127.0.0.1:8765/test/legendkeeper.html |
 | `test/sprites.html` | Sprite and upload tests (runs in `?local` mode): open http://127.0.0.1:8765/test/sprites.html |
@@ -328,6 +331,62 @@ The **Breeding** screen (`#breeding`), from the **Eggs** card on a trainer's Pok
 - **Downtime Day…** on a pair spends the trainer's day (or night) taking her and a partner somewhere to relax. It shows on the Calendar, where it can be taken back. Their next check is DC 15, and an Egg from it is from that partner.
 - **Eggs** hold the mother's earliest stage and hatch after its Egg Cycle. ⚠️ The standard Pokedex doesn't name evolutions, so there the Egg holds the mother's own species with a "check species" badge: edit it. **Hatch** rolls the Pokemon at Rank 1, with 2 Friendship (⚠️ Rules/04 gives none), and 1d6 + 1 days until it can battle and train (a badge on its sheet).
 - **Buy and sell** at the Rules/04 prices. Anything not paid for is rolled. Special Pokemon have no price; Pseudo and Fossil aren't in the tables either, so type an agreed base. Money goes through the Bag. A sold Pokemon's sheet is removed (the History screen can bring it back).
+
+## Alerts
+
+The app tells each person when something needs them:
+
+- **Chat:** a message from someone else has been unread for 2 hours (whispers count).
+- **Trades:** a trade has been offered to one of their trainers. A trade to a trainer with no player goes to the GM. Trades with an NPC never alert anyone.
+- **Battles:** it's their turn in a battle and nothing has happened in it for 2 hours. Wild Pokemon's and foes' turns are the GM's.
+
+There are three ways to hear about it:
+
+1. **In the app.** A strip above the screen lists them. Click one to go to it, or × to dismiss it on this device (it comes back if something new happens).
+2. **Notifications on this device** while the app is open, even in a background tab: **Campaigns → ⚙ Settings → Alerts → Notifications on this device**. The browser asks for permission. On an iPhone this needs the app added to the Home Screen.
+3. **Discord pings** when the app is closed (below). On unless the player unticks **Discord pings** in the same tab.
+
+Every member has the ⚙ Settings button: players see only the Alerts tab, and the GM sees it beside the campaign's own settings.
+
+**One of each kind at a time.** After one notification (on a device) or one ping (on Discord) about the chat, a trade or a battle, nothing more of that kind is sent until the person is back in the app, on any of their devices. So a player away for 12 hours gets at most three: one for the chat, one for trades, one for battles. Anything that comes up meanwhile waits in the strip and counts as sent, so there's no burst when they return. Things due in the same check come as one notification or one Discord message.
+
+Battles keep `meta/turns` up to date (whose turn it is, and when the battle last changed), so the alerts never need to read every battle. Each person's read position, when they were last in the app (saved at most every 10 minutes while it's in front) and Discord setting are kept in their private collection (`private_<email>/alerts`), which only they and the GM can read.
+
+### Discord alerts
+
+A GitHub Actions job (`.github/workflows/discord-alerts.yml`) runs `tools/discord_alerts.py` every 30 minutes. It reads each listed campaign, works out the same alerts, and posts one message per campaign that @mentions each player it's for. It posts each alert only once, and after pinging a player about one kind of alert it holds the rest of that kind until they've been back in the app (see "One of each kind at a time" above). It records what it has sent in the `alertState` collection, which the app's users can't read or write. It uses up to about 70 reads a run for a campaign of five (the newest 30 chat messages are most of it), so about 3,400 of the 50,000 free reads a day. In the app, alerts cost only a few reads: one per open copy of the app each time a battle's turn record changes (at most every 2 minutes per battle, or when the turn moves), and one for the GM's open app when a player's alerts record is saved.
+
+Setting it up (once):
+
+1. **A Discord webhook** for the channel the pings should go to: Discord → the channel's settings → **Integrations** → **Webhooks** → **New Webhook** → **Copy Webhook URL**. This can be the same webhook as the day-end posts, or a different channel.
+2. **Each player's Discord user id:** in Discord, **User Settings → Advanced → Developer Mode** on, then right-click the player → **Copy User ID**. A player with no id listed isn't pinged.
+3. **The campaign id:** the part after `#join/` in the campaign's invite link, before the next `/`.
+4. **A Firebase service account key:** Firebase console → gear → **Project settings** → **Service accounts** → **Generate new private key**. This downloads a JSON file. It can read and change everything in the project, so keep it only in the GitHub secret below, and delete the downloaded file afterwards.
+5. **Two repository secrets** on GitHub (the app's repository → **Settings** → **Secrets and variables** → **Actions** → **New repository secret**):
+   - `FIREBASE_SERVICE_ACCOUNT`: paste the whole JSON file.
+   - `ALERTS_CONFIG`: which campaigns to check, in this form (one entry per campaign):
+     ```json
+     {
+       "app": "https://nicole-aylin.github.io/Pokemon-Companion/",
+       "campaigns": {
+         "CAMPAIGN_ID": {
+           "webhook": "https://discord.com/api/webhooks/…",
+           "players": { "player@gmail.com": "123456789012345678", "gm@gmail.com": "234567890123456789" }
+         }
+       }
+     }
+     ```
+6. **Push** the workflow file, then in the repository's **Actions** tab pick **Discord alerts** → **Run workflow** to try it straight away. The run's log lists how many alerts each campaign had.
+
+To test without posting, run `python tools/discord_alerts.py --dry-run` with the two settings in the environment (it needs `pip install google-cloud-firestore`).
+
+Things to know:
+
+- GitHub can start a scheduled run several minutes late, so a ping can come up to about 45 minutes after the 2 hours.
+- The run log says how many alerts were pinged and how many were held for each campaign.
+- GitHub turns off scheduled jobs in a repository with no commits for 60 days. Turn it back on under **Actions → Discord alerts**.
+- Without the two secrets the job does nothing and succeeds, so it's safe to push before setting it up.
+- The pings never include chat or whisper text: only how many messages are unread and who wrote the first.
 
 ## Chat extras: reactions, read markers, the pinned scene and handouts
 

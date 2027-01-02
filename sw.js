@@ -26,6 +26,19 @@ self.addEventListener('install', e => {
 });
 self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));
 
+// An alert's notification (alerts.js), clicked: bring the app to the front at what it's about
+// (data.href, an address like #trades), or open it there if it isn't open.
+self.addEventListener('notificationclick', e => {
+  e.notification.close();
+  const href = String(e.notification.data?.href || '');
+  const go = href.startsWith('#') ? href : '';
+  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(list => {
+    const open = list.find(w => w.url.startsWith(SHELL));
+    if (open) { open.postMessage({ go }); return open.focus(); }
+    return self.clients.openWindow(SHELL + go);
+  }));
+});
+
 self.addEventListener('fetch', e => {
   const req = e.request;
   if (req.method !== 'GET') return;

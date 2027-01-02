@@ -16,6 +16,7 @@ import { startSettling } from './trades.js';
 import { startSecuring } from './region.js';
 import { toast, modal, reportError } from './ui.js';
 import { startHousekeeping } from './housekeeping.js';
+import * as Alerts from './alerts.js';
 
 // Five tabs, in this order: Team, Battle, Calendar, World (with Shopping), Campaigns. Every other screen
 // belongs to one of them (navAs). A tab with `sections` shows them as tabs along the top of each of
@@ -141,11 +142,12 @@ function openCampaign(id, { quiet = false, view = 'team' } = {}) {
     safeUpdate(mounted, coll); safeUpdate(popup, coll);
     if (coll === 'meta') refreshSections();
     if (coll === 'chat' || coll.startsWith('private_') || coll.startsWith('whispers_')) renderHeader();   // the Chat button's unread count
+    if (coll === 'meta' || coll === 'trades') renderAlerts();   // the chat's are redrawn with the header
   });
   const camp = ctx.campaign;
   camp.need(CORE(camp), { preview: true }).then(() => {
     // the background jobs: each stops when the campaign closes
-    if (camp === ctx.campaign) [startSettling(camp), startHousekeeping(camp), startSecuring(camp)].forEach(off => camp.addTask(off));
+    if (camp === ctx.campaign) [startSettling(camp), startHousekeeping(camp), startSecuring(camp), startAlerts(camp)].forEach(off => camp.addTask(off));
   });
   localStorage.setItem(CURRENT, id);
   renderHeader();
@@ -352,7 +354,50 @@ function renderHeader() {
   document.querySelectorAll('#top .pop-btn').forEach(b => b.addEventListener('click', () => openPopup(b.dataset.pop)));
   document.querySelector('#top .tools-btn').addEventListener('click', () => toolsOpen() ? closeTools() : openTools());
   renderChatFab();
+  renderAlerts();
 }
+
+// ---------------------------------------------------------------- alerts (alerts.js)
+// A strip above the screen lists what needs this person: chat unread for 2 hours, a trade to
+// answer, their turn in a quiet battle. The 2-hour ones come due with no change to any record,
+// so the strip is checked every minute too. New alerts are also a notification on this device, if
+// they turned those on (Settings → Alerts): one, then none until they're back in the app.
+const ALERT_CHECK_MS = 60e3;
+function startAlerts(camp) {
+  renderAlerts();
+  const timer = setInterval(() => { if (camp === ctx.campaign) renderAlerts(); }, ALERT_CHECK_MS);
+  return () => clearInterval(timer);
+}
+function renderAlerts() {
+  let strip = document.getElementById('alerts');
+  if (!strip) {
+    strip = document.createElement('div');
+    strip.id = 'alerts';
+    strip.setAttribute('role', 'region');
+    strip.setAttribute('aria-label', 'Alerts');
+    strip.addEventListener('click', e => {
+      const x = e.target.closest('.al-x');
+      if (!x || !ctx.campaign) return;
+      Alerts.dismiss(ctx.campaign, x.dataset.key);
+      renderAlerts();
+    });
+    document.getElementById('view').before(strip);
+  }
+  const c = ctx.campaign;
+  // nothing until the records the checks read have arrived (else every chat message looks unread)
+  const ready = c && ['meta', 'trades', 'chat', ...c.privateColls, ...c.whisperColls].every(k => c.isLoaded(k));
+  const list = ready ? Alerts.alertsFor(c, { seen: chatView.seenAt(c) }).filter(a => !(a.kind === 'chat' && popup?.name === 'chat')) : [];
+  const show = ready ? Alerts.shown(c, list) : [];
+  strip.innerHTML = Alerts.stripHtml(show);
+  strip.hidden = !show.length;
+  if (!ready) return;
+  Alerts.noteActive(c);
+  Alerts.notifyNew(c, list).catch(e => console.warn('alerts', e));
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') renderAlerts(); });
+window.addEventListener('focus', () => renderAlerts());
+// a notification that was clicked (sw.js) opens what it's about
+navigator.serviceWorker?.addEventListener('message', e => { if (typeof e.data?.go === 'string' && e.data.go.startsWith('#')) location.hash = e.data.go; });
 
 // ---------------------------------------------------------------- phones: Chat button and Tools menu
 // Under 720px the four header buttons give way to a round Chat button above the bottom tabs (with

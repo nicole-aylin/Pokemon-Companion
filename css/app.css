@@ -2593,3 +2593,13 @@ details.menu > summary { background: #fff; border: 1.5px solid var(--key-edge); 
 .g-m { color: #3a78d0; } .g-f { color: #d2374a; }
 .tera-chip .pk-icon path:first-child { fill: var(--tera, #74cdd2); fill-opacity: .8; }
 .fx-chip summary .wx, .field-chips summary .wx { vertical-align: -4px; }
+
+/* alerts (alerts.js): what needs this person, above the screen */
+#alerts { max-width: 1440px; margin: 12px auto 0; padding: 0 16px; }
+#alerts .alert { display: flex; align-items: center; gap: 10px; background: var(--card); color: var(--ink);
+  border: 2px solid var(--bezel); border-left: 6px solid var(--yellow); border-radius: var(--radius); padding: 6px 6px 6px 10px; margin-bottom: 6px; }
+#alerts .alert a { flex: 1; color: inherit; font-weight: 600; text-decoration: none; }
+#alerts .alert a:hover, #alerts .alert a:focus-visible { text-decoration: underline; }
+#alerts .al-ico { flex: none; display: flex; }
+#alerts .al-x { flex: none; min-width: 36px; min-height: 36px; font-size: 20px; line-height: 1; background: none; border: 0; color: var(--muted); cursor: pointer; }
+@media (max-width: 719px) { #alerts { padding: 0 8px; margin-top: 8px; } }

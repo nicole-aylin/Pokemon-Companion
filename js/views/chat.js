@@ -29,17 +29,23 @@ import { weatherLine } from '../travel.js';
 import * as X from '../chat-extras.js';
 import * as R from '../rules.js';
 import { npcInitial } from '../people.js';
+import * as A from '../alerts.js';
 
 const SEEN = cid => `utt:chat-seen:${cid}`;
 
 /** How many messages this person hasn't seen yet (for the header button). */
 export function unread(camp) {
-  const seen = +localStorage.getItem(SEEN(camp.id)) || 0;
+  const seen = seenAt(camp);
   return camp.chatMessages().filter(m => m.by !== camp.me.email && (m.at || 0) > seen).length;
+}
+/** The newest chat time this person has read, on this device or (alerts.js) another of theirs. */
+export function seenAt(camp) {
+  return Math.max(+localStorage.getItem(SEEN(camp.id)) || 0, A.prefsOf(camp).chatSeen || 0);
 }
 export function markSeen(camp) {
   const last = camp.chatMessages().at(-1)?.at || 0;
   localStorage.setItem(SEEN(camp.id), String(Math.max(last, +localStorage.getItem(SEEN(camp.id)) || 0)));
+  A.noteChatSeen(camp, last);
 }
 
 export function mount(root, ctx) {

@@ -18,6 +18,7 @@ import * as C from '../characters.js';
 import * as D from '../days.js';
 import * as E from '../encounters.js';
 import * as B from '../combat.js';
+import { syncTurns } from '../alerts.js';
 import * as P from '../people.js';
 import * as M from '../battlemap.js';
 import { findPlace } from '../region.js';
@@ -116,6 +117,7 @@ export function mount(root, ctx, param = '') {
     await writeSheets(b);
     await payAwards(b);
     await camp.put('battles', b, label);
+    await syncTurns(camp, b.id, b);   // whose turn it is, for the alerts (alerts.js)
   }
   /** Catch-up: sheets left for this device, and wild Pokemon caught or gone on the Wild screen. */
   async function catchUp() {
@@ -916,6 +918,7 @@ ${endBtn()}</div>`;
       for (const c of combatants) if (c.inBattle) rollInit(b, c);
       addLog(b, `The battle starts${b.weather ? ` in ${b.weather.key}` : ''}. Turn order: ${B.sortOrder(combatants.filter(c => c.inBattle)).map(c => `${c.name} ${B.initValue(c)}`).join(', ')}.`);
       await camp.put('battles', b, `Battle: ${b.title}`);
+      await syncTurns(camp, b.id, b);
       m.close();
       ctx.go(`battles/${b.id}`);
     };
@@ -1465,6 +1468,7 @@ ${endBtn()}</div>`;
     if (btn.matches('.del-battle')) {
       if (!await confirmBox('Delete the battle', 'Delete this battle and its log? The sheets keep their Health, and the rolls stay in the roll log.', { yes: 'Delete', danger: true })) return;
       await camp.del('battles', id, 'Battle deleted');
+      await syncTurns(camp, id, null);
       return ctx.go('battles');
     }
     if (btn.matches('.do-cheer')) {

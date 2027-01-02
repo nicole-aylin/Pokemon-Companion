@@ -8,6 +8,7 @@ import { checkRulesFile, saveRulesFile } from '../rules.js';
 import { uploadsOn, deleteFile, onThisComputer } from '../backend.js';
 import { longDate, WEBHOOK_STORE, DISCORD_PREFIXES } from '../days.js';
 import { KEY_STORE as LK_STORE } from '../legendkeeper.js';
+import * as Alerts from '../alerts.js';
 
 const inGameDate = c => longDate(c.config?.calendar?.current || c.config?.calendar?.start);
 const inviteLink = c => `${location.origin}${location.pathname}#join/${c.id}/${c.inviteCode}`;
@@ -97,7 +98,7 @@ export function mount(root, ctx) {
     return `<div class="mt-head"><div class="grow">
         <h1 class="g">${owner ? `<button class="cp-title rename" title="Rename">${esc(c.name)} <span class="cp-pen" aria-hidden="true">✎</span></button>` : esc(c.name)}</h1>
         <div class="small">${esc([c.region, inGameDate(c) && `in game ${inGameDate(c)}`, c.created && `created ${shortDay(c.created)}`].filter(Boolean).join(' · '))}</div></div>
-        ${owner ? '<button class="key options" data-tab="general">⚙ Settings</button>' : ''}</div>
+        <button class="key options" data-tab="${owner ? 'general' : 'alerts'}">⚙ Settings</button></div>
       ${owner ? setupList(c) : ''}
       <div class="cp-cells">${cell('Setting', esc(SETTINGS[c.config?.items || c.setting] || c.setting))}
         ${cell('Options', `Tera ${c.config?.tera === true ? 'on' : 'off'} · Crafting ${c.config?.crafting === true ? 'on' : 'off'}`)}
@@ -113,15 +114,20 @@ export function mount(root, ctx) {
       </div>`;
   }
 
-  // the campaign's settings, as tabs in place of its details
-  const TABS = [['general', 'General'], ['travel', 'Travel and weather'], ['sync', 'Sync']];
+  // the campaign's settings, as tabs in place of its details. Everyone has Alerts (their own
+  // choices, saved as they're ticked); the campaign's own settings are the owner's.
+  const TABS = [['general', 'General'], ['travel', 'Travel and weather'], ['sync', 'Sync'], ['alerts', 'Alerts']];
+  const OWN_PANELS = ['travel', 'alerts'];   // tabs outside the owner's form (it's hidden on them)
   function settingsHtml(c) {
-    const tab = settings.tab;
+    const owner = c.ownerEmail === ctx.backend.me.email;
+    const tab = owner || settings.tab === 'alerts' ? settings.tab : 'alerts';
+    const tabs = owner ? TABS : TABS.filter(([k]) => k === 'alerts');
     const lk = c.config?.sync?.legendkeeper || {}, dc = c.config?.sync?.discord || {};
     const panel = (k, html) => `<div class="set-panel" data-p="${k}" ${tab === k ? '' : 'hidden'}>${html}</div>`;
     return `<div class="mt-head"><div class="grow"><button class="link back-detail">← ${esc(c.name)}</button><h1 class="g">Settings</h1></div></div>
-      <div class="chips sections set-tabs" role="tablist">${TABS.map(([k, l]) => `<button type="button" role="tab" class="chip set-tab ${tab === k ? 'on' : ''}" data-tab="${k}" aria-selected="${tab === k}">${l}</button>`).join('')}</div>
-      <form class="form cp-settings" ${tab === 'travel' ? 'hidden' : ''}>
+      <div class="chips sections set-tabs" role="tablist">${tabs.map(([k, l]) => `<button type="button" role="tab" class="chip set-tab ${tab === k ? 'on' : ''}" data-tab="${k}" aria-selected="${tab === k}">${l}</button>`).join('')}</div>
+      ${panel('alerts', alertsHtml(c))}
+      ${owner ? `<form class="form cp-settings" ${OWN_PANELS.includes(tab) ? 'hidden' : ''}>
         ${panel('general', `
           <label class="check"><input type="checkbox" name="tera" ${c.config?.tera === true ? 'checked' : ''}> Terastallization <span class="muted small">Tera Orbs and Tera Types. Turning it off hides them.</span></label>
           <label class="check"><input type="checkbox" name="crafting" ${c.config?.crafting === true ? 'checked' : ''}> Crafting <span class="muted small">Loot can turn up cooking and crafting ingredients.</span></label>`)}
@@ -137,7 +143,21 @@ export function mount(root, ctx) {
             <label>Webhook URL <span class="muted small">(this device only)</span> <input name="webhook" type="password" autocomplete="off" value="${esc(localStorage.getItem(WEBHOOK_STORE(c.id)) || '')}" placeholder="https://discord.com/api/webhooks/…"></label></div>`)}
         <div class="row end"><button class="primary">Save</button></div>
       </form>
-      ${panel('travel', ctx.campaign?.id === c.id ? '<div class="travel-host"><p class="muted small">Loading…</p></div>' : '<p class="muted">Open this campaign to change its travel and weather tables.</p>')}`;
+      ${panel('travel', ctx.campaign?.id === c.id ? '<div class="travel-host"><p class="muted small">Loading…</p></div>' : '<p class="muted">Open this campaign to change its travel and weather tables.</p>')}` : ''}`;
+  }
+
+  // this person's own alert choices (alerts.js): saved as soon as they're ticked
+  function alertsHtml(c) {
+    const camp = ctx.campaign?.id === c.id ? ctx.campaign : null;
+    const device = Alerts.canNotify()
+      ? `<label class="check"><input type="checkbox" class="al-notify" ${Alerts.notifyOn() ? 'checked' : ''}> <span>Notifications on this device<br><span class="muted small">While the app is open, even in a background tab. On an iPhone, only once the app is on the Home Screen. This choice is for this device, in every campaign.</span></span></label>`
+      : '<p class="muted small">This browser can\'t show notifications.</p>';
+    return `<div class="form al-settings">
+      <p class="muted small">You're alerted when a chat message from someone else has been unread for 2 hours, when someone offers one of your trainers a trade, and when it's your turn in a battle and nothing has happened for 2 hours. They show in a strip at the top of the app. You can also have them sent to you:</p>
+      ${device}
+      ${camp ? `<label class="check"><input type="checkbox" class="al-discord" ${Alerts.discordOn(camp) ? 'checked' : ''}> <span>Discord pings<br><span class="muted small">When the app is closed, if the GM has set up Discord alerts.</span></span></label>`
+        : '<p class="muted small">Open this campaign to change its Discord pings.</p>'}
+      <p class="muted small">You get at most one notification or ping of each kind (chat, trades, battles) until you next open the app. What came up in the meantime waits in the strip.</p></div>`;
   }
 
   async function mountTravel(c) {
@@ -312,7 +332,8 @@ export function mount(root, ctx) {
         settings.tab = b.dataset.tab;
         root.querySelectorAll('.set-tab').forEach(x => { x.classList.toggle('on', x === b); x.setAttribute('aria-selected', x === b); });
         root.querySelectorAll('.set-panel').forEach(p => { p.hidden = p.dataset.p !== settings.tab; });
-        root.querySelector('.cp-settings').hidden = settings.tab === 'travel';
+        const form = root.querySelector('.cp-settings');
+        if (form) form.hidden = OWN_PANELS.includes(settings.tab);
         if (settings.tab === 'travel' && !root.querySelector('.travel-host form')) mountTravel(c);
       }
       else if (b.classList.contains('options')) { settings = { id: c.id, tab: b.dataset.tab || 'general' }; render(); }
@@ -356,6 +377,20 @@ export function mount(root, ctx) {
   }
 
   root.addEventListener('change', e => {
+    const t = e.target;
+    if (t.classList.contains('al-notify')) {
+      const want = t.checked;
+      Alerts.setNotify(want).then(on => {
+        t.checked = on;
+        if (want && !on) toast('This browser blocks notifications from the app. Allow them in the browser\'s site settings, then tick this again.', { error: true });
+      });
+      return;
+    }
+    if (t.classList.contains('al-discord') && ctx.campaign) {
+      Alerts.setDiscord(ctx.campaign, t.checked).then(() => toast(t.checked ? 'Discord pings on.' : 'Discord pings off.'))
+        .catch(err => { t.checked = !t.checked; reportError(err); });
+      return;
+    }
     if (e.target.classList.contains('rules-file') && e.target.files[0] && rulesTarget) { loadRules(rulesTarget, e.target.files[0]); e.target.value = ''; return; }
     if (e.target.classList.contains('file') && e.target.files[0]) { restoreFile(e.target.files[0]).catch(err => { reportError(err); }); e.target.value = ''; }
   });

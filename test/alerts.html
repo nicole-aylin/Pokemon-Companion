@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Alert tests</title>
+<style>body{font:14px system-ui;padding:1rem} .ok{color:#2f7a3d} .bad{color:#a3302a;font-weight:700}</style></head>
+<body><h1>Alert tests</h1><p>What needs a person (js/alerts.js): unread chat, trades to answer, quiet battle turns, and the meta/turns record, against a fake campaign.</p>
+<ol id="out"></ol><p id="sum"></p>
+<script type="module">
+import { t, eq, ok, done } from './report.js';
+import * as A from '../js/alerts.js';
+
+const GM = 'gm@x', PAT = 'pat@x', SAM = 'sam@x', H = 3600e3, NOW = 1_800_000_000_000;
+
+/** A campaign over plain objects: { coll: { id: doc } }, seen by `email`. */
+function fake(email, store = {}) {
+  const puts = [];
+  return {
+    id: 'alerts-test', me: { email }, record: { ownerEmail: GM, name: 'Test', members: [GM, PAT, SAM] }, puts,
+    isLoaded: () => true,
+    get: (c, id) => structuredClone(store[c]?.[id] ?? null),
+    all: c => Object.values(store[c] || {}).map(v => structuredClone(v)),
+    chatMessages: () => [...Object.values(store.chat || {}), ...Object.values(store[`whispers_${email}`] || {})].sort((a, b) => a.at - b.at),
+    put: async (c, v, label, opts) => { puts.push({ c, v: structuredClone(v), opts }); (store[c] ||= {})[v.id] = structuredClone(v); },
+  };
+}
+const keys = list => list.map(a => a.key);
+
+t('chat unread for 2 hours alerts; sooner, or once read, it does not', () => {
+  const store = { chat: { m1: { id: 'm1', by: SAM, at: NOW - 3 * H, byName: 'sam' }, m2: { id: 'm2', by: PAT, at: NOW - 2.5 * H } } };
+  const pat = fake(PAT, store);
+  const a = A.alertsFor(pat, { now: NOW });
+  eq(keys(a), ['chat:m1']);
+  eq(a[0].text, '1 unread chat message. sam wrote 3 hours ago.');
+  eq(a[0].href, '#chat');
+  eq(A.alertsFor(pat, { now: NOW - 1.5 * H }), [], 'too soon');
+  eq(A.alertsFor(pat, { now: NOW, seen: NOW - 3 * H }), [], 'read on this device');
+  eq(keys(A.alertsFor(fake(SAM, store), { now: NOW })), ['chat:m2'], 'not their own message, only Pat\'s');
+});
+
+t('chat read on another device counts (private alerts record)', () => {
+  const store = { chat: { m1: { id: 'm1', by: SAM, at: NOW - 3 * H } }, [`private_${PAT}`]: { alerts: { id: 'alerts', _alerts: true, chatSeen: NOW - H } } };
+  eq(A.alertsFor(fake(PAT, store), { now: NOW }), []);
+});
+
+t('a trade offered to my trainer alerts me at once; not NPC, answered or my own', () => {
+  const trade = over => ({ id: 't1', status: 'offered', by: SAM, at: NOW - 60e3, a: { name: 'Ash', owner: SAM }, b: { name: 'Misty', owner: PAT }, ...over });
+  eq(keys(A.alertsFor(fake(PAT, { trades: { t1: trade() } }), { now: NOW })), ['trade:t1']);
+  eq(A.alertsFor(fake(PAT, { trades: { t1: trade() } }), { now: NOW })[0].text, 'Ash has offered Misty a trade.');
+  eq(A.alertsFor(fake(GM, { trades: { t1: trade() } }), { now: NOW }), [], 'not the owner');
+  for (const over of [{ status: 'accepted' }, { npc: 'Joy', b: { name: 'Joy' } }, { by: PAT }]) eq(A.alertsFor(fake(PAT, { trades: { t1: trade(over) } }), { now: NOW }), [], JSON.stringify(over));
+  eq(keys(A.alertsFor(fake(GM, { trades: { t1: trade({ b: { name: 'Brock' } }) } }), { now: NOW })), ['trade:t1'], 'no player: the owner');
+});
+
+// a battle: Pat's trainer and Pikachu, a wild Rattata
+const battle = over => ({ id: 'b1', title: 'Route 4', status: 'active', phase: 'turns', turn: 'c2', combatants: [
+  { cid: 'c1', kind: 'trainer', name: 'Misty', ref: { coll: 'trainers', id: 'tr1' } },
+  { cid: 'c2', kind: 'pokemon', name: 'Pikachu', ref: { coll: 'pokemon', id: 'pk1' }, trainerCid: 'c1' },
+  { cid: 'c3', kind: 'wild', name: 'Rattata', ref: { enc: 'e1', wid: 'w1' } }], ...over });
+const sheets = () => ({ trainers: { tr1: { id: 'tr1', owner: PAT } }, pokemon: { pk1: { id: 'pk1' } }, meta: {} });
+
+t('playerOf: the sheet, else its trainer, else the owner', () => {
+  const camp = fake(PAT, sheets()), b = battle();
+  eq(A.playerOf(camp, b, b.combatants[0]), PAT);
+  eq(A.playerOf(camp, b, b.combatants[1]), PAT, 'a Pokemon sheet without an owner: its trainer');
+  eq(A.playerOf(camp, b, b.combatants[2]), GM, 'wild');
+});
+
+t('turnEntry only in the Turns Phase of an unfinished battle', () => {
+  const camp = fake(PAT, sheets());
+  eq(A.turnEntry(camp, battle(), NOW), { title: 'Route 4', cid: 'c2', name: 'Pikachu', who: PAT, since: NOW });
+  for (const over of [{ status: 'done' }, { phase: 'priority' }, { turn: '' }, { turn: 'gone' }]) eq(A.turnEntry(camp, battle(over), NOW), null, JSON.stringify(over));
+});
+
+t('syncTurns writes when the turn moves, at most every TURNS_GAP otherwise, and drops ended battles', async () => {
+  const store = sheets(), camp = fake(PAT, store);
+  ok(await A.syncTurns(camp, 'b1', battle(), NOW), 'first write');
+  eq(store.meta.turns.battles.b1.who, PAT);
+  eq(camp.puts[0].opts, { history: false });
+  ok(!await A.syncTurns(camp, 'b1', battle(), NOW + 60e3), 'same turn, a minute later: no write');
+  ok(await A.syncTurns(camp, 'b1', battle(), NOW + A.TURNS_GAP), 'same turn, later: since moves on');
+  eq(store.meta.turns.battles.b1.since, NOW + A.TURNS_GAP);
+  ok(await A.syncTurns(camp, 'b1', battle({ turn: 'c3' }), NOW + A.TURNS_GAP + 1), 'turn moved');
+  eq(store.meta.turns.battles.b1.who, GM);
+  ok(await A.syncTurns(camp, 'b1', battle({ status: 'done' }), NOW + A.TURNS_GAP + 2), 'ended');
+  eq(store.meta.turns.battles, {});
+  ok(!await A.syncTurns(camp, 'b1', null, NOW), 'nothing to remove');
+});
+
+t('syncTurns drops entries left open past TURNS_KEEP, and never throws', async () => {
+  const store = { ...sheets(), meta: { turns: { id: 'turns', battles: { old: { who: PAT, since: NOW - A.TURNS_KEEP - 1 } } } } };
+  const camp = fake(PAT, store);
+  await A.syncTurns(camp, 'b1', battle(), NOW);
+  eq(Object.keys(store.meta.turns.battles), ['b1']);
+  camp.put = async () => { throw new Error('offline'); };
+  eq(await A.syncTurns(camp, 'b1', battle({ turn: 'c3' }), NOW), false);
+});
+
+t('a quiet turn alerts whoever plays it, linked to the battle', () => {
+  const store = { meta: { turns: { id: 'turns', battles: { b1: { title: 'Route 4', cid: 'c2', name: 'Pikachu', who: PAT, since: NOW - 2 * H } } } } };
+  const a = A.alertsFor(fake(PAT, store), { now: NOW });
+  eq(keys(a), [`battle:b1:c2:${NOW - 2 * H}`]);
+  eq(a[0].href, '#battles/b1');
+  eq(a[0].text, "It's Pikachu's turn in Route 4. Nothing has happened for 2 hours.");
+  eq(A.alertsFor(fake(PAT, store), { now: NOW - 1 }), [], 'not yet');
+  eq(A.alertsFor(fake(SAM, store), { now: NOW }), [], 'not Sam');
+});
+
+t('dismissed alerts stay hidden until they change; the strip escapes text', () => {
+  const camp = fake(PAT);
+  localStorage.removeItem(`utt:alerts-dismissed:${camp.id}`);
+  const list = [{ key: 'trade:t1', kind: 'trade', at: 1, text: '<b>x</b>', href: '#trades' }, { key: 'chat:m1', kind: 'chat', at: 2, text: 'y', href: '#chat' }];
+  A.dismiss(camp, 'trade:t1');
+  eq(keys(A.shown(camp, list)), ['chat:m1']);
+  eq(keys(A.shown(camp, list.slice(1))), ['chat:m1']);
+  eq(keys(A.shown(camp, list)), ['trade:t1', 'chat:m1'], 'forgotten once it went');
+  ok(A.stripHtml(list).includes('&lt;b&gt;x&lt;/b&gt;'));
+  eq(A.stripHtml([]), '');
+  localStorage.removeItem(`utt:alerts-dismissed:${camp.id}`);
+});
+
+t('notifications: one of each kind, then none of it until they are back in the app; several at once are one', () => {
+  const store = {}, camp = fake(PAT, store);
+  const keysOf = ['utt:alerts-notified:alerts-test', 'utt:alerts-shown:alerts-test', 'utt:alerts-focus'];
+  const saved = keysOf.map(k => localStorage.getItem(k));
+  keysOf.forEach(k => localStorage.removeItem(k));
+  try {
+    const al = (k, kind = 'trade') => ({ key: k, kind, at: 1, text: `about ${k}`, href: `#${k}` });
+    let shown = 0;
+    // away for 12 hours, a new alert every 2
+    for (let i = 0; i < 6; i++) if (A.nextNotification(camp, [al(`a${i}`)], { now: NOW + i * 2 * H })) shown++;
+    eq(shown, 1, 'away for 12 hours, a trade every 2');
+    eq(A.nextNotification(camp, [al('a0')], { now: NOW + 13 * H }), null, 'an alert already notified never comes again');
+    eq(A.nextNotification(camp, [al('x1', 'chat')], { now: NOW + 13 * H }).title, 'Test: Unread chat', 'another kind still comes');
+    eq(A.nextNotification(camp, [al('x2', 'battle'), al('x3', 'trade')], { now: NOW + 13 * H }).title, 'Test: Your turn', 'battle comes, the trade is held');
+    eq(A.nextNotification(camp, [al('x4', 'chat'), al('x5', 'battle')], { now: NOW + 13 * H }), null, 'one of each kind already');
+    // back in the app, on another device (their alerts record)
+    store[`private_${PAT}`] = { alerts: { id: 'alerts', active: NOW + 13 * H } };
+    const two = A.nextNotification(camp, [al('b1'), al('b2', 'chat')], { now: NOW + 14 * H });
+    eq(two.title, 'Test: 2 things need you');
+    eq(two.body, 'about b1\nabout b2');
+    const one = (store[`private_${PAT}`].alerts.active = NOW + 15 * H, A.nextNotification(camp, [al('c1', 'battle')], { now: NOW + 16 * H }));
+    eq([one.title, one.href], ['Test: Your turn', '#c1']);
+    eq(A.nextNotification(camp, [al('d1')], { now: NOW + 17 * H, front: true }), null, 'none while the app is in front');
+  } finally {
+    keysOf.forEach((k, i) => (saved[i] == null ? localStorage.removeItem(k) : localStorage.setItem(k, saved[i])));
+  }
+});
+
+done();
+</script>
+</body></html>
